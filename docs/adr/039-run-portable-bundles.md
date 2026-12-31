@@ -421,7 +421,7 @@ that lists entries and GB per store.
 
 ## Amendment 3: 2026-10-29 permanent run history and movable storage
 
-**Status:** Accepted by Arthur, 2026-11-09 (proposed 2026-10-29), with Amendment 6. Supersedes Amendment 2's deletion policy.
+**Status:** Accepted by Arthur, 2026-11-09 (proposed 2026-10-29), with Amendment 6. Supersedes Amendment 2's deletion policy. [Amendment 13](039-amendment-13-archive-expiry.md), Proposed, gives archived storage an expiry.
 
 Retention never deletes run records. Active and archived JSON records remain in
 place and visible in Command Center forever. The existing settled/48-hour,
@@ -1000,36 +1000,3 @@ Measured 2026-11-26, sharing per file cuts what those pins hold by about five ti
 with six different CLI builds held 1.20 GB of CLI files and need 0.21 GB shared, and their
 inputs 0.45 GB and 0.09 GB. The existing backlog shares at 8 pins per node an hour: mini's 79
 pins in about 10 hours, macpro's 305 (118 GB) in about 38.
-
-## Amendment 13: 2026-12-31 expired run archives are deleted
-
-**Status:** Proposed. The 30-day default is for Arthur to confirm before deploy, because the
-deletion is permanent.
-**Specification:** [Archive expiry](../reference/retained-run-artifacts.md#archive-expiry).
-
-### Decision
-
-Amendment 3 moves settled run storage to the run archive and nothing removes it from there, so
-the archive only grows. Two changes bound it:
-
-- a `failed` run counts as settled without being archived first, as `done` and `cancelled` runs
-  already do. Until its retention age it still holds the storage it inherits, because an operator
-  can replay it. A refused completion that still owns its worker is not settled; and
-- storage archived more than `runBundleRetention.archiveRetentionDays` ago (default 30, `0` keeps
-  it forever) is deleted by the hourly retention turn and by `run.cleanup`.
-
-The purge asks the same questions as Amendment 8's hold, once when it lists an archive and again
-right before it deletes. An archive stays while its run is unsettled, tagged `keep`, on an open or
-unreadable PR, read by an unsettled follow-up or holding its slot, and while a held run references
-the same storage. An archive whose run has no record stays as well, unless `run.delete` marked it:
-a missing record can also mean the gateway reads the wrong run store.
-
-This narrows Amendment 3: run records are still never deleted by retention, and the archive
-manifest stays with each purged entry marked, but the archived bytes no longer live forever.
-
-### Rationale and consequences
-
-A run whose archive was purged keeps its record, links and episode, and cannot be restored or
-continued from its old task directory. Transcripts kept for Amendment 10 go with the archive, so a
-farm that exports training data exports before the archive expires or raises the setting. Bundle
-media, housekeeping and record archives are read through retained bundles and are not purged here.

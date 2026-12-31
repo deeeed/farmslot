@@ -74,7 +74,6 @@ import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
 import { addQaOptions, buildQaDispatchParams } from './qa-options.js';
 import { createRunOrQueueReview } from './run-create-queue.js';
-import { registerRunDeleteCommand } from './run-delete.js';
 import {
   addInteractiveCreateOptions,
   type InteractiveCreateOptions,
@@ -1352,7 +1351,6 @@ export function registerRunCommand(program: Command): void {
       },
     );
 
-  registerRunDeleteCommand(run);
   registerRunOperatorExitCommands(run);
 
   run

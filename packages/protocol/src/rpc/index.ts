@@ -67,6 +67,7 @@ export * from './resources.js';
 export * from './roadmap.js';
 export * from './run.js';
 export * from './run-lead.js';
+export * from './run-removal.js';
 export * from './runner-models.js';
 export * from './runtime-capabilities.js';
 export * from './screen-stream.js';

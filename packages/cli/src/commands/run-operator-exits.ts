@@ -13,6 +13,7 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import { registerRunDeleteCommand } from './run-delete.js';
 import { registerRunInteractiveCommands } from './run-interactive.js';
 
 export function parseOptionalPrNumber(raw: string | undefined): number | undefined {
@@ -33,9 +34,10 @@ export function parseInteractiveCompletionAction(raw: string): DevInteractiveCom
   return action;
 }
 
-/** Operator exits from a run the pipeline will not finish by itself. */
+/** Operator exits from a run the pipeline will not finish by itself, and deleting ended runs. */
 export function registerRunOperatorExitCommands(run: Command): void {
   registerRunInteractiveCommands(run);
+  registerRunDeleteCommand(run);
   run
     .command('force-complete <runId>')
     .description('Force-complete a run (operator escape hatch)')
