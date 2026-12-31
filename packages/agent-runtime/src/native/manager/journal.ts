@@ -38,6 +38,7 @@ import { hydrateRecord, replayJournal } from './journal-replay.js';
 import { recordInterruptedRestore } from './restore-record.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
+import { updateStoppedRecovery } from './stop-recovery.js';
 import {
   dormantWindows,
   SAVED_WINDOW_VERSION,
@@ -410,6 +411,8 @@ export function loadPersistedSessions(
   // Sweep orphaned or stale staged attachments from crashed/closed sessions on startup.
   const activeAttachmentSessions = new Set<string>();
   for (const [id, record] of state.sessions) {
+    // A summary keeps the recovery text of the host that wrote it.
+    updateStoppedRecovery(record.info);
     if (!['closed', 'failed'].includes(record.info.state)) activeAttachmentSessions.add(id);
   }
   state.attachments.sweepStaleSessions(activeAttachmentSessions);

@@ -47,13 +47,18 @@ owns recovery of a stopped host whose cleanup marker remains unresolved.
   It MUST preserve journal bytes, session/native IDs, generations, command outcomes,
   pending requests, owner/account bindings and run links. It MUST NOT signal a
   process, reset state, resume a runner or resend a command.
-- A process census failure MUST fail every observer of the shared observer census,
-  which stops the host when the observer is its supervisor. A slow census is a
-  failure only once `ps` runs past 30 seconds
-  ([ADR-057 Amendment 3](../adr/057-structured-runner-transports.md#amendment-3-a-slow-process-census-does-not-stop-the-native-host-2026-10-20));
-  a failed `ps` or an observer's own failure still fails at once. Synchronous
-  reads by session launch, runner stop, cleanup and startup recovery keep a
-  5-second timeout.
+- A shared observer census that is slow, exceeds its 30-second deadline or has its
+  `ps` killed MUST NOT fail its observers or stop the host
+  ([ADR-057 Amendment 3](../adr/057-structured-runner-transports.md#amendment-3-a-slow-process-census-does-not-stop-the-native-host-2026-10-20)).
+  Observers keep their last observation, the interval backs off from 1 second to
+  at most 30 seconds until a quick answer resets it, and `host.log` records the
+  degradation and the recovery. Scans MUST NOT overlap.
+- A `ps` that reports an error MUST fail every observer of that census at once,
+  which stops the host when the observer is its supervisor. An observer's own
+  failure fails only that observer.
+- Session launch, runner stop, cleanup and startup recovery MUST read their own
+  census with a 5-second timeout and MUST NOT rely on the last observation. A
+  cleanup that cannot read one stays `unknown`.
 
 ### Public surface
 

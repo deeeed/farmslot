@@ -197,6 +197,20 @@ On a loaded machine, a single slow `ps` is not evidence that ownership was lost.
 
 No API, flag or field. The change is in `@farmslot/agent-runtime` `native/process-tree.ts`, where the observer census and the synchronous reads now use separate deadlines. It ships as a runtime patch, and every node needs the runtime update and a native host restart.
 
+### Update: a missed census never stops the host, 2026-12-31
+
+**Status:** Accepted (approved by the lead 2026-12-31).
+**Trigger:** at 08:20 HKT on 2026-12-31, load above 110 on macwork made two censuses in a row miss the 30-second deadline. The supervisor killed a healthy host and four chat sessions mid-turn.
+
+This replaces the rule above that a census past 30 seconds fails its observers.
+
+- A census that is slow, exceeds the deadline or has its `ps` killed fails nobody, however often it repeats. Observers keep their last observation. The host's own exit still reaches the supervisor without a census.
+- The interval starts at 1 second. It at least doubles after a miss or an answer that took 1 second or more, up to 30 seconds, and one quicker answer resets it. `host.log` records the degradation and the recovery.
+- A `ps` that outlives its `SIGKILL` keeps its scan reserved, so no second scan joins it. Observation resumes once it closes.
+- A `ps` that reports an error still fails its observers at once, so the supervisor stops the host. Launch, stop and cleanup still read their own census with a 5-second timeout, and a cleanup that cannot read one stays `unknown`.
+
+The cost is a wider blind window: while backed off, a descendant that is spawned and orphaned between two censuses can go unobserved for up to 30 seconds plus the scan time. A `ps` that never answers now leaves the host running with stale observations until it is stopped, when cleanup fails closed.
+
 ## Amendment 4: one completion turn for an unfinished native reviewer, 2026-10-23
 
 **Status:** Accepted 2026-10-23 under the lead's standing approval after paired policy review.

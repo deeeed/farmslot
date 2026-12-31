@@ -9,6 +9,7 @@ import {
 
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
+import { updateStoppedRecovery } from './stop-recovery.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
 export function recordedLeaderAlive(
@@ -121,6 +122,7 @@ export function reconcileMissingProcess(
   // authoritative, so recheck every identity without observations first.
   if (processRemains(state, record)) return;
   record.info.processStopped = true;
+  updateStoppedRecovery(record.info);
   delete record.adapter;
   delete record.startup;
   delete record.detachedGroupsAlive;
