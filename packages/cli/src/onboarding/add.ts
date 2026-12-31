@@ -27,6 +27,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
+import type { PackPreferences } from '@farmslot/protocol';
 import {
   listPackOwnedEntries,
   packEntryLinkTarget,
@@ -139,8 +140,8 @@ export interface ProjectAddOptions {
   staged?: StagedPack;
   /** Which local edits the pack may replace; default all, each backed up. */
   overwrite?: OverwritePolicy;
-  /** Recorded for the update check; default keeps the previous choice, else off. */
-  autoCheckUpdates?: boolean;
+  /** Recorded for the pack; default keeps the previous choices. */
+  preferences?: PackPreferences;
   /** How long to wait for another onboarding command's lock (default 10 minutes). */
   lockWaitMs?: number;
 }
@@ -725,10 +726,6 @@ export function findMissingState(
   return missing;
 }
 
-function uniqueStrings(values: string[]): string[] {
-  return Array.from(new Set(values));
-}
-
 export function filterPackProjects(pack: PackJson, selectors: string[] | undefined): PackJson {
   const requested = selectors?.map((s) => s.trim()).filter(Boolean) ?? [];
   if (requested.length === 0) return pack;
@@ -911,6 +908,7 @@ function claimProjects(
   staged: StagedPack,
   ws: Workspace,
   state: WorkspaceState,
+  preferences: PackPreferences | undefined,
 ): WorkspaceState {
   const previous = state.packs[pack.name];
   const claimed: WorkspaceState = {
@@ -921,11 +919,12 @@ function claimProjects(
         ...previous,
         source: staged.source,
         hash: '',
-        projects: uniqueStrings([
-          ...(previous?.projects ?? []),
-          ...selected.projects.map(projectName),
-        ]),
+        projects: [
+          ...new Set([...(previous?.projects ?? []), ...selected.projects.map(projectName)]),
+        ],
         slots: previous?.slots ?? [],
+        // With the claim, so a failed first import already keeps the pack's own updater off.
+        ...(preferences ? { preferences } : {}),
       },
     },
   };
@@ -973,17 +972,17 @@ function finishPack(
 
 function recordInstall(
   { pack, selected, slots }: AddSelection,
-  origin: Pick<PackState, 'origin'>,
+  kept: Pick<PackState, 'origin' | 'preferences'>,
   ws: Workspace,
   claimedState: WorkspaceState,
   content: Pick<PackState, 'source' | 'hash'>,
 ): void {
   const claimed = claimedState.packs[pack.name];
   const entry: PackState = {
-    ...origin,
+    ...kept,
     ...content,
-    projects: uniqueStrings([...(claimed?.projects ?? []), ...selected.projects.map(projectName)]),
-    slots: uniqueStrings([...(claimed?.slots ?? []), ...slots]),
+    projects: [...new Set([...(claimed?.projects ?? []), ...selected.projects.map(projectName)])],
+    slots: [...new Set([...(claimed?.slots ?? []), ...slots])],
   };
   writeState(ws, { ...claimedState, packs: { ...claimedState.packs, [pack.name]: entry } });
 }
@@ -1032,7 +1031,8 @@ async function addStagedPack(
   keepInstalledBase(ws, pack.name, base);
   installStagedPack(staged, ws, progress.info);
   const packDir = staged.checkout;
-  const claimedState = mutate ? claimProjects(selection, staged, ws, state) : state;
+  const preferences = options.preferences ?? state.packs[pack.name]?.preferences;
+  const claimedState = mutate ? claimProjects(selection, staged, ws, state, preferences) : state;
   if (mutate) runPackHook(pack, 'pre_add', packDir, ws, progress);
 
   // Resilient install: a failure building one project's slots (e.g. the iOS
@@ -1091,9 +1091,8 @@ async function addStagedPack(
     state.packs[pack.name],
     staged,
     !mutate || claimedState.packs[pack.name].projects.every((name) => synced.has(name)),
-    options.autoCheckUpdates,
   );
-  recordInstall(selection, entry, ws, claimedState, {
+  recordInstall(selection, { ...entry, preferences }, ws, claimedState, {
     source: staged.source,
     // Leave the content hash empty on a partial install so the next add is a full
     // repair (re-runs preflight for the failed slots) instead of a verify-only

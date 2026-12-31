@@ -862,7 +862,6 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   },
   [Methods.CONFIG_PROJECTS]: {
     ...configurationDefinition,
-    persisted: true,
     retention: { maxEntries: 1, maxBytes: 2 * mb },
   },
   [Methods.CONFIG_POOLS]: configurationDefinition,
@@ -883,6 +882,15 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.PROJECT_INTEGRATION_STATUS]: {
     ...configurationDefinition,
     normalizeParams: (params: unknown) => configurationParams(params, ['project']),
+  },
+  [Methods.PROJECT_SOURCE_STATUS]: configurationDefinition,
+  [Methods.PROJECT_OPERATION]: {
+    ...configurationDefinition,
+    // A plan carries diffs of the operator's files, and lives a day at most.
+    persisted: false,
+    maxBytes: 16 * mb,
+    retention: { maxEntries: 2, maxBytes: 16 * mb },
+    normalizeParams: (params: unknown) => idParams(params, ['operationId']),
   },
   [Methods.CONFIG_TEMPLATES]: {
     ...configurationDefinition,

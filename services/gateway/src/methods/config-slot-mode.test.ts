@@ -131,6 +131,18 @@ test('a pool edit that holds a slot with mode dispatch disables its status row',
   assert.deepEqual(await statusOf('open'), disabled);
 });
 
+test('a pool edit started before another writer changed the file is refused', async () => {
+  const expectedContent = await readFile(poolFile, 'utf8');
+  const edited = JSON.parse(expectedContent);
+  await configSlotUpdate({ slotId: 'open', update: { vars: { added: 'meanwhile' } } });
+  const now = await readFile(poolFile, 'utf8');
+  const content = JSON.stringify(edited, null, 2);
+  await assert.rejects(configPoolUpdate({ machine: 'node', content, expectedContent }), {
+    code: 'POOL_CONFIG_CONFLICT',
+  });
+  assert.equal(await readFile(poolFile, 'utf8'), now);
+});
+
 test('the fleet pool snapshot reports a held slot as disabled', async () => {
   const snapshot = (await loadPoolConfigs()).find((candidate) => candidate.machine === 'node');
   assert.ok(snapshot);

@@ -1,0 +1,1 @@
+- Add the pool file lock and the stored pack update checks, shared by the CLI and the gateway.

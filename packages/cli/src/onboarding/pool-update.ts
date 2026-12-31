@@ -1,8 +1,7 @@
 // onboarding/pool-update.ts: change one slot of the pool file on top of what is on disk now.
 // `project add` runs for minutes; Command Center may edit other slots meanwhile.
-import { existsSync, realpathSync } from 'node:fs';
+import { POOL_LOCK_WAIT_MS, tryPoolFileLock, WorkspaceLockedError } from '@farmslot/slot-config';
 
-import { acquireLock, GUARD_WAIT_MS, WorkspaceLockedError } from './onboarding-lock.js';
 import {
   backfillMetroPort,
   defaultDevServerResource,
@@ -14,8 +13,6 @@ import {
   writePool,
 } from './pool-config.js';
 
-const POOL_LOCK_WAIT_MS = 5_000;
-
 /**
  * Re-read the pool under a short lock beside it, apply `change`, and write when it returns true.
  * `pool`, the caller's copy, then holds what is on disk.
@@ -25,8 +22,7 @@ export function updatePool(
   pool: PoolConfig,
   change: (pool: PoolConfig) => boolean,
 ): void {
-  const file = existsSync(poolPath) ? realpathSync(poolPath) : poolPath;
-  const release = acquirePoolLock(`${file}.lock`, file);
+  const release = acquirePoolLock(poolPath);
   try {
     const fresh = readPool(poolPath);
     if (change(fresh)) writePool(poolPath, fresh);
@@ -36,11 +32,11 @@ export function updatePool(
   }
 }
 
-function acquirePoolLock(lock: string, file: string): () => void {
+function acquirePoolLock(poolPath: string): () => void {
   const deadline = Date.now() + POOL_LOCK_WAIT_MS;
   for (;;) {
     try {
-      return acquireLock(lock, file, GUARD_WAIT_MS);
+      return tryPoolFileLock(poolPath);
     } catch (error) {
       // A holder keeps this lock for one read and one write.
       if (!(error instanceof WorkspaceLockedError) || Date.now() >= deadline) throw error;

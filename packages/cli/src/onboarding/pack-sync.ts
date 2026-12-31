@@ -3,8 +3,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ACTIVE_RUN_STATUSES } from '@farmslot/protocol';
+import { ACTIVE_RUN_STATUSES, type PackPreferences } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { sourceBoundProjects } from '@farmslot/slot-config';
 
 import {
   type AddProgress,
@@ -29,7 +30,7 @@ import {
   resolveProject,
   writeInstalledBase,
 } from './pack-files.js';
-import { assertNotSourceBound, sourceBoundProjects } from './pack-source.js';
+import { assertNotSourceBound } from './pack-source.js';
 import { installStagedPack, nextOrigin, type StagedPack } from './pack-stage.js';
 import { recoverInterruptedSync } from './project-recovery.js';
 import {
@@ -162,6 +163,7 @@ export function assertPackIdle(ws: Workspace, projects: readonly string[]): void
     throw new PackOperationError(
       'PROJECT_BUSY',
       `${active.length} active run(s) use ${projects.join(', ')}: ${active.join(', ')}; retry when they finish`,
+      active,
     );
 }
 
@@ -186,7 +188,7 @@ export function applyPackUpdate(
   ws: Workspace,
   state: WorkspaceState,
   progress: AddProgress,
-  options: { claim?: { slots: string[] }; autoCheckUpdates?: boolean } = {},
+  options: { claim?: { slots: string[] }; preferences?: PackPreferences } = {},
 ): WorkspaceState {
   const { staged, pack, upstream, projects } = update;
   const names = projects.map(projectName);
@@ -207,6 +209,7 @@ export function applyPackUpdate(
     source: staged.source,
     projects: [...new Set([...(before?.projects ?? []), ...names])],
     slots: [...new Set([...(before?.slots ?? []), ...(options.claim?.slots ?? [])])],
+    ...(options.preferences ? { preferences: options.preferences } : {}),
   };
   // Claim before copying and keep the old hash: a failed sync is retried, and never sees its own
   // half-copied directory as somebody else's.
@@ -228,7 +231,7 @@ export function applyPackUpdate(
   const next = withPack({
     ...claimed,
     hash: built ? update.hash : '',
-    ...nextOrigin(before, staged, complete, options.autoCheckUpdates),
+    ...nextOrigin(before, staged, complete),
   });
   writeState(ws, next);
   return next;

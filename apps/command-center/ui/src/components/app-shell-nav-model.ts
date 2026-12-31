@@ -58,6 +58,7 @@ export type ShellRoute =
   | 'intelligence'
   | 'analytics'
   | 'config'
+  | 'import'
   | 'doctor'
   | 'slot'
   | 'dev';

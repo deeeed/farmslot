@@ -14,6 +14,7 @@ import {
   slotCloneTarget,
 } from './clone-progress.js';
 import { gitOriginUrl, isShallowRepo } from './git-probe.js';
+import { withoutUrlCredentials } from './pack-source.js';
 import type { PoolConfig } from './pool-config.js';
 
 /** Default clones in flight: blobless clones of a large repo are network- and CPU-bound. */
@@ -124,7 +125,7 @@ function planSlotClone(
     const origin = gitOriginUrl(repoPath);
     if (!sameRepoUrl(origin, url) && !sameRepoUrl(origin, repoUrl)) {
       throw new SlotCloneError(
-        `slot repo ${repoPath} tracks ${origin || '(no origin remote)'}, but the pack declares ${repoUrl} — move or remove the old clone, then re-run project add`,
+        `slot repo ${repoPath} tracks ${withoutUrlCredentials(origin) || '(no origin remote)'}, but the pack declares ${repoUrl} — move or remove the old clone, then re-run project add`,
       );
     }
     assertDefaultBranchCheckable(repoPath, project.defaultBranch);
@@ -179,7 +180,7 @@ export async function prepareSlotRepos(
       const origin = gitOriginUrl(adopting);
       if (!sameRepo(origin, project.repoUrl)) {
         throw new SlotCloneError(
-          `--adopt ${adopting} tracks ${origin || '(no origin remote)'}, but ${project.name} declares ${project.repoUrl}`,
+          `--adopt ${adopting} tracks ${withoutUrlCredentials(origin) || '(no origin remote)'}, but ${project.name} declares ${project.repoUrl}`,
         );
       }
       assertDefaultBranchCheckable(adopting, project.defaultBranch);

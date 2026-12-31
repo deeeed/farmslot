@@ -67,7 +67,6 @@ import {
 import { gatewayGitHubAccounts } from '../integrations/github-accounts.js';
 import { publishConfigurationResources } from '../resources/configuration-changes.js';
 import type { GitHubAccountsReadInterest } from '../resources/github-account-observation.js';
-import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import {
   configuredExecutionTemplateOptions,
   projectUsesExecutionTemplateCatalog,
@@ -77,6 +76,7 @@ import { listWorkerTemplateOptions } from '../tasks/worker-template-options.js';
 import { FLOW_TO_TEMPLATE, generateTaskSchema } from '../tasks/writer.js';
 
 import { normalizeAutoRecoveryUpdate } from './config-auto-recovery.js';
+import { savePoolFile } from './config-pool-file.js';
 
 /** Only client-facing configuration replies omit credentials; webhook owners keep the source config. */
 function clientProjectConfig(project: ProjectConfig): ProjectConfig {
@@ -471,15 +471,10 @@ export async function configSlotUpdate(
   // Re-read and merged inside the per-file save queue: a concurrent edit to another slot of
   // this pool is kept instead of being overwritten by a snapshot read before it landed.
   // A temp file renamed over the pool: a refresh never reads it half-written (F306).
-  const backupPath = await saveWithConfigBackup(
-    'pool',
-    path.basename(poolFilePath),
-    poolFilePath,
-    async () => {
-      written = await patchedPool();
-      await atomicWriteTextFile(poolFilePath, JSON.stringify(written.raw, null, 2) + '\n');
-    },
-  );
+  const backupPath = await savePoolFile(poolFilePath, async () => {
+    written = await patchedPool();
+    return JSON.stringify(written.raw, null, 2) + '\n';
+  });
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));
 
@@ -512,7 +507,7 @@ export async function configSlotUpdate(
 export async function configPoolUpdate(
   params: ConfigPoolUpdateParams,
 ): Promise<ConfigPoolUpdateResult> {
-  const { machine, content } = params;
+  const { machine, content, expectedContent } = params;
 
   // Validate JSON
   let parsed: any;
@@ -546,11 +541,10 @@ export async function configPoolUpdate(
   const poolFilePath = await loadMachinePoolFile(machine);
 
   // Backup + write
-  const backupPath = await saveWithConfigBackup(
-    'pool',
-    path.basename(poolFilePath),
+  const backupPath = await savePoolFile(
     poolFilePath,
-    () => atomicWriteTextFile(poolFilePath, content.endsWith('\n') ? content : content + '\n'),
+    async () => (content.endsWith('\n') ? content : content + '\n'),
+    expectedContent,
   );
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));

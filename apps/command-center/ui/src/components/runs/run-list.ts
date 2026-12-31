@@ -40,6 +40,7 @@ import './run-detail.js';
 import './run-tag-editor.js';
 import '../shared/hydrating-placeholder.js';
 import '../queue/dispatch-queue-panel.js';
+import '../project-packs/farm-entry.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceCache, getResourceWorkspaceKey } from '../../resource-cache.js';

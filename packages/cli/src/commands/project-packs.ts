@@ -8,6 +8,7 @@ import { type DoctorReport, runDoctor } from '../onboarding/doctor.js';
 import { PackOperationError } from '../onboarding/pack-error.js';
 import { exportProjectPack } from '../onboarding/pack-export.js';
 import {
+  type ApplyOptions,
   applyPackOperation,
   type ApplyResult,
   discardPlan,
@@ -41,7 +42,7 @@ async function runCommand(
     await body(output, requireWorkspace());
   } catch (error) {
     if (output.json && error instanceof PackOperationError)
-      output.writeJson({ error: { code: error.code, message: error.message } });
+      output.writeJson({ error: { code: error.code, message: error.message, runs: error.runs } });
     output.failure(error);
   }
 }
@@ -66,6 +67,11 @@ const CHANGE_LABEL: Record<ProjectPlanFileChange, string> = {
 function indent(text: string, by: string): string {
   return text.replace(/\n$/, '').replace(/^/gm, by) + '\n';
 }
+
+const formatBlockers = ({ blockers, claimable }: ProjectPlan): string[] => [
+  ...blockers.map((blocker) => `\n${red('Cannot apply:')} ${blocker}\n`),
+  ...claimable.map((name) => `  Claim it with: --claim ${name}\n`),
+];
 
 export function formatPlan(plan: ProjectPlan): string {
   const out: string[] = [`\n${bold(`${plan.kind} pack ${plan.pack.name}`)}\n`];
@@ -114,8 +120,16 @@ export function formatPlan(plan: ProjectPlan): string {
       if (diff && plan.kind === 'update') out.push(indent(diff, '    '));
     }
   }
+  if (plan.autoUpdateHook)
+    out.push(
+      `\n${yellow('Note:')} this pack declares hooks.auto_update, which runs its own code on a schedule. ${
+        plan.kind === 'import'
+          ? 'It stays off for a new import unless you pass --allow-auto-update-hook.'
+          : 'Switch it in Settings.'
+      }\n`,
+    );
   for (const note of plan.notes) out.push(`\n${yellow('Note:')} ${note}\n`);
-  for (const blocker of plan.blockers) out.push(`\n${red('Cannot apply:')} ${blocker}\n`);
+  out.push(...formatBlockers(plan));
   return out.join('');
 }
 
@@ -125,7 +139,7 @@ async function confirmApply(plan: ProjectPlan): Promise<boolean> {
   return answer === true;
 }
 
-interface ApplyFlags {
+interface ApplyFlags extends Pick<ApplyOptions, 'noSetup' | 'preferences'> {
   yes?: boolean;
   overwriteLocal?: boolean;
   dryRun?: boolean;
@@ -179,6 +193,8 @@ async function planAndApply(
         operationId: plan.operationId,
         planId: plan.planId,
         ...(flags.overwriteLocal ? { overwriteLocal: 'all' } : {}),
+        noSetup: flags.noSetup,
+        preferences: flags.preferences,
       },
       ws,
       progress,
@@ -231,6 +247,7 @@ interface ImportFlags extends ApplyFlags {
   // Commander stores `--no-setup` as `setup: false`.
   setup?: boolean;
   autoCheck?: boolean;
+  allowAutoUpdateHook?: boolean;
   claim?: string;
 }
 
@@ -248,7 +265,11 @@ function registerImport(project: Command): void {
     )
     .option('--reference <dir>', 'Local checkout new slot clones borrow git objects from')
     .option('--no-setup', 'Register, clone and sync fixtures only; defer setup and preflight')
-    .option('--auto-check', 'Record that this pack may be checked for updates automatically')
+    .option('--no-auto-check', 'Do not look for updates of this pack in the background')
+    .option(
+      '--allow-auto-update-hook',
+      "Let the gateway run the pack's own hooks.auto_update on a schedule",
+    )
     .option(
       '--claim <project>',
       'Let the pack own a project directory placed by hand; adds no slots',
@@ -265,11 +286,17 @@ function registerImport(project: Command): void {
             projects: flags.project,
             slots: flags.slots,
             reference: flags.reference,
-            noSetup: flags.setup === false,
             claim: flags.claim,
-            autoCheckUpdates: flags.autoCheck,
           },
-          flags,
+          {
+            ...flags,
+            noSetup: flags.setup === false,
+            preferences: {
+              // Commander sets true without the flag; only a refusal is a choice.
+              ...(flags.autoCheck === false ? { autoCheckUpdates: false } : {}),
+              ...(flags.allowAutoUpdateHook ? { allowAutoUpdateHook: true } : {}),
+            },
+          },
           output,
           ws,
         ),
@@ -304,7 +331,7 @@ function registerStatus(project: Command): void {
     .option('--check', 'Ask the pack remotes now')
     .action((name: string | undefined, flags: { check?: boolean }, command: Command) =>
       runCommand(command, async (output, ws) => {
-        if (flags.check) await checkPackUpdates(ws, name);
+        if (flags.check) await checkPackUpdates(ws, name === undefined ? undefined : [name]);
         const projects = projectSourceStatus(ws, name);
         if (output.json) return output.writeJson({ projects });
         if (projects.length === 0)
@@ -315,7 +342,7 @@ function registerStatus(project: Command): void {
               ? [
                   shortVersion(origin),
                   ...(origin?.kind === 'git' ? [describeCheck(check)] : []),
-                  ...(localEdits > 0 ? [`${localEdits} local edit(s)`] : []),
+                  ...(localEdits ? [`${localEdits} local edit(s)`] : []),
                 ]
               : [
                   kind === 'source-bound'

@@ -145,6 +145,12 @@ function renderGroup(title: string, items: SidebarItem[]): TemplateResult {
   const titleId = `cp-nav-group-${tipIdPart(title)}`;
   return html`<div class="cp-sidebar-section" role="group" aria-labelledby=${titleId}>
     <div class="cp-sidebar-title" id=${titleId}>${title}</div>
+    ${title === 'Projects'
+      ? html`<a class="cp-sidebar-item" data-testid="config-import-project" href="#import">
+          <span class="cp-item-icon" aria-hidden="true">+</span>
+          <span class="cp-item-label">Import or adopt</span>
+        </a>`
+      : nothing}
     ${items.map((item) => {
       const tipId = `cp-tip-nav-${item.id}`;
       return renderConfigTip(

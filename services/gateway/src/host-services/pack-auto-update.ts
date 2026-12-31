@@ -2,7 +2,6 @@
 // for packs declaring `hooks.auto_update` in pack.json.
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import * as proto from '@farmslot/protocol';
@@ -19,21 +18,23 @@ import { getAllRuns } from '../runs/store.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
+import { autoUpdateCommand, installedWorkspace } from './installed-packs.js';
+import {
+  type GuardTiming,
+  packChildEnv,
+  ProcessGroupGuard,
+  processStartedAt,
+  writeAtomic,
+} from './process-guard.js';
+
 type BroadcastFn = (event: string, payload: unknown) => void;
-const TIMING = { firstMs: 600_000, checkMs: 3_600_000, watchMs: 2_000, killGraceMs: 1_500 };
-const reqCjs = createRequire(import.meta.url);
-const { stripSecrets } = reqCjs(
-  path.join(
-    path.dirname(reqCjs.resolve('@farmslot/agent-runtime/scripts/native-worker-env.cjs')),
-    'secret-env.cjs',
-  ),
-) as { stripSecrets: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv };
-const EXTRA_SECRETS =
-  'FARMSLOT_TOKEN,FARMSLOT_NODE_SECRET,FARMSLOT_ADMIN_TOKEN,FARMSLOT_API_TOKEN'.split(',');
+const TIMING = { firstMs: 600_000, checkMs: 3_600_000 };
 type Guard = {
   pack: string;
   pgid: number;
   startedAt: string;
+  /** When the hook's process started, as the system reports it. */
+  processStartedAt?: string;
   timeoutAt: string;
   stdoutFile: string;
   statusFile: string | null;
@@ -50,13 +51,15 @@ export interface PackAutoUpdateOptions {
   stateFile?: string;
   configFile?: string;
   env?: NodeJS.ProcessEnv;
-  timing?: { watchMs?: number; killGraceMs?: number };
+  timing?: GuardTiming;
   now?: () => number;
   getRuns?: () => readonly Pick<proto.Run, 'id' | 'status'>[];
   getSlots?: () => readonly Parameters<typeof proto.slotBlocksPackAutoUpdate>[0][];
   hasActivePrepares?: () => boolean;
   hasHeldLeases?: () => Promise<boolean>;
   isDraining?: () => boolean;
+  /** A project import or update is running; it and a pack hook write the same files. */
+  isImporting?: () => boolean;
   onGuardCleared?: () => void;
 }
 
@@ -64,26 +67,6 @@ const parseTail = (f: string | null) =>
   f && fs.existsSync(f)
     ? proto.parsePackAutoUpdateLine(fs.readFileSync(f, 'utf-8').slice(-65_536))
     : null;
-
-function signalGroup(pgid: number, sig: NodeJS.Signals | 0): boolean {
-  if (!Number.isInteger(pgid) || pgid <= 0) return false;
-  try {
-    process.kill(-pgid, sig);
-    return true;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (sig === 0) return code === 'EPERM';
-    if (code !== 'ESRCH') console.warn(`[pack-auto-update] ${sig} -${pgid}: ${String(err)}`);
-    return false;
-  }
-}
-
-function writeAtomic(filePath: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, filePath);
-}
 
 async function defaultHasHeldLeases(env: NodeJS.ProcessEnv): Promise<boolean> {
   try {
@@ -101,9 +84,7 @@ export class PackAutoUpdateManager {
   private state: State = { version: 1, active: null, packs: {} };
   private launching = false;
   private timers = new Set<TimerHandle>();
-  private activeTimeout: ReturnType<typeof setTimeout> | null = null;
-  private activeSettled = false;
-  private terminatingPgid: number | null = null;
+  private guard: ProcessGroupGuard | null = null;
   private nextScheduledAt: string | null = null;
   private readonly onProcessExit = () => this.stop();
 
@@ -139,42 +120,33 @@ export class PackAutoUpdateManager {
 
   private resolveWorkspace(): string | null {
     if (this.opts.workspaceRoot) return path.resolve(this.opts.workspaceRoot);
-    const root = slotConfig.resolveWorkspaceRoot(this.env(), slotConfig.farmslotRoot());
-    const home = fh.farmslotHome(this.env());
-    return root ?? (fs.existsSync(path.join(home, slotConfig.WORKSPACE_STATE_FILE)) ? home : null);
+    return installedWorkspace(this.env());
   }
 
   private discoverPacks() {
     const ws = this.resolveWorkspace();
     if (!ws) return [];
-    let packs: Record<string, { source: string }> | undefined;
+    type Installed = Record<string, { source: string; preferences?: proto.PackPreferences }>;
+    let packs: Installed | undefined;
     try {
       packs = slotConfig.readWorkspaceState<{
         schema_version: number;
-        packs?: Record<string, { source: string }>;
+        packs?: Installed;
       }>(ws)?.packs;
     } catch (err) {
       console.warn(`[pack-auto-update] unreadable workspace state: ${(err as Error).message}`);
       return [];
     }
     return Object.entries(packs ?? {}).flatMap(([name, e]) => {
-      if (typeof e?.source !== 'string') return [];
+      if (typeof e?.source !== 'string' || !proto.allowsAutoUpdateHook(e.preferences)) return [];
       const packDir = fh.resolvePackCheckoutDir(ws, e.source);
-      const cmd = fh.readPackAutoUpdateJson<{ hooks?: { auto_update?: unknown } }>(
-        path.join(packDir, 'pack.json'),
-        (m) => console.warn(`[pack-auto-update] invalid pack.json (${name}): ${m}`),
-      )?.hooks?.auto_update;
-      return typeof cmd === 'string' && cmd.trim()
-        ? [{ name, packDir, command: cmd.trim(), workspaceRoot: ws }]
-        : [];
+      const command = autoUpdateCommand(packDir, name);
+      return command ? [{ name, packDir, command, workspaceRoot: ws }] : [];
     });
   }
 
   private track<T extends TimerHandle>(t: T): T {
     return (t.unref(), this.timers.add(t), t);
-  }
-  private untrack(t: TimerHandle | null): void {
-    if (t) (clearTimeout(t), this.timers.delete(t));
   }
 
   start(): void {
@@ -209,70 +181,29 @@ export class PackAutoUpdateManager {
     process.off('exit', this.onProcessExit);
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
-    this.activeTimeout = null;
-    this.terminatingPgid = null;
+    this.guard?.dispose();
+    this.guard = null;
     this.nextScheduledAt = null;
-  }
-
-  private terminateAndAwaitExit(guard: Guard, missingReason?: string): void {
-    if (this.terminatingPgid === guard.pgid) return;
-    this.terminatingPgid = guard.pgid;
-    signalGroup(guard.pgid, 'SIGTERM');
-    const killTimer = this.track(
-      setTimeout(
-        () => signalGroup(guard.pgid, 0) && signalGroup(guard.pgid, 'SIGKILL'),
-        this.opts.timing?.killGraceMs ?? TIMING.killGraceMs,
-      ),
-    );
-    this.awaitGroupExit(guard, null, 'SIGTERM', true, missingReason, killTimer);
-  }
-
-  private awaitGroupExit(
-    guard: Guard,
-    code: number | null,
-    sig: NodeJS.Signals | null,
-    timedOut: boolean,
-    missingReason?: string,
-    killTimer: ReturnType<typeof setTimeout> | null = null,
-  ): void {
-    let poll: ReturnType<typeof setInterval> | null = null;
-    const finishIfGone = () => {
-      if (this.state.active?.pgid !== guard.pgid)
-        return (this.untrack(poll), this.untrack(killTimer));
-      if (signalGroup(guard.pgid, 0)) return;
-      (this.untrack(poll), this.untrack(killTimer), this.untrack(this.activeTimeout));
-      this.activeTimeout = null;
-      this.terminatingPgid = null;
-      this.activeSettled = true;
-      this.settleGuard(guard, code, sig, timedOut, missingReason);
-    };
-    finishIfGone();
-    if (this.state.active?.pgid === guard.pgid)
-      poll = this.track(
-        setInterval(finishIfGone, Math.min(this.opts.timing?.watchMs ?? TIMING.watchMs, 40)),
-      );
   }
 
   private rehydrateActiveGuard(): void {
     const active = this.state.active;
     if (!active) return;
-    const deadlineMs = Date.parse(active.timeoutAt);
-    let poll: ReturnType<typeof setInterval> | null = null;
-    const tick = () => {
-      const cur = this.state.active;
-      if (!cur || cur.pgid !== active.pgid) return this.untrack(poll);
-      if (Number.isFinite(deadlineMs) && this.nowMs() >= deadlineMs)
-        return (
-          this.untrack(poll),
-          this.terminateAndAwaitExit(cur, 'timeout after gateway restart')
-        );
-      if (signalGroup(cur.pgid, 0)) return;
-      this.untrack(poll);
-      this.settleGuard(cur, null, null, false, 'exited without status after gateway restart');
-    };
-    tick();
-    if (this.state.active?.pgid === active.pgid && this.terminatingPgid !== active.pgid)
-      poll = this.track(setInterval(tick, this.opts.timing?.watchMs ?? TIMING.watchMs));
+    this.guard = new ProcessGroupGuard(
+      active.pgid,
+      ({ code, signal, timedOut }) =>
+        this.settleGuard(
+          active,
+          code,
+          signal,
+          timedOut,
+          timedOut
+            ? 'timeout after gateway restart'
+            : 'exited without status after gateway restart',
+        ),
+      this.opts.timing,
+    );
+    this.guard.adopt(Date.parse(active.timeoutAt), this.nowMs, active.processStartedAt);
   }
 
   private readOutput(g: Guard): proto.ParsedPackAutoUpdateOutput | null {
@@ -310,6 +241,7 @@ export class PackAutoUpdateManager {
       missingReason,
     );
     this.state.active = null;
+    this.guard = null;
     this.persist(g.pack);
     this.opts.onGuardCleared?.();
   }
@@ -320,6 +252,7 @@ export class PackAutoUpdateManager {
     if (
       isGatewayShuttingDown() ||
       (this.opts.isDraining ?? isGatewayDraining)() ||
+      this.opts.isImporting?.() ||
       this.state.active !== null ||
       (this.opts.hasActivePrepares ?? (() => activePrepareSlots.size > 0))() ||
       runs.some((r) => proto.ACTIVE_RUN_STATUSES.includes(r.status))
@@ -386,8 +319,7 @@ export class PackAutoUpdateManager {
     const stdoutFile = fh.packAutoUpdateStdoutFile(pack.name, this.paths().state);
     fs.mkdirSync(path.dirname(stdoutFile), { recursive: true });
     const fd = fs.openSync(stdoutFile, 'w', 0o600);
-    const childEnv = stripSecrets({ ...this.env(), FARMSLOT_WORKSPACE: pack.workspaceRoot });
-    for (const k of EXTRA_SECRETS) delete childEnv[k];
+    const childEnv = packChildEnv({ ...this.env(), FARMSLOT_WORKSPACE: pack.workspaceRoot });
     const cmd = `${pack.command} --json --min-hours ${config.interval_hours}${force ? ' --force' : ''}`;
     let child;
     try {
@@ -415,20 +347,15 @@ export class PackAutoUpdateManager {
       statusFile: this.resolveStatusFileFor(pack.workspaceRoot, pack.name, base.log, packCount),
     };
     if (!child.pid) return this.settleGuard(g, 1, null, false, 'failed to spawn hook');
+    g.processStartedAt = processStartedAt(child.pid);
     this.state.active = g;
-    this.activeSettled = false;
-    this.terminatingPgid = null;
     this.persist(pack.name, config);
-    child.unref();
-    this.activeTimeout = this.track(
-      setTimeout(() => !this.activeSettled && this.terminateAndAwaitExit(g), timeoutMs),
+    this.guard = new ProcessGroupGuard(
+      child.pid,
+      ({ code, signal, timedOut }) => this.settleGuard(g, code, signal, timedOut),
+      this.opts.timing,
     );
-    const onDone = (code: number | null, sig: NodeJS.Signals | null) => {
-      if (!this.activeSettled && this.terminatingPgid !== g.pgid)
-        this.awaitGroupExit(g, code, sig, false);
-    };
-    child.once('exit', onDone);
-    child.once('error', () => onDone(1, null));
+    this.guard.follow(child, timeoutMs);
   }
 
   private packStatus(

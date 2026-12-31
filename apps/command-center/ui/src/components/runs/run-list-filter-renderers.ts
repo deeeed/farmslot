@@ -34,7 +34,9 @@ export function renderRunListToolbar(ctx: RunListToolbarContext) {
       <h2>Runs</h2>
       <span class="count">${ctx.totalCount} total</span>
       <a class="count" data-testid="runs-all-sessions-link" href="#sessions">All sessions</a>
+      <farm-update-badge></farm-update-badge>
     </div>
+    <farm-import-card></farm-import-card>
     <div class="toolbar">
       <button
         class="tab ${ctx.tab === 'active' ? 'active' : ''}"

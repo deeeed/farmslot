@@ -223,18 +223,19 @@ All hooks run with cwd = the pack directory and env:
 Hook commands run through `bash -c` and the slot lifecycle shell — avoid single
 quotes in workspace, repo, and hook paths.
 
-| Hook          | When                                                                         |
-| ------------- | ---------------------------------------------------------------------------- |
-| `pre_add`     | Before product repos are cloned (e.g. seed a local fixture repo).            |
-| `post_add`    | After slots are created and validated.                                       |
-| `sync`        | During `farmslot update`, when the pack content hash changed.                |
-| `smoke`       | Last step of `project add`; non-zero exit fails the add.                     |
-| `auto_update` | Run by the gateway when idle to update the pack and workspace automatically. |
+| Hook          | When                                                                    |
+| ------------- | ----------------------------------------------------------------------- |
+| `pre_add`     | Before product repos are cloned (e.g. seed a local fixture repo).       |
+| `post_add`    | After slots are created and validated.                                  |
+| `sync`        | During `farmslot update`, when the pack content hash changed.           |
+| `smoke`       | Last step of `project add`; non-zero exit fails the add.                |
+| `auto_update` | Run by the gateway when idle, once the operator allows it for the pack. |
 
 ### `auto_update` hook contract
 
 Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). When idle, the gateway runs it from the registered pack checkout in a detached process group with `FARMSLOT_WORKSPACE`, secrets stripped, and `--json --min-hours <N>` appended (`auto-update.json` sets `auto_update: { enabled, interval_hours, timeout_minutes }`, defaults `true / 12 / 45`).
 
+- A pack brought in with `project import` or Command Center has this off until you switch on "Let this pack update itself" in the review or in Settings, or pass `--allow-auto-update-hook`. A pack added with `project add` runs it by default. Settings can switch it off.
 - Exit codes: `0` updated, `10` skipped, `1` failed, `2` usage error; other exits or timeout record failure.
 - stdout is one JSON line (`enabled`, `lastResult`, `reason`, `exitCode`, `lastCheck`, `lastUpdate`, `lastFailure`, `before`, `after`, `log`); unknown fields and stderr are ignored.
 - A persisted maintenance guard holds dispatch admission across gateway restarts and adopts the outcome when the process group exits.
@@ -350,6 +351,14 @@ A plan lists the exact commits, every hook and setup script with its content, an
 | Directory | A local path                                                                            |
 
 `--ref` follows a branch, tag or full commit id, and later updates follow it too. `project update --ref HEAD` returns to the default branch. `--claim <project>` lets a pack own a directory that was placed by hand.
+
+### In Command Center
+
+Open `#import`, or press "Import a farm" on an empty farm or "Import or adopt" in Settings. The review shows the same plan as the CLI. The scripts run on the gateway machine as the gateway's user, so Import stays off until you accept them.
+
+`https://<command-center>/#import?pack=<url>&ref=<ref>` and `farmslot://import?pack=<url>` fill the form in. Nothing is fetched until you press Review.
+
+The project page in Settings shows the source, ref, installed commit and last check. From there you can check now, review an update, switch the background check or the pack's own updater, and export. The gateway looks for updates about every six hours; `--no-auto-check` or the switch turns that off. Fleet and Runs show "Farm update" when there is one.
 
 ### What is recorded
 

@@ -4,7 +4,7 @@ import { Events, type Run, type RunCreateParams, type RunCreateResult } from '@f
 import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
 import { assertPinnedRunNativeCoverage } from '../../evals/native-coverage-guard.js';
-import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { assertFarmAdmissionOpen } from '../../host-services/farm-packs.js';
 import { normalizeStartRefRequest } from '../../projects/start-ref-policy.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
@@ -80,7 +80,7 @@ function recordOptions(
 
 /** Raises every refusal `createRun` would on these inputs, registering and persisting nothing. */
 function assertRunCreatable(params: RunCreateParams, options: RunRecordBuildOptions): void {
-  assertPackAutoUpdateAdmissionOpen();
+  assertFarmAdmissionOpen({ project: params.project });
   assertGatewayStorageAvailable();
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
   buildRunRecord(params, options);
@@ -94,6 +94,8 @@ function createRunRecordFromPlan(
   expectedQa: QueuedQaExpectation | undefined,
   transportDefault: WorkerTransportDefault | undefined,
 ): Run {
+  // Again: planning and the ticket read took a while, and an import may have started since.
+  assertFarmAdmissionOpen({ project: params.project });
   options.beforeCreate?.();
   // The ticket read awaited after the planner's duplicate check; a replace has archived by now.
   assertDuplicateRunAllowed({ ...params, replaceFailed: false }, listRuns({ active: true }).runs);
@@ -269,7 +271,7 @@ export async function runCreate(
 ): Promise<RunCreateResult> {
   assertValidTicketData(params.ticketData);
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
-  assertPackAutoUpdateAdmissionOpen();
+  assertFarmAdmissionOpen({ project: params.project });
   assertGatewayStorageAvailable();
   return useReviewWorkspaceStorage(
     () =>

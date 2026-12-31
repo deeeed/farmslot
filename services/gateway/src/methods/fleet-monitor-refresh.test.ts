@@ -207,3 +207,14 @@ test('the monitor refreshes ahead of the threshold: answering machines never tur
   }
   assert.ok(errors.mock.callCount() > 0, 'each failed refresh is reported');
 });
+
+test('a farm without machines gets an empty fleet instead of an unreadable one', async () => {
+  await rm(path.join(root, 'pool/local.json'));
+  await rm(path.join(root, 'status.json'));
+  assert.deepEqual((await fleetRefresh()).fleet.slots, []);
+  const saved = JSON.parse(await readFile(path.join(root, 'status.json'), 'utf8'));
+  assert.deepEqual(saved.slots, []);
+  const commits = statusCommits;
+  await fleetRefresh();
+  assert.equal(statusCommits, commits, 'an existing file is left alone');
+});

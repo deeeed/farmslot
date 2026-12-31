@@ -38,6 +38,7 @@ import './template-viewer.js';
 import './slot-toggle.js';
 import './slot-overrides-editor.js';
 import '../flow-graph/flow-graph.js';
+import '../project-packs/farm-source-settings.js';
 import '../shared/source-status-panel.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -114,6 +115,8 @@ export class ConfigPanel extends LitElement {
   @state() private _poolViewMode: PoolViewMode = 'structured';
   @state() private _editorContent = '';
   @state() private _editorDirty = false;
+  /** The pool file as the editor's text started, so a save never drops what changed since. */
+  private _editorBase = '';
   @state() private _editorError = '';
   private _editorMachine?: string;
   private _editorWorkspace?: string;
@@ -164,7 +167,7 @@ export class ConfigPanel extends LitElement {
       }
       if (this._selection?.kind !== 'pool' || this._selection.machine !== this._editorMachine)
         return;
-      if (state.data && !this._editorDirty) this._editorContent = state.data.raw;
+      if (state.data && !this._editorDirty) this._editorContent = this._editorBase = state.data.raw;
     },
   );
   private readonly _projectQuery = new ResourceQueryController<ConfigProjectResult>(this, () => {
@@ -498,6 +501,7 @@ export class ConfigPanel extends LitElement {
       const result = (await gateway.request(Methods.CONFIG_POOL_UPDATE, {
         machine,
         content: this._editorContent,
+        expectedContent: this._editorBase,
       })) as ConfigPoolUpdateResult;
       if (result.ok && current()) {
         this._editorDirty = false;
@@ -904,23 +908,20 @@ export class ConfigPanel extends LitElement {
     const ar = this.autoRecoveryDraft(project);
     return html`
       <div class="cp-pool-info">
-        <div class="cp-info-row">
-          <span class="cp-info-label">Repo URL</span
-          ><span class="cp-info-value">${project.repoUrl || '-'}</span>
-        </div>
-        <div class="cp-info-row">
-          <span class="cp-info-label">Default Branch</span
-          ><span class="cp-info-value">${project.defaultBranch}</span>
-        </div>
-        <div class="cp-info-row">
-          <span class="cp-info-label">CI Repo</span
-          ><span class="cp-info-value">${project.ci.repo || '-'}</span>
-        </div>
-        <div class="cp-info-row">
-          <span class="cp-info-label">Jira</span
-          ><span class="cp-info-value">${project.jira.project || '-'}</span>
-        </div>
+        ${[
+          ['Repo URL', project.repoUrl],
+          ['Default Branch', project.defaultBranch],
+          ['CI Repo', project.ci.repo],
+          ['Jira', project.jira.project],
+        ].map(
+          ([label, value]) =>
+            html`<div class="cp-info-row">
+              <span class="cp-info-label">${label}</span
+              ><span class="cp-info-value">${value || '-'}</span>
+            </div>`,
+        )}
       </div>
+      <farm-source-settings .project=${project.name}></farm-source-settings>
       ${(project.apps?.length ?? 0) > 0
         ? html`
             <div class="cp-section">

@@ -109,6 +109,7 @@ export function renderConfigPanelStyles() {
       border-radius: ${radii.sm};
       transition: background 0.15s;
       text-align: left;
+      text-decoration: none;
     }
 
     config-panel .cp-sidebar-item:hover {

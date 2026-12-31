@@ -4,7 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import type { PackOrigin, ProjectPlan } from '@farmslot/protocol';
+import {
+  allowsAutoUpdateHook,
+  checksPackUpdates,
+  type PackOrigin,
+  type PackPreferences,
+  type ProjectPlan,
+} from '@farmslot/protocol';
 import { isGitPackSource } from '@farmslot/protocol/node/farmslot-home';
 
 import {
@@ -21,14 +27,9 @@ import { isPackArchive, stagePackArchive } from './pack-archive.js';
 import { type PackTree, sameContent } from './pack-compare.js';
 import { AddError, PackOperationError } from './pack-error.js';
 import { type OverwritePolicy } from './pack-files.js';
+import { importBlockers } from './pack-import-blockers.js';
 import { planCommits, planDigest, planFiles, planScripts } from './pack-plan.js';
-import {
-  assertNotSourceBound,
-  packSourceUrl,
-  recordedPackSource,
-  sourceBoundProjects,
-  withoutUrlCredentials,
-} from './pack-source.js';
+import { assertNotSourceBound, recordedPackSource } from './pack-source.js';
 import { openStaging, packStagingRoot, type StagedPack, stagePackSource } from './pack-stage.js';
 import {
   applyPackUpdate,
@@ -50,6 +51,7 @@ import {
   workspacePoolDir,
   workspacePoolFile,
   type WorkspaceState,
+  writeState,
 } from './workspace.js';
 
 export interface PackImportRequest {
@@ -62,10 +64,8 @@ export interface PackImportRequest {
   slots?: string[];
   /** Local checkout new slot clones borrow objects from. */
   reference?: string;
-  noSetup?: boolean;
   /** Register the pack as the owner of this project directory, placed by hand. */
   claim?: string;
-  autoCheckUpdates?: boolean;
 }
 
 export interface PackUpdateRequest {
@@ -82,6 +82,10 @@ export interface ApplyOptions {
   planId: string;
   /** Exact `projects/<name>/<file>` paths, or every conflict the plan listed. */
   overwriteLocal?: readonly string[] | 'all';
+  /** Imports only: register, clone and sync; setup and preflight wait. */
+  noSetup?: boolean;
+  /** Imports only. A choice left out keeps the pack's earlier one. */
+  preferences?: PackPreferences;
 }
 
 export interface ApplyResult {
@@ -172,47 +176,6 @@ interface PreparedOperation {
   poolSlots: PoolSlot[];
 }
 
-/** What makes an import impossible whatever the operator accepts. */
-function importBlockers(
-  request: PackImportRequest,
-  { staged, pack, projects }: PackUpdate,
-  ws: Workspace,
-  state: WorkspaceState,
-): string[] {
-  const blockers: string[] = [];
-  const previous = state.packs[pack.name];
-  const sameSource = () => {
-    if (!previous) return true;
-    if (!isGitPackSource(staged.source)) return previous.source === staged.source;
-    return (
-      isGitPackSource(previous.source) &&
-      packSourceUrl(recordedPackSource(previous.source)) === staged.origin.sourceUrl
-    );
-  };
-  if (!sameSource())
-    blockers.push(
-      `pack '${pack.name}' is already installed from ${withoutUrlCredentials(previous.source)}`,
-    );
-  const bound = sourceBoundProjects();
-  for (const proj of projects) {
-    const name = projectName(proj);
-    const owner = Object.entries(state.packs).find(([, entry]) =>
-      entry.projects.includes(name),
-    )?.[0];
-    if (bound.has(name))
-      blockers.push(`project '${name}' follows a declared source (farmslot sources)`);
-    else if (owner && owner !== pack.name)
-      blockers.push(`project '${name}' belongs to pack '${owner}'`);
-    else if (!owner && request.claim !== name && existsSync(join(ws.projectsDir, name)))
-      blockers.push(
-        `projects/${name} exists and no pack owns it; claim it with --claim ${name}, or move it aside`,
-      );
-  }
-  if (request.claim && !existsSync(join(ws.projectsDir, request.claim, 'project.json')))
-    blockers.push(`projects/${request.claim} does not exist, so there is nothing to claim`);
-  return blockers;
-}
-
 function slotNotes(
   { projects, pack, base, staged }: PackUpdate,
   poolSlots: readonly PoolSlot[],
@@ -297,10 +260,6 @@ function prepareOperation(
   });
   const installed = state.packs[pack.name];
   const notes = importing && !importing.claim ? [] : slotNotes(update, poolSlots);
-  if (pack.hooks?.auto_update)
-    notes.push(
-      'this pack declares hooks.auto_update: the gateway runs it on a schedule while the farm is idle, unless auto_update.enabled is false in auto-update.json',
-    );
   if (installed && !base)
     notes.push(
       'the installed version is unknown, so every file that differs from the pack is a conflict',
@@ -314,7 +273,12 @@ function prepareOperation(
     projects: planned,
     scripts: planScripts(upstream, base, projects),
     files: planFiles(update),
-    blockers: importing ? importBlockers(importing, update, ws, state) : [],
+    ...(importing ? importBlockers(importing, update, ws, state) : { blockers: [], claimable: [] }),
+    autoUpdateHook: Boolean(pack.hooks?.auto_update),
+    choices: {
+      autoCheckUpdates: checksPackUpdates(startingChoices(installed)),
+      allowAutoUpdateHook: allowsAutoUpdateHook(startingChoices(installed)),
+    },
     notes,
     upToDate: !importing && isInstalled(update, installed),
   };
@@ -326,12 +290,12 @@ export function planPackOperation(
   request: PackRequest,
   ws: Workspace,
   progress: AddProgress,
+  operationId: string = randomUUID(),
 ): Promise<ProjectPlan> {
   return withWorkspaceLockAsync(
     ws,
     async () => {
       const state = openState(ws);
-      const operationId = randomUUID();
       const staging = openStaging(operationId);
       try {
         const staged = await stageRequest(request, ws, state, staging, progress);
@@ -378,10 +342,11 @@ export function applyPackOperation(
 }
 
 async function applyLocked(
-  { operationId, planId, overwriteLocal = [] }: ApplyOptions,
+  options: ApplyOptions,
   ws: Workspace,
   progress: AddProgress,
 ): Promise<ApplyResult> {
+  const { operationId, planId, overwriteLocal = [] } = options;
   const { request, staged } = readOperation(operationId);
   const state = openState(ws);
   const { plan } = prepareOperation(request, operationId, staged, ws, state, progress);
@@ -407,9 +372,28 @@ async function applyLocked(
   );
   assertNoConflicts(update);
   const names = update.projects.map(projectName);
-  const result = await installPrepared(request, update, ws, state, progress, overwrite, poolSlots);
+  const result = await installPrepared(request, update, ws, state, progress, options, poolSlots);
   discardPlan(operationId);
   return { pack: update.pack.name, projects: names, ...result };
+}
+
+/**
+ * Only a pack new to this farm starts with its own updater off: one installed before the choice
+ * existed keeps running it.
+ */
+const startingChoices = (installed: PackState | undefined): PackPreferences | undefined =>
+  installed ? installed.preferences : { allowAutoUpdateHook: false };
+
+/** `before` with the choices that were made; one left out stays as it was. */
+function withChoices(
+  before: PackPreferences | undefined,
+  { autoCheckUpdates, allowAutoUpdateHook }: PackPreferences = {},
+): PackPreferences {
+  return {
+    ...before,
+    ...(autoCheckUpdates === undefined ? {} : { autoCheckUpdates }),
+    ...(allowAutoUpdateHook === undefined ? {} : { allowAutoUpdateHook }),
+  };
 }
 
 async function installPrepared(
@@ -418,35 +402,30 @@ async function installPrepared(
   ws: Workspace,
   state: WorkspaceState,
   progress: AddProgress,
-  overwrite: OverwritePolicy,
+  options: ApplyOptions,
   poolSlots: readonly PoolSlot[],
 ): Promise<Pick<ApplyResult, 'slots' | 'failures' | 'add'>> {
   const names = update.projects.map(projectName);
+  const before = startingChoices(state.packs[update.pack.name]);
+  const preferences = withChoices(before, options.preferences);
   if (request.kind === 'import' && !request.claim) {
     assertPackIdle(ws, names);
     const add = await projectAddLocked(update.staged.source, ws, progress, {
       staged: update.staged,
-      overwrite,
-      noSetup: request.noSetup,
+      overwrite: update.overwrite,
+      noSetup: options.noSetup,
       projects: request.projects,
       slots: request.slots,
       reference: request.reference,
-      autoCheckUpdates: request.autoCheckUpdates,
+      preferences,
     });
     return { slots: add.slots, failures: add.failures, add };
   }
   const slots = poolSlots
     .filter((slot) => slot.project && names.includes(slot.project))
     .map(({ id }) => id);
-  applyPackUpdate(
-    update,
-    ws,
-    state,
-    progress,
-    request.kind === 'import'
-      ? { claim: { slots }, autoCheckUpdates: request.autoCheckUpdates }
-      : {},
-  );
+  const claim = request.kind === 'import' ? { claim: { slots }, preferences } : {};
+  applyPackUpdate(update, ws, state, progress, claim);
   return { slots, failures: [] };
 }
 
@@ -456,4 +435,21 @@ export function assertSameName({ pack }: PackUpdate, name: string, ws: Workspace
     'PACK_INVALID',
     `pack ${name} is now named '${pack.name}'; remove '${name}' from ${ws.statePath} and add the pack again`,
   );
+}
+
+/** Save choices for the pack that owns `project`. */
+export function savePackPreferences(
+  project: string,
+  chosen: PackPreferences,
+  ws: Workspace,
+): Promise<void> {
+  const save = async () => {
+    const state = readState(ws);
+    const [name, pack] = installedPack(state, project);
+    if (!state) return;
+    const preferences = withChoices(pack.preferences, chosen);
+    writeState(ws, { ...state, packs: { ...state.packs, [name]: { ...pack, preferences } } });
+  };
+  // A running import holds the lock for minutes; a switch says so instead of waiting for it.
+  return withWorkspaceLockAsync(ws, save, { lockWaitMs: 3_000 });
 }

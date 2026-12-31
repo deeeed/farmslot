@@ -50,6 +50,7 @@ import './fleet-health-pill.js';
 import './machine-group.js';
 import './slot-capacity-strip.js';
 import '../member/node-enrollments.js';
+import '../project-packs/farm-entry.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -1265,21 +1266,17 @@ export class FleetCanvas extends LitElement {
     }
   }
 
+  private changeSelection(event: CustomEvent<{ slotIds: string[]; selected: boolean }>) {
+    const { slotIds, selected } = event.detail;
+    this.selectedSlotIds = setFleetSelection(this.selectedSlotIds, slotIds, selected);
+  }
+
   render() {
     return html`
-      <div
-        style="display: contents"
-        @fleet-selection-change=${(
-          event: CustomEvent<{ slotIds: string[]; selected: boolean }>,
-        ) => {
-          this.selectedSlotIds = setFleetSelection(
-            this.selectedSlotIds,
-            event.detail.slotIds,
-            event.detail.selected,
-          );
-        }}
-      >
+      <div style="display: contents" @fleet-selection-change=${this.changeSelection}>
+        <farm-import-card></farm-import-card>
         <div class="toolbar">
+          <farm-update-badge></farm-update-badge>
           <fleet-health-pill></fleet-health-pill>
           <slot-capacity-strip></slot-capacity-strip>
           <div class="toggle-group">
@@ -1460,8 +1457,10 @@ export class FleetCanvas extends LitElement {
         })
       : this.groups;
     if (groups.length === 0) {
-      return html`<div class="empty">
-        No slots${this.slots.length === 0 ? ' — waiting for fleet data' : ' match filters'}
+      return html`<div class="empty" data-testid="fleet-empty">
+        ${this.slots.length === 0
+          ? html`No slots configured. <a href="#import">Import a project’s pack</a> to create them.`
+          : 'No slots match filters'}
       </div>`;
     }
     // One wait (or one load error) for the fleet, not one per machine.

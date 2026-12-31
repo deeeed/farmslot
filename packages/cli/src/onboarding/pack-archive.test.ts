@@ -155,12 +155,12 @@ test('an exported farm imports elsewhere with the same bytes, and carries nothin
       'scripts/preflight-slot.sh': '',
     });
     const plan = await planPackOperation(
-      { kind: 'import', source: join(farm.root, name), noSetup: true },
+      { kind: 'import', source: join(farm.root, name) },
       other,
       farm.progress,
     );
     assert.deepEqual(plan.blockers, []);
-    await applyPackOperation(plan, other, farm.progress);
+    await applyPackOperation({ ...plan, noSetup: true }, other, farm.progress);
     const copy = join(other.projectsDir, 'app-farm');
     assert.equal(readFileSync(join(copy, 'templates/worker.md'), 'utf-8'), 'edited here\n');
     assert.equal(lstatSync(join(copy, 'setup/cli.sh')).mode & 0o111, 0o111);

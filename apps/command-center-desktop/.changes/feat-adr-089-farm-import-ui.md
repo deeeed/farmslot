@@ -1,0 +1,1 @@
+- Open `farmslot://import?pack=<url>` links as a filled-in import form.

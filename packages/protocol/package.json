@@ -640,6 +640,11 @@
       "import": "./dist/node/socket-heartbeat.js",
       "default": "./dist/node/socket-heartbeat.js"
     },
+    "./surfaces/import-link": {
+      "types": "./dist/surfaces/import-link.d.ts",
+      "import": "./dist/surfaces/import-link.js",
+      "default": "./dist/surfaces/import-link.js"
+    },
     "./surfaces/view-links": {
       "types": "./dist/surfaces/view-links.d.ts",
       "import": "./dist/surfaces/view-links.js",

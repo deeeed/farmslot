@@ -105,6 +105,12 @@ export const fleetCanvasStyles = css`
     flex-direction: column;
     gap: ${unsafeCSS(spacing.xl)};
   }
+  farm-import-card {
+    --farm-import-card-margin: 16px 16px 0;
+  }
+  .empty a {
+    color: ${unsafeCSS(colors.accent)};
+  }
   .empty {
     color: ${unsafeCSS(colors.textMuted)};
     font-family: ${unsafeCSS(fonts.mono)};

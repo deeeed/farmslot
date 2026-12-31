@@ -5,7 +5,13 @@ import { Events, type ProjectConfig, type SlotStatus } from '@farmslot/protocol'
 
 import { tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { loadFleetStatus, loadProjectConfigs } from '../fleet/state.js';
+import {
+  initFarmPacks,
+  isProjectOperationActive,
+  stopFarmPacks,
+} from '../host-services/farm-packs.js';
 import { initPackAutoUpdate, stopPackAutoUpdate } from '../host-services/pack-auto-update.js';
+import { fleetRefresh } from '../methods/fleet.js';
 import { slotRecycle } from '../methods/slot.js';
 import { parkFreedSlotIds } from '../run-engine/gate-held-lifecycle.js';
 
@@ -45,16 +51,25 @@ export function initAutoRecycle(broadcast: BroadcastFn): void {
   console.log('[auto-recycle] initialized — first scan in 30s');
   const orchestrates = process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1';
   if (orchestrates) startIdleMainRefresh(broadcast);
+  const dispatchQueued = () =>
+    void tryDispatchNext().catch((err) => console.error('[dispatch-queue]', err));
   initPackAutoUpdate(broadcast, {
     enableScheduler: orchestrates,
-    onGuardCleared: () =>
-      void tryDispatchNext().catch((err) => console.error('[dispatch-queue]', err)),
+    isImporting: isProjectOperationActive,
+    onGuardCleared: dispatchQueued,
+  });
+  initFarmPacks({
+    broadcast,
+    scheduleChecks: orchestrates,
+    refreshFleet: fleetRefresh,
+    dispatchQueued,
   });
 }
 
 export function stopAutoRecycle(): void {
   stopIdleMainRefresh();
   stopPackAutoUpdate();
+  stopFarmPacks();
   if (timer) {
     clearInterval(timer);
     timer = null;

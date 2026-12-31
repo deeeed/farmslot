@@ -19,6 +19,7 @@ import { isGatewayDraining } from '../core/gateway-drain.js';
 import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
 import { loadFleetStatus, loadProjectConfigs } from '../fleet/state.js';
+import { isProjectOperationActive } from '../host-services/farm-packs.js';
 import { isPackAutoUpdateMaintenanceActive } from '../host-services/pack-auto-update.js';
 import { fleetRefreshSlots } from '../methods/fleet-refresh.js';
 import { observeSlotWorkspaces } from '../methods/slot/workspace.js';
@@ -112,7 +113,8 @@ export class IdleMainRefresher {
         !due.length ||
         isGatewayDraining() ||
         isGatewayShuttingDown() ||
-        isPackAutoUpdateMaintenanceActive()
+        isPackAutoUpdateMaintenanceActive() ||
+        isProjectOperationActive()
       )
         return [];
       for (const project of due) this.lastRefreshAt.set(project, this.now());

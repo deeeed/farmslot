@@ -130,6 +130,9 @@
     "git.unstage": {
       "reason": "Slot Workspace git view (web UI)."
     },
+    "project.operation": {
+      "reason": "Progress of an import or update started in Command Center; the CLI runs the same engine in place."
+    },
     "providerAccounts.resetOptions": {
       "reason": "Settings → Subscriptions reads the banked resets of the account it opens."
     },

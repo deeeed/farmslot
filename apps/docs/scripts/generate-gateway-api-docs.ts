@@ -126,7 +126,14 @@ function gatewayCapabilitiesSnapshot(): GatewayCapabilitiesSnapshot {
 }
 
 function inferSafetyTier(method: string): string {
-  if (method.includes('delete') || method.includes('discard') || method.includes('resolve')) {
+  if (
+    method.includes('delete') ||
+    method.includes('discard') ||
+    method.includes('resolve') ||
+    // Their apply step installs a pack and runs its scripts.
+    method === Methods.PROJECT_IMPORT ||
+    method === Methods.PROJECT_UPDATE
+  ) {
     return 'high-impact';
   }
   if (
@@ -160,6 +167,9 @@ function inferSafetyTier(method: string): string {
     method === Methods.RUN_SEARCH_ARTIFACTS ||
     // Deterministic disk-and-config inspection of farm integration maturity (L1-L5).
     method === Methods.PROJECT_INTEGRATION_STATUS ||
+    // Installed versions and last checks from files, and the progress of one import or update.
+    method === Methods.PROJECT_SOURCE_STATUS ||
+    method === Methods.PROJECT_OPERATION ||
     // Asks hosts which native builds they can install; builds nothing and starts no run.
     method === Methods.EVAL_COVERAGE_PREFLIGHT ||
     // Lists the files of a workspace.

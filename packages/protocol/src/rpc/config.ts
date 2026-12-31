@@ -124,6 +124,8 @@ export interface ConfigSlotUpdateResult {
 export interface ConfigPoolUpdateParams {
   machine: string;
   content: string;
+  /** The text the edit started from. A file that changed since is refused, not overwritten. */
+  expectedContent?: string;
 }
 
 export interface ConfigPoolUpdateResult {

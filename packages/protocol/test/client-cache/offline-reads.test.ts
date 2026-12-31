@@ -20,6 +20,8 @@ const MEMORY_ONLY_REGISTERED_READS = new Set<string>([
   Methods.COPILOT_SOUL_GET,
   Methods.COPILOT_MEMORY_GET,
   Methods.NATIVE_SESSION_WORK_READ,
+  // A plan holds diffs of the operator's files and the pack's scripts.
+  Methods.PROJECT_OPERATION,
 ]);
 
 test('every registered read is persisted and bounded (ADR-071 Amendment 2)', () => {

@@ -57,6 +57,7 @@ export * from './pr-rules.js';
 export * from './pr-watch.js';
 export * from './principal.js';
 export * from './project-integration.js';
+export * from './project-packs.js';
 export * from './provider-accounts.js';
 export * from './registry.js';
 export * from './resource-observers.js';

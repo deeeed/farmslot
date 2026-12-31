@@ -156,6 +156,7 @@ export const Events = {
   // Large remote file transfer progress (node ↔ gateway ↔ CC)
   FILE_TRANSFER_PROGRESS: 'file.transfer.progress',
   PACKS_AUTO_UPDATE_UPDATED: 'packs.autoUpdate.updated',
+  PROJECT_OPERATION_STEP: 'project.operation.step',
   /** Personal state; delivered only to the identity it belongs to. */
   OPERATOR_PREFS_UPDATED: 'operator.prefs.updated',
   OPERATOR_PINS_UPDATED: 'operator.pins.updated',

@@ -102,6 +102,14 @@ import { personalPins, personalQuickAsks } from '../../methods/operator-lists.js
 import { getOperatorPrefs, setOperatorPrefs } from '../../methods/operator-prefs.js';
 import type { RecordOwner } from '../../methods/owner-record-store.js';
 import { projectIntegrationStatus } from '../../methods/project-integration.js';
+import {
+  projectCheckUpdates,
+  projectExport,
+  projectImport,
+  projectOperation,
+  projectSourceStatus,
+  projectUpdate,
+} from '../../methods/project-packs.js';
 import { searchQuery } from '../../methods/search.js';
 import {
   readSessionTransportSettings,
@@ -200,6 +208,12 @@ export const configWorkspaceRoutes: DomainRouteTable = {
     configProjectBacklogUpdate(p as ConfigProjectBacklogUpdateParams),
   [Methods.PROJECT_INTEGRATION_STATUS]: (p) =>
     projectIntegrationStatus(p as ProjectIntegrationMaturityParams),
+  [Methods.PROJECT_IMPORT]: (p) => projectImport(p),
+  [Methods.PROJECT_UPDATE]: (p) => projectUpdate(p),
+  [Methods.PROJECT_EXPORT]: (p) => projectExport(p),
+  [Methods.PROJECT_OPERATION]: (p) => projectOperation(p),
+  [Methods.PROJECT_SOURCE_STATUS]: () => projectSourceStatus(),
+  [Methods.PROJECT_CHECK_UPDATES]: (p) => projectCheckUpdates(p),
 
   // Filesystem
   [Methods.FS_INDEX]: (p, ctx) => readWorkspaceIndexRoute(ctx.method, p, routePrincipal(ctx)),

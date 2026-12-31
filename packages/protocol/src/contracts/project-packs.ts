@@ -1,6 +1,6 @@
 /**
- * Farm import, export and update (ADR-089). Types only: the engine is in
- * `packages/cli/src/onboarding/`, and clients that show a plan or a version import nothing at runtime.
+ * Farm import, export and update (ADR-089). The engine is in `packages/cli/src/onboarding/`; the
+ * gateway runs it as a child process (`rpc/project-packs.ts`).
  */
 
 /** What was installed. Optional on a pack's `state.json` entry; older installs have none. */
@@ -17,9 +17,24 @@ export interface PackOrigin {
   archiveSha256?: string;
   /** Absent when an older install was recognised from its clone. */
   installedAt?: string;
-  /** False unless the operator turns it on. */
-  autoCheckUpdates: boolean;
 }
+
+/** What the operator chose for one pack, kept beside its origin. */
+export interface PackPreferences {
+  /** Look for updates in the background. Absent means yes. */
+  autoCheckUpdates?: boolean;
+  /**
+   * Let the gateway run the pack's own `hooks.auto_update`. A new import stores false until the
+   * operator allows it; absent means a pack installed before the choice existed, which keeps running.
+   */
+  allowAutoUpdateHook?: boolean;
+}
+
+export const checksPackUpdates = (preferences?: PackPreferences): boolean =>
+  preferences?.autoCheckUpdates !== false;
+
+export const allowsAutoUpdateHook = (preferences?: PackPreferences): boolean =>
+  preferences?.allowAutoUpdateHook !== false;
 
 export interface PackSubmodule {
   path: string;
@@ -54,7 +69,16 @@ export type ProjectOperationErrorCode =
   | 'PROJECT_BUSY'
   | 'LOCAL_CONFLICT'
   | 'NOT_INSTALLED'
-  | 'EXPORT_REFUSED';
+  | 'EXPORT_REFUSED'
+  /** Anything without a code of its own; the message says what happened. */
+  | 'OPERATION_FAILED';
+
+export interface ProjectOperationError {
+  code: ProjectOperationErrorCode;
+  message: string;
+  /** `PROJECT_BUSY`: the active runs to wait for. */
+  runs?: string[];
+}
 
 export interface ProjectPlanCommit {
   /** `.` for the pack, else the submodule path. */
@@ -97,6 +121,12 @@ export interface ProjectPlan {
   files: ProjectPlanFile[];
   /** Reasons apply would refuse whatever the operator accepts. */
   blockers: string[];
+  /** Projects placed by hand that this pack could own; plan again with `claim` to take one. */
+  claimable: string[];
+  /** The pack declares `hooks.auto_update`, which runs its own code on a schedule once allowed. */
+  autoUpdateHook: boolean;
+  /** What applies after an import that sends no choices: the pack's saved ones, or the defaults. */
+  choices: Required<PackPreferences>;
   notes: string[];
   /** An update that would install exactly what is installed. */
   upToDate: boolean;
@@ -108,5 +138,9 @@ export interface ProjectSourceStatus {
   pack?: string;
   origin?: PackOrigin;
   check?: PackCheck;
-  localEdits: number;
+  preferences?: PackPreferences;
+  /** From the gateway: the pack declares `hooks.auto_update`. */
+  autoUpdateHook?: boolean;
+  /** Counted by the CLI only: it compares every file with the installed base. */
+  localEdits?: number;
 }

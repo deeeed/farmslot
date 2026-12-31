@@ -1,0 +1,4 @@
+- Import a project pack from Git or an archive at `#import`. You see its commits, scripts and files before anything is installed, then follow each step live.
+- An empty farm shows "Import a farm" on Home, Fleet and Runs. Fleet says "No slots configured" instead of waiting forever.
+- Fleet and Runs show "Farm update" when a pack has a newer version.
+- The project page in Settings shows where a project came from, checks for updates, reviews them, switches automatic checks and the pack's own updater, and exports the project.

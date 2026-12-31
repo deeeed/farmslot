@@ -1,21 +1,21 @@
 // onboarding/pack-status.ts: which version each project has, and what its remote last answered.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import {
-  isRecord,
-  type PackCheck,
-  type PackCheckError,
-  type PackCheckState,
-  type PackOrigin,
-  type ProjectSourceStatus,
+import type {
+  PackCheck,
+  PackCheckError,
+  PackOrigin,
+  ProjectSourceStatus,
 } from '@farmslot/protocol';
+import { isGitPackSource, resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
 import {
-  farmslotHome,
-  isGitPackSource,
-  resolvePackCheckoutDir,
-} from '@farmslot/protocol/node/farmslot-home';
+  packChecksFile,
+  packCheckState,
+  projectSourceStatuses,
+  readPackChecks,
+} from '@farmslot/slot-config';
 
 import { gitOriginUrl } from './git-probe.js';
 import { projectName } from './pack.js';
@@ -27,42 +27,9 @@ import {
   REMOTE_TIMEOUT_MS,
   unattendedGitEnv,
 } from './pack-git.js';
-import {
-  FULL_SHA,
-  packSourceUrl,
-  sourceBoundProjects,
-  withoutUrlCredentials,
-} from './pack-source.js';
+import { FULL_SHA, packSourceUrl, withoutUrlCredentials } from './pack-source.js';
 import { writeJsonAtomic } from './pool-config.js';
 import { type PackState, readState, type Workspace } from './workspace.js';
-
-const checksFile = () => join(farmslotHome(), 'state', 'pack-update-checks.json');
-
-export function readPackChecks(): Record<string, PackCheck> {
-  const file = checksFile();
-  if (!existsSync(file)) return {};
-  const stored: unknown = JSON.parse(readFileSync(file, 'utf-8'));
-  return isRecord(stored) && isRecord(stored.packs)
-    ? (stored.packs as Record<string, PackCheck>)
-    : {};
-}
-
-/**
- * Compare the last answer with what is installed now, not with what was installed when it was
- * asked: an update applied since then clears the badge without another request.
- */
-export function packCheckState(
-  origin: PackOrigin | undefined,
-  { remoteShas, lastCheckedAt }: Pick<PackCheck, 'remoteShas' | 'lastCheckedAt'>,
-): PackCheckState {
-  // An answer older than the fetch that was installed says nothing about what came after it.
-  if (lastCheckedAt && origin?.installedAt && lastCheckedAt < origin.installedAt) return 'current';
-  if (!origin?.installedSha || !remoteShas['.']) return 'unknown';
-  const installed = [{ path: '.', sha: origin.installedSha }, ...(origin.submodules ?? [])];
-  if (installed.some(({ path, sha }) => remoteShas[path] !== undefined && remoteShas[path] !== sha))
-    return 'update-available';
-  return installed.every(({ path }) => remoteShas[path] !== undefined) ? 'current' : 'unknown';
-}
 
 /** The recorded origin, or what an older install's clone proves while it still matches the hash. */
 function packOrigin(ws: Workspace, name: string, pack: PackState): PackOrigin | undefined {
@@ -74,7 +41,6 @@ function packOrigin(ws: Workspace, name: string, pack: PackState): PackOrigin | 
     kind: 'git',
     installedSha: commits.sha,
     ...(commits.submodules.length > 0 ? { submodules: commits.submodules } : {}),
-    autoCheckUpdates: false,
   };
 }
 
@@ -94,48 +60,30 @@ function localEdits(ws: Workspace, name: string, pack: PackState): Map<string, n
   );
 }
 
-/** Version and update status of every project, or one. Never touches the network. */
+/** Version, update status and local edits of every project, or one. Never touches the network. */
 export function projectSourceStatus(ws: Workspace, project?: string): ProjectSourceStatus[] {
-  const packs = Object.entries(readState(ws)?.packs ?? {});
-  const bound = sourceBoundProjects();
-  const checks = readPackChecks();
-  const placed = existsSync(ws.projectsDir)
-    ? readdirSync(ws.projectsDir).filter((name) =>
-        existsSync(join(ws.projectsDir, name, 'project.json')),
-      )
-    : [];
-  const names = [
-    ...new Set([...placed, ...packs.flatMap(([, pack]) => pack.projects), ...bound]),
-  ].sort();
-  if (project !== undefined && !names.includes(project))
+  const packs = readState(ws)?.packs ?? {};
+  const statuses = projectSourceStatuses(ws.projectsDir, packs, {
+    project,
+    originOf: (name) => packOrigin(ws, name, packs[name]),
+  });
+  if (project !== undefined && statuses.length === 0) {
+    const names = projectSourceStatuses(ws.projectsDir, packs).map((status) => status.project);
     throw new PackOperationError(
       'NOT_INSTALLED',
       `no project '${project}' (have: ${names.join(', ') || 'none'})`,
     );
-  const wanted = names.filter((name) => project === undefined || name === project);
-  const details = new Map(
-    packs
-      .filter(([, pack]) => pack.projects.some((name) => wanted.includes(name)))
-      .map(([name, pack]) => [
-        name,
-        { origin: packOrigin(ws, name, pack), edits: localEdits(ws, name, pack) },
-      ]),
+  }
+  const edits = new Map(
+    [...new Set(statuses.flatMap(({ pack }) => pack ?? []))].flatMap((name) => [
+      ...localEdits(ws, name, packs[name]),
+    ]),
   );
-  return wanted.map((name): ProjectSourceStatus => {
-    if (bound.has(name)) return { project: name, kind: 'source-bound', localEdits: 0 };
-    const pack = packs.find(([, entry]) => entry.projects.includes(name))?.[0];
-    const detail = pack === undefined ? undefined : details.get(pack);
-    if (pack === undefined || !detail) return { project: name, kind: 'unmanaged', localEdits: 0 };
-    const check = checks[pack];
-    return {
-      project: name,
-      kind: 'installed',
-      pack,
-      ...(detail.origin ? { origin: detail.origin } : {}),
-      ...(check ? { check: { ...check, state: packCheckState(detail.origin, check) } } : {}),
-      localEdits: detail.edits.get(name) ?? 0,
-    };
-  });
+  return statuses.map((status) =>
+    status.kind === 'installed'
+      ? { ...status, localEdits: edits.get(status.project) ?? 0 }
+      : status,
+  );
 }
 
 type RemoteAnswer = { sha: string } | { error: PackCheckError };
@@ -227,18 +175,20 @@ async function checkPack(
   };
 }
 
-/** Ask the remotes of the packs behind `project`, or of all packs, and store the answers. */
-export async function checkPackUpdates(ws: Workspace, project?: string): Promise<void> {
+/** Ask the remotes of the packs behind these projects, or of all packs, and store the answers. */
+export async function checkPackUpdates(ws: Workspace, projects?: readonly string[]): Promise<void> {
   const packs = Object.entries(readState(ws)?.packs ?? {}).filter(
-    ([, pack]) => project === undefined || pack.projects.includes(project),
+    ([, pack]) => !projects || projects.some((name) => pack.projects.includes(name)),
   );
   const checks = readPackChecks();
+  mkdirSync(dirname(packChecksFile()), { recursive: true });
   for (const [name, pack] of packs) {
     const check = await checkPack(ws, name, pack, checks[name]);
-    if (check) checks[name] = check;
+    if (!check) continue;
+    checks[name] = check;
+    // Each answer counts, also when a later pack is slow enough to end the whole check.
+    writeJsonAtomic(packChecksFile(), { version: 1, packs: checks });
   }
-  mkdirSync(dirname(checksFile()), { recursive: true });
-  writeJsonAtomic(checksFile(), { version: 1, packs: checks });
 }
 
 export function shortVersion(origin: PackOrigin | undefined): string {

@@ -77,7 +77,6 @@ export function stagePackSource(
       ...(commits ? { installedSha: commits.sha } : {}),
       ...(commits?.submodules.length ? { submodules: commits.submodules } : {}),
       installedAt,
-      autoCheckUpdates: false,
     };
     return { source: dir, dir, checkout: dir, origin };
   }
@@ -92,7 +91,6 @@ export function stagePackSource(
     installedSha: commits.sha,
     ...(commits.submodules.length > 0 ? { submodules: commits.submodules } : {}),
     installedAt,
-    autoCheckUpdates: false,
   };
   return { source, dir, checkout, origin, commits };
 }
@@ -123,7 +121,6 @@ export function nextOrigin(
   previous: PackState | undefined,
   staged: StagedPack,
   complete: boolean,
-  autoCheckUpdates?: boolean,
 ): Pick<PackState, 'origin'> {
   const before = previous?.origin;
   if (!complete) return before ? { origin: before } : {};
@@ -132,10 +129,6 @@ export function nextOrigin(
     before.installedSha === staged.origin.installedSha &&
     JSON.stringify(before.submodules) === JSON.stringify(staged.origin.submodules);
   return {
-    origin: {
-      ...staged.origin,
-      ...(unchanged ? { installedAt: before.installedAt } : {}),
-      autoCheckUpdates: autoCheckUpdates ?? before?.autoCheckUpdates ?? false,
-    },
+    origin: { ...staged.origin, ...(unchanged ? { installedAt: before.installedAt } : {}) },
   };
 }

@@ -1,0 +1,3 @@
+- Add the `project.import`, `project.update`, `project.export`, `project.operation`, `project.sourceStatus` and `project.checkUpdates` contracts, and the `project.operation.step` event.
+- Move `autoCheckUpdates` from `PackOrigin` to `PackPreferences`, beside `allowAutoUpdateHook`.
+- Add `@farmslot/protocol/surfaces/import-link`, which reads and writes import links.
