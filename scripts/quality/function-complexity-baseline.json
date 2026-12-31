@@ -2406,8 +2406,8 @@
       "complexity": 59
     },
     "packages/recipe-cli/src/harness/commands/artifacts-markdown.ts::renderTaskArtifactsMarkdown": {
-      "lines": 154,
-      "complexity": 33
+      "lines": 123,
+      "complexity": 25
     },
     "packages/recipe-cli/src/harness/commands/call.ts::parameterValidationHelp.cb:findings.flatMap": {
       "lines": 66,

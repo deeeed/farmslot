@@ -17,17 +17,39 @@ import {
 import { harnessAdapter } from './adapters.js';
 import { harnessHost } from './host.js';
 import { isRecord } from './parse-args.js';
+import {
+  reviewWeakenedChecks,
+  type WeakenedCheck,
+  weakenedCheckLines,
+  type WeakenedCheckReview,
+} from './weakened-checks.js';
 
 export interface RunReport {
   path: string;
   preview: string[];
+  /** The report's part of the run's JSON result. */
+  fields: { reportPath: string; weakenedChecks?: WeakenedCheck[] };
 }
 
-export function writeRunReport(context: RecipeArtifactFinalization): RunReport {
+/** The report of a finished run, compared with the earlier attempts of its task. */
+export async function writeReviewedRunReport(
+  context: RecipeArtifactFinalization,
+): Promise<RunReport> {
+  const { artifactsDir, summary, trace } = context;
+  return writeRunReport(context, await reviewWeakenedChecks(artifactsDir, { summary, trace }));
+}
+
+export function writeRunReport(
+  context: RecipeArtifactFinalization,
+  weakened: WeakenedCheckReview = { checks: [], unread: [] },
+): RunReport {
+  const weakenedChecks = weakened.checks.length > 0 ? { weakenedChecks: weakened.checks } : {};
+  context.annotateSummary(weakenedChecks);
   const lines = renderRunReport(
     context.summary,
     [...context.trace],
     interruptedVideo(context.artifacts()),
+    weakenedCheckLines(weakened),
   );
   const reportPath = path.join(context.artifactsDir, 'report.md');
   fs.writeFileSync(reportPath, `${lines.join('\n')}\n`);
@@ -39,6 +61,7 @@ export function writeRunReport(context: RecipeArtifactFinalization): RunReport {
   });
   return {
     path: reportPath,
+    fields: { reportPath, ...weakenedChecks },
     preview: lines
       .filter((line) => line.startsWith('- '))
       .slice(0, 6)
@@ -212,6 +235,7 @@ function renderRunReport(
   summary: Record<string, unknown>,
   entries: unknown[],
   video?: { path: string; interruption: RecipeRecordingInterruption },
+  weakened: readonly string[] = [],
 ): string[] {
   // A run that failed only because its recording stopped proved what it ran, with partial video.
   const status = onlyCaptureInterrupted(entries)
@@ -224,6 +248,8 @@ function renderRunReport(
     `Duration: ${formatDuration(Number(summary.durationMs ?? 0))}`,
     `Nodes: ${Number(summary.passed ?? 0)}/${Number(summary.total ?? entries.length)} passed`,
   ];
+  if (weakened.length > 0)
+    lines.push('', '## Weakened checks', ...weakened.map((line) => `- REVIEW ${line}`));
   const sideFindings = isRecord(summary.sideFindings) ? summary.sideFindings : undefined;
   const sideFindingCounts =
     sideFindings && isRecord(sideFindings.counts) ? sideFindings.counts : undefined;

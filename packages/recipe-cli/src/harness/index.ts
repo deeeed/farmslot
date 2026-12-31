@@ -431,6 +431,7 @@ export {
   indexProductProvenanceArtifact,
   recipeCdpPorts,
   type RunReport,
+  writeReviewedRunReport,
   writeRunReport,
   writeViolationReport,
 } from './run-report.js';
