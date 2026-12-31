@@ -5320,6 +5320,7 @@ __metadata:
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff"
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text"
+    "@t3tools/mobile-terminal-native": "link:./modules/t3-terminal"
     "@types/babel__core": "npm:^7"
     "@types/node": "npm:^25.9.1"
     "@types/react": "npm:~19.3.0"
@@ -7839,6 +7840,12 @@ __metadata:
 "@t3tools/mobile-source-text@link:./modules/t3-source-text::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
   version: 0.0.0-use.local
   resolution: "@t3tools/mobile-source-text@link:./modules/t3-source-text::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
+  languageName: node
+  linkType: soft
+
+"@t3tools/mobile-terminal-native@link:./modules/t3-terminal::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
+  version: 0.0.0-use.local
+  resolution: "@t3tools/mobile-terminal-native@link:./modules/t3-terminal::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
   languageName: node
   linkType: soft
 

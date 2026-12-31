@@ -22,7 +22,6 @@ import {
   formatTerminalQuickAskPrompt,
   Methods,
   type SlotAgentTargetParams,
-  type TerminalData,
   type TerminalWorkerSnapshotResult,
   type TmuxWorkerListResult,
   type TmuxWorkerRef,
@@ -108,8 +107,8 @@ import { useTerminalTailLines } from './use-terminal-tail-lines';
 import { type TerminalVoiceDraft, useTerminalVoiceClips } from './use-terminal-voice-clips';
 import { useTerminalVoiceRuntime } from './use-terminal-voice-runtime';
 import { useWorkerTerminalInput } from './use-worker-terminal-input';
+import { useWorkerTerminalStream } from './use-worker-terminal-stream';
 
-const TERMINAL_DATA_EVENT = 'terminal.data';
 const TERMINAL_TAIL_MAX_CHARS = 20_000;
 const TERMINAL_WORKER_SNAPSHOT_LINES = 1000;
 const VOICE_RECORDING_CONFIG: RecordingConfig = {
@@ -353,40 +352,21 @@ export function TerminalPane({
     void loadSnapshot();
   }, [loadSnapshot]);
 
-  useEffect(() => {
-    if (!client || status !== 'connected' || !worker) return;
-    let mounted = true;
-    if (proof) {
-      proof.current.subscriptionStarts++;
-      proof.current.stream = 'connecting';
-    }
-    const matches = (data: TerminalData) =>
-      data.worker?.nodeId === worker.nodeId && data.worker?.target === worker.target;
-    const unsub = client.subscribe(TERMINAL_DATA_EVENT, (payload) => {
-      const data = payload as TerminalData;
-      if (!mounted || !matches(data)) return;
-      terminalRef.current?.write(data.data);
-      appendTerminalTail(data.data);
-      setError((prev) => (prev === null ? prev : null));
-    });
-    client
-      .request(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker }, 10_000)
-      .then(() => {
-        if (mounted && proof) proof.current.stream = 'live';
-        setError(null);
-      })
-      .catch(requestFailed);
-    return () => {
-      mounted = false;
-      if (proof) proof.current.stream = 'connecting';
-      unsub();
-      client.request(Methods.TERMINAL_WORKER_UNSUBSCRIBE, { worker }, 5_000).catch((err: Error) => {
-        // Unsubscribe can race with tmux pane teardown; after unmount there is no visible
-        // worker terminal state to update, and socket cleanup releases handlers too.
-        console.warn(`[terminal-worker] unsubscribe failed for ${worker.target}: ${err.message}`);
-      });
-    };
-  }, [appendTerminalTail, client, proof, requestFailed, status, worker]);
+  const repaintTerminal = useWorkerTerminalStream(
+    client,
+    status === 'connected',
+    worker,
+    {
+      onData: (data) => {
+        terminalRef.current?.write(data);
+        appendTerminalTail(data);
+        setError((prev) => (prev === null ? prev : null));
+      },
+      onLive: () => setError(null),
+      onError: requestFailed,
+    },
+    proof,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -1033,6 +1013,7 @@ export function TerminalPane({
             directInput={terminalDirectInput}
             initialText={lines.join('\r\n')}
             mode={terminalViewMode}
+            onEngineChange={repaintTerminal}
             onInput={sendInput}
             onRemoteScroll={handleRemoteScroll}
             onResize={resize}

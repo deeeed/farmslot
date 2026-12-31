@@ -139,6 +139,7 @@ function nativeRepo(f, { tag } = {}) {
     'deps',
     'modules',
     'plugins',
+    'scripts/install-ghostty-prebuilts.mjs',
     'scripts/install-sherpa-prebuilts.mjs',
   ])
     cpSync(path.join(realApp, name), path.join(f.app, name), { recursive: true });
@@ -489,6 +490,7 @@ test('an update is refused when a native file changed without a version bump', (
   const cases = [
     [/app\.config\.ts/, append('apps/companion/app.config.ts')],
     [/eas\.json/, append('apps/companion/eas.json')],
+    [/install-ghostty-prebuilts/, append('apps/companion/scripts/install-ghostty-prebuilts.mjs')],
     [/install-sherpa-prebuilts/, append('apps/companion/scripts/install-sherpa-prebuilts.mjs')],
     [/withMetroPort\.cjs/, append('apps/companion/plugins/withMetroPort.cjs')],
     [/T3SourceText\.podspec/, append('apps/companion/modules/t3-source-text/T3SourceText.podspec')],

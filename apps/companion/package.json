@@ -84,6 +84,7 @@
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights",
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff",
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text",
+    "@t3tools/mobile-terminal-native": "link:./modules/t3-terminal",
     "expo": "~58.1.5",
     "expo-asset": "~58.0.21",
     "expo-camera": "~58.0.15",
@@ -152,7 +153,8 @@
           "@farmslot/mobile-websocket",
           "@t3tools/mobile-highlights-native",
           "@t3tools/mobile-review-diff-native",
-          "@t3tools/mobile-source-text"
+          "@t3tools/mobile-source-text",
+          "@t3tools/mobile-terminal-native"
         ]
       }
     },

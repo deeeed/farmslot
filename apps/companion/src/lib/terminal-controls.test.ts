@@ -87,6 +87,13 @@ test('runner without a key profile resolves to no extra row', () => {
   assert.deepEqual(terminalExtraKeyRows(resolved.profile, []), []);
 });
 
+test('the native terminal is off until it is saved as on', () => {
+  assert.equal(parseTerminalPrefs(null).nativeTerminal, false);
+  assert.equal(parseTerminalPrefs('{"terminalDirectInput":true}').nativeTerminal, false);
+  const stored = serializeTerminalPrefs({ ...parseTerminalPrefs(null), nativeTerminal: true });
+  assert.equal(parseTerminalPrefs(stored).nativeTerminal, true);
+});
+
 test('saved runner choice survives a prefs reload until it is cleared', () => {
   const context: TerminalRunnerContext = { paneKey: PANE, linkedRunner: 'codex' };
   const stored = serializeTerminalPrefs({

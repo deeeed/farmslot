@@ -22,6 +22,7 @@ const NATIVE_PATHS = [
   'modules',
   'plugins',
   'scripts/eas-build-pre-install.sh',
+  'scripts/install-ghostty-prebuilts.mjs',
   'scripts/install-sherpa-prebuilts.mjs',
 ].map((name) => `${APP}/${name}`);
 // The devDependencies that never reach the app. Expo links native modules found in the others.

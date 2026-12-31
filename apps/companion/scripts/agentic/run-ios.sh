@@ -198,6 +198,8 @@ RUN_ENV=(
 )
 
 node "${SCRIPT_DIR}/../install-sherpa-prebuilts.mjs"
+# The podspec runs this too, but a build that reuses Pods does not evaluate it.
+node "${SCRIPT_DIR}/../install-ghostty-prebuilts.mjs" ios
 
 set +e
 bash scripts/doctor/ios-build.sh

@@ -1,0 +1,69 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.terminal'
+version = '0.0.0'
+
+// Farmslot: libghostty-vt ships for the ARM ABIs only. An x86 build gets no native library and the
+// app keeps its web terminal.
+def requestedArchitectures = project.findProperty('reactNativeArchitectures')
+def terminalAbis = ['arm64-v8a', 'armeabi-v7a']
+if (requestedArchitectures) {
+  terminalAbis = terminalAbis.intersect(requestedArchitectures.split(',')*.trim())
+}
+
+android {
+  namespace 'expo.modules.t3terminal'
+  ndkVersion rootProject.ext.ndkVersion
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+
+    if (terminalAbis) {
+      ndk {
+        abiFilters(*terminalAbis)
+      }
+
+      externalNativeBuild {
+        cmake {
+          cppFlags '-std=c++17 -Wall -Wextra -Werror'
+        }
+      }
+    }
+  }
+
+  // Nothing checked the libraries of an x86 build, so it packages none.
+  if (!terminalAbis) {
+    sourceSets.main.jniLibs.srcDirs = []
+  }
+
+  if (terminalAbis) {
+    externalNativeBuild {
+      cmake {
+        path 'src/main/cpp/CMakeLists.txt'
+        version '3.22.1'
+      }
+    }
+  }
+}
+
+// Farmslot: the libraries are not in Git. Fetch them, checked by SHA-256, or fail the build.
+if (terminalAbis) {
+  def installPrebuilts = tasks.register('installGhosttyPrebuilts', Exec) {
+    // canonicalFile: this project is reached through a node_modules symlink.
+    def script = new File(projectDir.canonicalFile, '../../../scripts/install-ghostty-prebuilts.mjs')
+    commandLine 'node', script.path, 'android'
+  }
+  tasks.configureEach { task ->
+    if (task.name == 'preBuild' || task.name.startsWith('configureCMake')) {
+      task.dependsOn(installPrebuilts)
+    }
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'com.facebook.react:react-android'
+}

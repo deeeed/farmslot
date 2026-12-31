@@ -27,6 +27,8 @@ const DEFAULT_PREFIX: TmuxPrefixOption = 'C-a';
 export interface TerminalPrefs {
   /** Type in the terminal itself instead of the input line. Off by default, a new key, so an old setting does not carry over. */
   terminalDirectInput: boolean;
+  /** Experimental: draw live terminals with libghostty-vt where the build has it. Off by default. */
+  nativeTerminal: boolean;
   tmuxPrefix: TmuxPrefixOption;
   /** Device-level keys shown in the Yours row of every terminal. */
   customKeys: TerminalCustomKey[];
@@ -38,6 +40,7 @@ interface TerminalPrefsStore extends TerminalPrefs {
   initialized: boolean;
   init: () => Promise<void>;
   setTerminalDirectInput: (value: boolean) => void;
+  setNativeTerminal: (value: boolean) => void;
   setTmuxPrefix: (value: TmuxPrefixOption) => void;
   /** Returns the validation error, or null once the key is saved. */
   addCustomKey: (draft: TerminalCustomKey) => string | null;
@@ -56,6 +59,7 @@ export function parseTerminalPrefs(raw: string | null): TerminalPrefs {
   const parsed = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
   return {
     terminalDirectInput: parsed?.terminalDirectInput === true,
+    nativeTerminal: parsed?.nativeTerminal === true,
     tmuxPrefix: isTmuxPrefixOption(parsed?.tmuxPrefix) ? parsed.tmuxPrefix : DEFAULT_PREFIX,
     customKeys: normalizeTerminalCustomKeys(parsed?.customKeys),
     runnerKeyOverrides: normalizeRunnerKeyOverrides(parsed?.runnerKeyOverrides),
@@ -65,6 +69,7 @@ export function parseTerminalPrefs(raw: string | null): TerminalPrefs {
 export function serializeTerminalPrefs(prefs: TerminalPrefs): string {
   return JSON.stringify({
     terminalDirectInput: prefs.terminalDirectInput,
+    nativeTerminal: prefs.nativeTerminal,
     tmuxPrefix: prefs.tmuxPrefix,
     customKeys: prefs.customKeys,
     runnerKeyOverrides: prefs.runnerKeyOverrides,
@@ -91,6 +96,7 @@ export const useTerminalPrefsStore = create<TerminalPrefsStore>((set, get) => {
       }
     },
     setTerminalDirectInput: (value) => update({ terminalDirectInput: value }),
+    setNativeTerminal: (value) => update({ nativeTerminal: value }),
     setTmuxPrefix: (value) => update({ tmuxPrefix: value }),
     addCustomKey: (draft) => {
       const result = addTerminalCustomKey(get().customKeys, draft);

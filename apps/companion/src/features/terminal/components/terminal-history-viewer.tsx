@@ -13,11 +13,11 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import {
-  type TerminalRemoteScrollEvent,
-  type TerminalSize,
-  XtermTerminalView,
-  type XtermTerminalViewHandle,
+import { LiveTerminalView } from '../../../components/LiveTerminalView';
+import type {
+  TerminalRemoteScrollEvent,
+  TerminalSize,
+  XtermTerminalViewHandle,
 } from '../../../components/XtermTerminalView';
 import { terminalHistoryTextFromText } from '../../../lib/terminal-tail';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -131,6 +131,7 @@ export const TerminalViewSurface = forwardRef<
     directInput?: boolean;
     initialText: string;
     mode: TerminalViewMode;
+    onEngineChange?: () => void;
     onInput: (data: string) => void;
     onRemoteScroll?: (event: TerminalRemoteScrollEvent) => void;
     onResize: (size: TerminalSize) => void;
@@ -142,6 +143,7 @@ export const TerminalViewSurface = forwardRef<
     directInput,
     initialText,
     mode,
+    onEngineChange,
     onInput,
     onRemoteScroll,
     onResize,
@@ -152,10 +154,11 @@ export const TerminalViewSurface = forwardRef<
 ) {
   if (mode === 'history') return <TerminalHistoryPanel rawText={rawHistoryText} />;
   return (
-    <XtermTerminalView
+    <LiveTerminalView
       ref={ref}
       directInput={directInput}
       initialText={initialText}
+      onEngineChange={onEngineChange}
       onInput={onInput}
       onRemoteScroll={onRemoteScroll}
       onResize={onResize}
