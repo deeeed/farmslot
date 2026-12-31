@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // First: it names the ports before the stack reads them.
-const { runVoiceProof } = await import('../../scripts/lib/voice-proof-stack.mjs');
+const { runVoiceProof } = await import('./voice-proof-stack.mjs');
 const { log, resize, until } = await import('../../scripts/lib/sessions-proof-stack.mjs');
 const { released, WATCH_OPEN } = await import('../../scripts/lib/voice-proof-microphone.mjs');
 

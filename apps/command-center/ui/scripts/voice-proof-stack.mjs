@@ -11,8 +11,8 @@ const cdpPort = Number((process.env.FARMSLOT_CDP_PORT ??= '9371'));
 process.env.WORKBENCH_PROOF_GATEWAY_PORT ??= '8871';
 process.env.WORKBENCH_PROOF_UI_PORT ??= '5871';
 // First: it names the ports before the stack reads them.
-const { env, runProof, ui, until } = await import('./sessions-proof-stack.mjs');
-const { fakeMicrophone } = await import('./voice-proof-microphone.mjs');
+const { env, runProof, ui, until } = await import('../../scripts/lib/sessions-proof-stack.mjs');
+const { fakeMicrophone } = await import('../../scripts/lib/voice-proof-microphone.mjs');
 const { CdpSession } = await import('../../../../packages/recipe-runner/src/runtime/cdp.ts');
 
 /**
