@@ -143,9 +143,9 @@ export function compareStoredClaims(
  */
 function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
   if (!isRecord(input.summary) || !isRecord(input.summary.call)) return false;
-  if (input.recipe || input.claims || input.invocation || input.summary.recipeSelection)
-    return false;
   const { action } = input.summary.call;
+  if (typeof action !== 'string' || !action || input.summary.recipeSelection) return false;
+  if (input.recipe || input.recipeResolution || input.claims || input.invocation) return false;
   const steps = (recipeTraceEntries(input.trace) ?? [])
     .filter(isRecord)
     .filter(

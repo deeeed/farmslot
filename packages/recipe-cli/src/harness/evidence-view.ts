@@ -220,16 +220,28 @@ export async function readRunEvidenceView(runDir: string): Promise<RunEvidenceVi
   return projectRunEvidenceFolder(dir, runFacts(dir));
 }
 
+/** Which write of the artifact manifest is on disk; undefined while there is none. */
+function manifestRevision(dir: string): string | undefined {
+  const stat = fs.statSync(path.join(dir, 'artifact-manifest.json'), { throwIfNoEntry: false });
+  return stat && `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+}
+
 /** Capture the live version before reading the facts that the HTML page will render. */
 export async function readRunEvidencePageSnapshot(
   runDir: string,
+  rereads = 3,
 ): Promise<{ view: RunEvidenceView; version: string | null }> {
   const dir = path.resolve(runDir);
   const state = runState(dir);
+  const manifest = manifestRevision(dir);
   const version = isLiveRunStatus(state.status) ? runEvidenceSignature(dir) : null;
   // A live run can finalize during the signature read. Sample its state again before projection.
   const facts = runFacts(dir, version === null ? state : runState(dir));
-  return { view: await projectRunEvidenceFolder(dir, facts), version };
+  const view = await projectRunEvidenceFolder(dir, facts);
+  // A finished page never refreshes, and a finished `call` still trims its package: read again.
+  if (version === null && rereads > 0 && manifestRevision(dir) !== manifest)
+    return readRunEvidencePageSnapshot(dir, rereads - 1);
+  return { view, version };
 }
 
 async function projectRunEvidenceFolder(

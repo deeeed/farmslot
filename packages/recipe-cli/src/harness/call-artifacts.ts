@@ -9,7 +9,6 @@ import type { HealBoundViolation } from '@farmslot/adapter-sdk';
 
 import { writeContainedArtifact } from './artifact-files.js';
 import { type CallTimingRecorder, type CallTimings, writeCallTimings } from './call-timings.js';
-import { redactEmbeddedCredentials } from './command-journal.js';
 import { isRecord } from './parse-args.js';
 import {
   readRunDiagnosticsDocument,
@@ -20,8 +19,8 @@ import {
 /** Where a call's files go, printed under every `call --help`. */
 export const CALL_ARTIFACTS_HELP =
   'Artifacts: omit --artifacts-dir for exploratory calls. Each call then writes to its own\n' +
-  'calls/<action>-<uuid> directory, which publication leaves out. Any other directory under\n' +
-  "the task's artifacts/ is published and counts toward the file cap: pass one only for\n" +
+  'calls/<action>-<uuid> directory, which publication leaves out. Other directories under\n' +
+  "the task's artifacts/ may be published and count toward the file cap: pass one only for\n" +
   'evidence to publish, or to rerun a call with --approve-plan.';
 
 /** Engine files about a recipe's plan, claims and provenance; stdout reports what a call needs of them. */
@@ -39,11 +38,9 @@ const RECIPE_PROOF_FILES: ReadonlySet<string> = new Set([
 const DIAGNOSTICS_FILE = 'diagnostics.json';
 const ENGINE_DIRS = ['stills', 'network'] as const;
 
-/** What a call keeps about itself in summary.json. */
+/** What a call keeps about itself in summary.json. Its inputs stay in stdout: they can hold secrets. */
 interface CallSummary {
   action: string;
-  /** Already redacted. */
-  args: Record<string, unknown>;
   timings: CallTimings;
 }
 
@@ -69,17 +66,17 @@ export function engineDirsToCreate(artifactsDir: string): string[] {
 export async function settleCallArtifacts(
   { result, violation }: CallExecution,
   recorder: CallTimingRecorder,
-  call: Omit<CallSummary, 'timings'>,
+  action: string,
   { recorded, createdDirs }: { recorded: boolean; createdDirs: readonly string[] },
 ): Promise<SettledCall> {
   recorder.phase('report');
   const callTimings = recorder.snapshot(readCallNodeMs(result.tracePath));
   const diagnosticsDocument = readRunDiagnosticsDocument(result.diagnosticsPath);
-  if (recorded || call.action === 'call') {
+  if (recorded || action === 'call') {
     writeCallTimings(path.dirname(result.artifactManifestPath), callTimings);
     return { result, violation, callTimings, diagnosticsDocument };
   }
-  const summary = { ...call, timings: callTimings };
+  const summary = { action, timings: callTimings };
   const compact = await compactCallArtifacts(result, summary, diagnosticsDocument, createdDirs);
   return { result: compact, violation, callTimings, diagnosticsDocument };
 }
@@ -118,7 +115,7 @@ async function compactCallArtifacts(
     if (!keepDiagnostics) delete sideFindings.diagnosticsPath;
     summary.sideFindings = sideFindings;
   }
-  summary.call = { ...call, args: redactEmbeddedCredentials(call.args) };
+  summary.call = call;
 
   // The manifest closes a package: without it a live evidence page reads the call as still
   // running, so it goes first and comes back last.

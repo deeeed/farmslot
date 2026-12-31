@@ -654,11 +654,10 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
         }
         throw error;
       }
-      const safeArgs = safeCallArgs(args, describedAction);
       const { result, violation, callTimings, diagnosticsDocument } = await settleCallArtifacts(
         executionResult,
         timings,
-        { action: resolvedAction, args: safeArgs },
+        resolvedAction,
         { recorded: requestedRuntimeOptions.recordVideo === 'full-run', createdDirs },
       );
       if (violation !== null) {
@@ -678,6 +677,7 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       }
       const callOutput = readCallOutput(result.tracePath);
       const screenshots = callScreenshots(result.artifactManifestPath);
+      const safeArgs = safeCallArgs(args, describedAction);
       const safeCallOutput = redactCallValue(callOutput);
       const failureUserAction = runFailureUserAction(target, result);
 
