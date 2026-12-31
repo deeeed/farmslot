@@ -674,8 +674,9 @@ test('slot.releaseManual binds its release to the reservation and stops resource
     assert.equal(result.released, true);
     return seen;
   };
+  const bound = { expectedSlotEpoch: 7, expectedManualSession: 'sess-owner-1' };
   assert.deepEqual(await optionsFor({ forceReset: true }), {
-    expectedSlotEpoch: 7,
+    ...bound,
     stopResources: true,
   });
   // Parking, a plain delegated release and a warm reset keep the resources.
@@ -684,7 +685,7 @@ test('slot.releaseManual binds its release to the reservation and stops resource
     { delegateRelease: true },
     { forceReset: true, keepWarm: true },
   ])
-    assert.deepEqual(await optionsFor(params), { expectedSlotEpoch: 7, stopResources: false });
+    assert.deepEqual(await optionsFor(params), { ...bound, stopResources: false });
 });
 
 test('checkWorkspaceBaselineClean rejects feature branches and unpushed ahead commits using shell-quoted paths', async () => {

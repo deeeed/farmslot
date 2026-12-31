@@ -34,11 +34,13 @@ export interface SlotDeviceClaimOptions {
   step?: Step;
   /** Checked once the device is fenced: the caller still owns the slot. */
   owns?: (row: Readonly<FarmStatusSlotRow>) => boolean | Promise<boolean>;
+  /** Also report claims that the installed agent-device could not list, as one that may be left. */
+  strict?: boolean;
 }
 
 /** Null when nothing was left to report; `left` says why a claim may still be there. */
-async function freeSimulator(vars: SlotVars, simulator: string) {
-  const { outcome, stopped, detail } = await runNodeProgram<SimulatorClaimResult>(
+async function freeSimulator(vars: SlotVars, simulator: string, strict?: boolean) {
+  const { outcome, stopped, detail, uninspected } = await runNodeProgram<SimulatorClaimResult>(
     vars,
     claimsProgram,
     await claimRequest(vars, simulator),
@@ -47,7 +49,8 @@ async function freeSimulator(vars: SlotVars, simulator: string) {
   const summary = `${stopped.length ? `stopped daemon ${stopped.join(', ')}; ` : ''}${simulator} ${outcome}`;
   return {
     detail: detail ? `${summary}: ${detail}` : summary,
-    left: outcome === 'held' ? (detail ?? 'claim still held') : null,
+    left:
+      outcome === 'held' || (strict && uninspected) ? (detail ?? 'claim may still be held') : null,
   };
 }
 
@@ -61,7 +64,7 @@ async function freeSimulator(vars: SlotVars, simulator: string) {
 export async function releaseSlotDeviceClaims(
   slotId: string,
   ownerRunId: string | null,
-  { step, owns }: SlotDeviceClaimOptions = {},
+  { step, owns, strict }: SlotDeviceClaimOptions = {},
 ): Promise<string | null> {
   let left: string | null;
   let detail: string;
@@ -87,7 +90,7 @@ export async function releaseSlotDeviceClaims(
           const inUse = `${simulator} left alone: the slot is in use`;
           return { detail: inUse, left: inUse };
         }
-        return freeSimulator(vars, simulator);
+        return freeSimulator(vars, simulator, strict);
       },
     );
     ({ detail, left } = guarded.ok

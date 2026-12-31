@@ -1,0 +1,1 @@
+- `agent-device-claims` marks an answer `uninspected` when the installed `agent-device` could not list its claims, so a full slot reset can tell that from a free simulator.

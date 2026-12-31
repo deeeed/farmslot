@@ -44,6 +44,7 @@ export async function stopReleasedSlotResources(
   // While the simulator still runs, so the daemon can close its session and test runner.
   const claim = await releaseSlotDeviceClaims(slotId, ownerRunId, {
     step,
+    strict: all,
     owns: async () => {
       await assertClaim();
       return true;
@@ -57,7 +58,7 @@ export async function stopReleasedSlotResources(
   const { shutdownSlotResource } = await import('../../fleet/slot-cleanup.js');
   const { getRuntimeCapabilityRegistry } = await import('../runtime-capabilities.js');
   for (const { id, definition } of (await resolveSlotResources(slotId)).reverse()) {
-    if (!definition.hooks?.shutdown || staysOn(definition)) continue;
+    if (!definition.controllable || !definition.hooks?.shutdown || staysOn(definition)) continue;
     await assertClaim();
     step('resources', `Stopping ${id}...`);
     const guarded = await getRuntimeCapabilityRegistry().withSlotResourceShutdown(

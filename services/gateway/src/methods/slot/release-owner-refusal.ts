@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { SlotCloseFence } from '../../core/slot-status-row.js';
+import { manualReservationFromRow } from '../../fleet/manual-reservation.js';
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
 import { checkoutFenceRefusal } from '../../run-lifecycle/lead-close-fence.js';
 import { runAsRecorded } from '../../runs/store.js';
@@ -60,4 +61,19 @@ export function releaseOwnerRefusal(
   return live
     ? `Slot ${params.slotId} is held by non-terminal run ${owner}; finish it or use farmslot run cancel ${owner} before release`
     : `Slot ${params.slotId} is held by missing run ${owner}; restore its run record or explicitly discard this named workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
+}
+
+/** Why a release bound to one use of the slot must leave it alone: that use has ended. */
+export function endedUseRefusal(
+  slot: Readonly<Record<string, unknown>>,
+  { slotId }: SlotReleaseParams,
+  options?: SlotReleaseOptions,
+): string | null {
+  const { expectedSlotEpoch: epoch, expectedManualSession: session } = options ?? {};
+  if (epoch !== undefined && (Number(slot.slot_epoch) || 0) !== epoch)
+    return `Slot ${slotId} moved past epoch ${epoch}`;
+  // A release clears the reservation without a new epoch, which only a claim starts.
+  if (session !== undefined && manualReservationFromRow(slot)?.sessionId !== session)
+    return `Slot ${slotId} is no longer reserved by session ${session}`;
+  return null;
 }

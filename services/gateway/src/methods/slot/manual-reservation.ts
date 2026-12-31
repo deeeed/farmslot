@@ -441,8 +441,9 @@ export async function slotReleaseManual(
       },
       emit,
       {
-        // The slot this reservation was read from: a concurrent release and claim refuse it.
+        // Only this reservation: one that a concurrent release ended leaves nothing to reset.
         expectedSlotEpoch: Number(row.slot_epoch) || 0,
+        expectedManualSession: reservation.sessionId,
         // slot.release keeps simulators and dev servers warm; a full reset stops them.
         stopResources: !!params.forceReset && !params.keepWork && !params.keepWarm,
       },

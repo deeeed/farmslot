@@ -21,8 +21,6 @@ import {
 import { assertCleanupCurrent, withoutCleanupSignal } from '../../core/cleanup-scope.js';
 import {
   execOnSlot,
-  expandHook,
-  expandRecycleCmd,
   getProjectField,
   loadProjectVars,
   loadSlotVars,
@@ -126,7 +124,8 @@ import { slotPrepare } from './prepare.js';
 import { prepareIdentityPath, reapSlotPrepareScope } from './prepare-command.js';
 import { closeDevServerLogTailWindow } from './prepare-devserver-log.js';
 import { gitIndexBusy } from './release-git-index.js';
-import { releaseOwnerRefusal } from './release-owner-refusal.js';
+import { endedUseRefusal, releaseOwnerRefusal } from './release-owner-refusal.js';
+import { recycleApp } from './release-recycle.js';
 import {
   detachRunsForReleasedSlot,
   markCompletionFailureDiscarded,
@@ -157,6 +156,8 @@ export interface SlotReleaseOptions {
   restartRunId?: string;
   machineTransitionHeld?: boolean;
   expectedSlotEpoch?: number;
+  /** The manual reservation this release ends, by its session. */
+  expectedManualSession?: string;
   /** Also stop the simulator, dev server and other resources; one that survives holds the slot. */
   stopResources?: boolean;
   prepareStopTimeoutMs?: number;
@@ -195,6 +196,7 @@ function releaseCoalesceKey(params: SlotReleaseParams, options?: SlotReleaseOpti
     restartRunId: options?.restartRunId ?? null,
     machineTransitionHeld: options?.machineTransitionHeld ?? false,
     expectedSlotEpoch: options?.expectedSlotEpoch ?? null,
+    expectedManualSession: options?.expectedManualSession ?? null,
     stopResources: options?.stopResources ?? false,
     workspaceRecovery: options?.workspaceRecovery?.id ?? null,
     skipRecycle: options?.workspaceRecovery?.skipRecycle ?? false,
@@ -520,24 +522,6 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
   }
 }
 
-async function recycleApp(input: {
-  vars: SlotVars;
-  projectJson: RawProjectJson;
-  projectVars: ProjectVars | undefined;
-  step: (name: string, detail: string) => void;
-  beforeRun: () => Promise<void>;
-}): Promise<void> {
-  const { vars, projectJson, projectVars, step } = input;
-  step('recycle', 'Recycling app...');
-  const recycleCmd = vars.recycleCmd
-    ? expandRecycleCmd(vars)
-    : expandHook('recycle', projectJson, vars, projectVars);
-  if (!recycleCmd) return step('recycle', 'No recycle command configured');
-  await input.beforeRun();
-  await execOnSlot(vars, recycleCmd);
-  step('recycle', 'App recycled');
-}
-
 async function slotReleaseImpl(
   params: SlotReleaseParams,
   emit: EventEmitter,
@@ -645,11 +629,9 @@ async function slotReleaseImpl(
           claimSkip = `Slot ${params.slotId} is already being released`;
           return false;
         }
-        if (
-          options?.expectedSlotEpoch !== undefined &&
-          (Number(slot.slot_epoch) || 0) !== options.expectedSlotEpoch
-        ) {
-          claimSkip = `Slot ${params.slotId} moved past epoch ${options.expectedSlotEpoch}`;
+        const ended = endedUseRefusal(slot, params, options);
+        if (ended) {
+          claimSkip = ended;
           return false;
         }
         const owner = ((slot.current_run_id as string | null | undefined) ?? null) as string | null;
@@ -768,6 +750,7 @@ async function slotReleaseImpl(
     );
   };
   await assertReleaseClaim();
+  const stops = { step, assertClaim: assertReleaseClaim, all: options?.stopResources };
 
   // Capability leases are the authoritative ownership boundary for resources
   // acquired after core prepare. Release them before agent/session teardown so
@@ -961,8 +944,7 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
-      const stop = { step, assertClaim: assertReleaseClaim, all: options?.stopResources };
-      await reap(() => stopReleasedSlotResources(params.slotId, releasingRunId, stop));
+      await reap(() => stopReleasedSlotResources(params.slotId, releasingRunId, stops));
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }
@@ -1271,7 +1253,9 @@ async function slotReleaseImpl(
     if (options?.workspaceRecovery?.skipRecycle) {
       step('recycle', 'Workspace recovery keeps runtime stopped');
     } else {
-      await recycleApp({ vars, projectJson, projectVars, step, beforeRun: assertReleaseClaim });
+      const app = { vars, projectJson, projectVars, owner: releasedOwner };
+      const left = await recycleApp({ ...app, stops });
+      if (left) return holdAfterCleanupFailure(left);
     }
   }
 

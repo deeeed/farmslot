@@ -59,6 +59,7 @@ let claimResult: Record<string, unknown> | undefined;
 let resources: Record<string, ResourceDefinition> = {};
 let stillHealthy = new Set<string>();
 let borrowedDevice = false;
+let healthyAfterRecycle: string | undefined;
 /** The browser session a cancelled run left on the slot's CDP port: pid -> survives SIGKILL. */
 let browserSession: Map<number, boolean>;
 /** Every slot command, to show what a release ran (and that it never asked who uses the checkout). */
@@ -100,6 +101,7 @@ const execForTest = async (_vars: unknown, cmd: string) => {
       { stdio: 'ignore' },
     );
     await once(recycledRuntime, 'spawn');
+    if (healthyAfterRecycle) stillHealthy.add(healthyAfterRecycle);
     return ok();
   }
   // An editor with the checkout open (macwork-mmt-1, Cursor 44809, 10-19).
@@ -434,6 +436,7 @@ beforeEach(async () => {
   resources = {};
   stillHealthy = new Set();
   borrowedDevice = false;
+  healthyAfterRecycle = undefined;
   recycleStartsRuntime = false;
   ownedSupport = false;
   recycledRuntime = undefined;
@@ -573,6 +576,7 @@ test('a full reset stops the device claim and every resource under its own fence
       ...resource('phone', 'device'),
       hooks: { shutdown: 'true', health: '__health_phone__' },
     },
+    external: { ...resource('external', 'dev-server'), controllable: false },
   };
   stillHealthy = new Set(['phone', 'dev-server', 'ios-sim']);
   claimResult = { outcome: 'free', stopped: ['4242'] };
@@ -637,22 +641,42 @@ for (const [name, survivor, arrange] of [
       assert.equal(events.includes(event), false, event);
   });
 
-test('a full reset stops nothing once the slot moved past its reservation', async () => {
-  resources = { 'ios-sim': resource('ios-sim', 'device') };
-  slotRow = {
-    ...slotRow,
-    slot_epoch: 2,
-    lifecycle: 'held',
-    manual_reservation: { sessionId: 'b' },
-  };
-  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, emit, {
-    stopResources: true,
-    expectedSlotEpoch: 1,
+for (const [name, bound, refusal] of [
+  ['was claimed again', { expectedSlotEpoch: 0 }, /moved past epoch 0/u],
+  [
+    'was parked and released, with no new claim',
+    { expectedSlotEpoch: 1, expectedManualSession: 'a' },
+    /no longer reserved by session a/u,
+  ],
+] as const)
+  test(`a full reset touches nothing once its slot ${name}`, async () => {
+    resources = { 'ios-sim': resource('ios-sim', 'device') };
+    const options = { stopResources: true, ...bound };
+    const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, emit, options);
+    assert.equal(result.released, false);
+    assert.match(result.reason ?? '', refusal);
+    assert.deepEqual(events, []);
+    assert.equal(slotRow.lifecycle, 'ready');
   });
-  assert.equal(result.released, false);
-  assert.match(result.reason ?? '', /moved past epoch 1/u);
-  assert.deepEqual(events, []);
+
+test('a full reset stops what the recycle hook started, or holds the slot', async (t) => {
+  t.after(() => recycledRuntime?.kill('SIGTERM'));
+  recycleStartsRuntime = true;
+  resources = { 'dev-server': resource('dev-server', 'dev-server') };
+  const release = () =>
+    slotRelease({ slotId: SLOT_ID, forceReset: true }, emit, { stopResources: true });
+  assert.equal((await release()).released, true);
+  assert.ok(recycledRuntime, 'the recycle hook ran');
+  assert.deepEqual(
+    events.filter((event) => /^(?:stop:|reset)/u.test(event)),
+    ['stop:dev-server', 'stop:dev-server', 'reset'],
+  );
+  recycledRuntime.kill('SIGTERM');
+  healthyAfterRecycle = 'dev-server';
+  events = [];
+  await assert.rejects(release(), /dev-server: post-verify still running/u);
   assert.equal(slotRow.lifecycle, 'held');
+  assert.equal(events.includes('reset'), false);
 });
 
 test('named discard retains a held result before removing its task and performs Close', async () => {
