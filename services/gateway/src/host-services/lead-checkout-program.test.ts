@@ -144,13 +144,29 @@ test('an ignored file in the way is found when only the letter case differs', (t
   if (git('config', '--type=bool', '--default=false', 'core.ignoreCase') !== 'true') {
     return t.skip('this disk tells letter case apart');
   }
-  write('secrets/example.json', '{}\n');
+  // Git itself folds the case of ASCII letters only.
+  for (const folder of ['secrets', 'donn\u00e9es']) write(`${folder}/example.json`, '{}\n');
   git('add', '.');
-  git('commit', '-qm', 'secrets');
-  rmSync(path.join(repo, 'secrets'), { recursive: true });
-  write('.git/info/exclude', 'Secrets\n');
-  write('Secrets', 'TOKEN=not-for-anyone\n');
-  assert.deepEqual(read().hidden, ['Secrets']);
+  git('commit', '-qm', 'folders');
+  for (const folder of ['secrets', 'donn\u00e9es']) {
+    rmSync(path.join(repo, folder), { recursive: true });
+    write(folder.toUpperCase(), 'TOKEN=not-for-anyone\n');
+  }
+  write('.git/info/exclude', 'SECRETS\nDONN\u00c9ES\n');
+  assert.deepEqual(read().hidden, ['DONN\u00c9ES', 'SECRETS']);
+});
+
+test('pathspec settings in the environment do not hide an ignored file', (t) => {
+  const { env, git, write, read } = checkout(t);
+  write('.gitignore', 'node_modules/\n.env.local\n');
+  write('.env.local', 'TOKEN=not-for-anyone\n');
+  git('rm', '-q', '--cached', 'app.txt');
+  write('.git/info/exclude', 'app.txt\n');
+  for (const name of ['GIT_LITERAL_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    Object.assign(env, { [name]: '1' });
+    assert.deepEqual(read().hidden, ['.env.local', 'app.txt'], name);
+    Reflect.deleteProperty(env, name);
+  }
 });
 
 test('an ignored file is not in the way of a directory that a sparse checkout leaves out', (t) => {
