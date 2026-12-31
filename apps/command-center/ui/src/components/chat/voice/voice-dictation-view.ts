@@ -33,8 +33,9 @@ const keepPage = (failure: ChunkFailure): void => {
 async function loadVoiceWaveform(): Promise<void> {
   try {
     await import('./voice-waveform.js');
-  } catch {
-    // Offline, or replaced by a newer build: the recording works the same without its waveform.
+  } catch (cause) {
+    // Offline, or replaced by a newer build: the recording works the same without it.
+    console.warn('This recording shows no waveform:', cause);
   }
 }
 
