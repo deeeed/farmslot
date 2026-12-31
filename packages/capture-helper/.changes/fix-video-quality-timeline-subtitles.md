@@ -1,0 +1,2 @@
+- macOS `record` captures at the display's full resolution, crops Simulator and Device Hub windows to the device screen, and encodes H.264 High at a higher bit rate, so small app text stays readable. `--crop window` keeps the whole window.
+- `record_start` reports `crop` and why a simulator window could not be cropped.

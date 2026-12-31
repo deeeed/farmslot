@@ -138,22 +138,18 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     let outH: Int
     if let resolved = resolvedTarget {
         let window = try await prepareRecordingWindow(resolved)
-        let srcW = Int(window.frame.width)
-        let srcH = Int(window.frame.height)
-        let scale = min(Double(config.maxSize) / Double(max(srcW, srcH)), 1.0)
-        outW = max(2, Int(Double(srcW) * scale) & ~1)
-        outH = max(2, Int(Double(srcH) * scale) & ~1)
-
-        let streamConfig = SCStreamConfiguration()
-        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: config.maxFps)
-        streamConfig.width = outW
-        streamConfig.height = outH
-        streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
-        streamConfig.showsCursor = false
-        streamConfig.queueDepth = 5
-        source = .window(SCContentFilter(desktopIndependentWindow: window), streamConfig)
+        let inputs = recordGeometryInputs(for: window, cropMode: config.recordCropMode ?? .content)
+        let geometry = resolveSlotGeometry(inputs: inputs, windowID: window.windowID, maxLongEdge: config.maxSize)
+        outW = geometry.outputWidth
+        outH = geometry.outputHeight
+        source = .window(window, inputs, geometry)
         start["selector"] = resolved.selector
         start["windowId"] = Int(window.windowID)
+        start["crop"] = geometry.crop == nil ? "window" : "content"
+        start.merge(geometry.trustFields) { $1 }
+        if let untrustedReason = geometry.untrustedReason {
+            session.log("warn", "recording the whole window: \(untrustedReason)")
+        }
     } else {
         source = .simulated(frames: simulatedFrames ?? 0)
         start["selector"] = "simulated"
@@ -180,12 +176,28 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
 
     let stop: () async throws -> Void
     switch source {
-    case .window(let filter, let streamConfig):
-        let stream = SCStream(filter: filter, configuration: streamConfig, delegate: delegate)
+    case .window(let window, let inputs, let geometry):
+        let stream = SCStream(
+            filter: SCContentFilter(desktopIndependentWindow: window),
+            configuration: makeRecordStreamConfiguration(
+                geometry: geometry,
+                windowSize: inputs.windowFrame.size,
+                outputWidth: outW,
+                outputHeight: outH,
+                maxFps: config.maxFps
+            ),
+            delegate: delegate
+        )
         try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: queue)
         session.emitJSONLine(start, toStderr: true)
         try await stream.startCapture()
-        stop = { try await stopStream(stream) }
+        let monitor = inputs.cropMode == .content
+            ? RecordGeometryMonitor(stream: stream, windowID: window.windowID, inputs: inputs, geometry: geometry, config: config, session: session)
+            : nil
+        stop = {
+            await monitor?.stop()
+            try await stopStream(stream)
+        }
     case .simulated(let frames):
         session.emitJSONLine(start, toStderr: true)
         let timer: DispatchSourceTimer
@@ -277,7 +289,7 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
 }
 
 private enum RecordSource {
-    case window(SCContentFilter, SCStreamConfiguration)
+    case window(SCWindow, GeometryInputs, SlotGeometry)
     case simulated(frames: Int)
 }
 
@@ -326,19 +338,12 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
             throw CaptureError.recordFailed("AVAssetWriter setup failed: \(error.localizedDescription)")
         }
 
-        let pixels = Int64(width) * Int64(height)
-        let averageBitRate = Int(min(max(pixels * 6, 500_000), 100_000_000))
-        let maxKeyFrameInterval = Int(max(Int64(1), Int64(maxFps) * 2))
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: averageBitRate,
-                AVVideoMaxKeyFrameIntervalKey: maxKeyFrameInterval,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264BaselineAutoLevel
-            ]
-        ]
+        let candidates = H264Profile.preferenceOrder.map {
+            recordingVideoSettings(width: width, height: height, maxFps: maxFps, profile: $0)
+        }
+        guard let settings = candidates.first(where: { [writer] in writer.canApply(outputSettings: $0, forMediaType: .video) }) else {
+            throw CaptureError.recordFailed("AVAssetWriter accepts no H.264 profile (high/main/baseline)")
+        }
         self.input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         self.input.expectsMediaDataInRealTime = true
         self.input.mediaTimeScale = 1_000_000

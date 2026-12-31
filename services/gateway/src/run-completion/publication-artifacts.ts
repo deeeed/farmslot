@@ -1610,15 +1610,34 @@ export async function postProcessPRBody(
 
 // ─── Artifact scanning ───
 
+async function readArtifactManifest(taskDir: string, manifestPath: string) {
+  try {
+    return JSON.parse(await readFile(path.join(taskDir, manifestPath), 'utf8'));
+  } catch (error) {
+    // Raw files remain browsable when an optional manifest is malformed.
+    console.warn(`[artifacts] cannot read recording metadata in ${manifestPath}: ${String(error)}`);
+    return undefined;
+  }
+}
+
 export async function scanArtifacts(
   taskDir: string,
-  options?: { includeCalls?: boolean },
+  options?: {
+    includeCalls?: boolean;
+    /**
+     * Media fingerprinted at its source and kept out of the task directory. It is part of the
+     * inventory, so its manifest rows (such as a recording's timeline) still apply, and it wins
+     * over a stale copy in the directory.
+     */
+    acquiredMedia?: readonly ArtifactRef[];
+  },
 ): Promise<ArtifactRef[]> {
   const includeCalls = options?.includeCalls === true;
+  const acquired = new Map(options?.acquiredMedia?.map((ref) => [ref.path, { ...ref }]));
   const artifactsDir = path.join(taskDir, 'artifacts');
-  if (!existsSync(artifactsDir)) return [];
+  if (!existsSync(artifactsDir)) return [...acquired.values()];
 
-  const refs: ArtifactRef[] = [];
+  const refs: ArtifactRef[] = [...acquired.values()];
   async function walk(dir: string, prefix: string) {
     let entries: string[];
     try {
@@ -1633,6 +1652,7 @@ export async function scanArtifacts(
       if (name === '.DS_Store' || name.startsWith('.')) continue;
       const relativePath = `${prefix}${name}`;
       if (!shouldScanArtifactPath(relativePath, includeCalls)) continue;
+      if (acquired.has(`artifacts/${relativePath}`)) continue;
       const full = path.join(dir, name);
       try {
         const s = await lstat(full);
@@ -1700,16 +1720,7 @@ export async function scanArtifacts(
   for (const manifest of refs.filter(
     (ref) => path.posix.basename(ref.path) === 'artifact-manifest.json',
   )) {
-    let document;
-    try {
-      document = JSON.parse(await readFile(path.join(taskDir, manifest.path), 'utf8'));
-    } catch (error) {
-      // Raw files remain browsable when an optional manifest is malformed.
-      console.warn(
-        `[artifacts] cannot read recording metadata in ${manifest.path}: ${String(error)}`,
-      );
-      continue;
-    }
+    const document = await readArtifactManifest(taskDir, manifest.path);
     if (validateArtifactManifestDocument(document).status !== 'valid') continue;
     const directory = path.posix.dirname(manifest.path);
     for (const entry of document.artifacts) {

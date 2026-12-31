@@ -267,6 +267,34 @@ final class StreamV2UnitTests: XCTestCase {
     }
 
     /// Frames read from a live Device Hub window (Xcode 27.2, iPhone 17, 438x946 pt).
+    func testRecordingCropIsInWindowPointsAtBackingResolution() throws {
+        // A tiled Device Hub window: 256x514 pt on a 2x display, screen at (18.5, 18.5) 219x477 pt.
+        let content = try XCTUnwrap(contentPixelRect(
+            contentPoints: CGRect(x: 18, y: 18, width: 219, height: 477), scale: 2, windowPixelWidth: 512, windowPixelHeight: 1028
+        ))
+        let geometry = SlotGeometry.make(windowPixelWidth: 512, windowPixelHeight: 1028, contentPixels: content, maxLongEdge: 1080)
+        XCTAssertEqual([geometry.outputWidth, geometry.outputHeight], [438, 954])
+        let rect = try XCTUnwrap(geometry.sourceRect(windowSize: CGSize(width: 256, height: 514)))
+        XCTAssertEqual(rect.minX, 18, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, 18, accuracy: 0.001)
+        XCTAssertEqual(rect.width, 219, accuracy: 0.001)
+        XCTAssertEqual(rect.height, 477, accuracy: 0.001)
+        XCTAssertNil(SlotGeometry.make(windowPixelWidth: 512, windowPixelHeight: 1028, contentPixels: nil, maxLongEdge: 1080)
+            .sourceRect(windowSize: CGSize(width: 256, height: 514)))
+    }
+
+    func testRecordingBitRateHasATextFloorAndACeiling() {
+        XCTAssertEqual(recordingBitRate(width: 220, height: 514), 2_000_000)
+        XCTAssertEqual(recordingBitRate(width: 496, height: 1080), 5_356_800)
+        XCTAssertEqual(recordingBitRate(width: 4096, height: 4096), 16_000_000)
+    }
+
+    func testRecordCropFlagParsing() {
+        XCTAssertNil(parseArgs(["capture-helper", "record", "--window-id", "1"]).recordCropMode)
+        XCTAssertEqual(parseArgs(["capture-helper", "record", "--crop", "window"]).recordCropMode, CropMode.none)
+        XCTAssertEqual(parseArgs(["capture-helper", "record", "--crop", "content"]).recordCropMode, .content)
+    }
+
     func testDeviceHubContentIsTheScreenGroupOnly() {
         let window = CGSize(width: 438, height: 946)
         let iphone17 = 2622.0 / 1206.0

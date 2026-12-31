@@ -40,6 +40,9 @@ struct Config: Codable {
     /// Optional so configs from older broker clients still decode.
     var streamProtocolVersion: Int? = nil
 
+    /// `record --crop`; nil means content. Optional so configs from older broker clients still decode.
+    var recordCropMode: CropMode? = nil
+
     var isStreamV2: Bool {
         streamProtocolVersion == StreamProtocol.v2
     }
@@ -121,6 +124,9 @@ func parseArgs(_ args: [String] = CommandLine.arguments) -> Config {
         case "--max-size":
             i += 1; guard i < args.count, let value = Int(args[i]), value >= CaptureLimits.minSize, value <= CaptureLimits.maxSize else { exitUsage() }
             cfg.maxSize = value
+        case "--crop" where cfg.command == .record:
+            i += 1; guard i < args.count, ["content", "window"].contains(args[i]) else { exitUsage() }
+            cfg.recordCropMode = args[i] == "window" ? CropMode.none : .content
         case "--output", "-o":
             i += 1; guard i < args.count else { exitUsage() }
             cfg.outputPath = args[i]
@@ -286,6 +292,7 @@ func exitUsage() -> Never {
     Record/snapshot options:
       --output, -o <path>     MP4 output path for record, image path for snapshot
       --duration <seconds>    Stop automatically after duration
+      --crop <content|window> record: simulator device screen only (default) or whole window
       --ffmpeg <path>         Check an explicit ffmpeg path in doctor output
       --open                  Open the MP4/image after record or snapshot
 

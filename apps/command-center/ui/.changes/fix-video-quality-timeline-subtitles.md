@@ -1,0 +1,2 @@
+- The recording viewer marks every step on the scrubber: click a bookmark, or use Previous step and Next step, to jump to it.
+- A subtitle over the video shows the running step and whether it passed; the Subtitles button hides it.

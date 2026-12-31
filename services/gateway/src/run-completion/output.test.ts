@@ -1005,6 +1005,55 @@ for (const stale of ['older baseline video bytes, longer than the re-record', 's
   });
 }
 
+// Run 16d9198d: a slot recording goes straight into the bundle, so the manifest pass found no
+// video file in the task and dropped its timeline. The viewer then had no steps to show.
+test('a recording acquired from the slot keeps the timeline its manifest declares', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'timeline' });
+  const dir = path.join(farmslotRoot(), '.sandbox/farmslot-farm/tasks/test', run.id);
+  const slot = await mkdtemp(path.join(os.tmpdir(), 'slot-recording-'));
+  t.after(async () => {
+    updateRun(run.id, { status: 'failed' });
+    await deleteRun(run.id);
+    await rm(dir, { recursive: true, force: true });
+    await rm(slot, { recursive: true, force: true });
+  });
+  const root = path.join(dir, 'artifacts/recipe-runs/run-1');
+  await mkdir(path.join(root, 'videos'), { recursive: true });
+  await writeFile(path.join(dir, 'artifacts/report.md'), '# Report\nDone.\n');
+  await writeFile(path.join(root, 'videos/recipe-run.mp4.timeline.json'), '{}');
+  await writeFile(
+    path.join(root, 'artifact-manifest.json'),
+    JSON.stringify({
+      version: 1,
+      runStatus: 'pass',
+      artifacts: [
+        {
+          path: 'videos/recipe-run.mp4',
+          type: 'video',
+          timelinePath: 'videos/recipe-run.mp4.timeline.json',
+        },
+        { path: 'videos/recipe-run.mp4.timeline.json', type: 'json' },
+      ],
+    }),
+  );
+  const recording = 'slot recording';
+  await writeFile(path.join(slot, 'recipe-run.mp4'), recording);
+  updateRun(run.id, { taskFile: path.join(dir, 'TASK.md'), completionPolicy: 'artifact-only' });
+  const acquisition = createRunArtifactAcquisition(getRun(run.id)!);
+  const copy = acquisition.beforeCopy(ORCHESTRATOR_LOCALITY);
+  assert.equal(
+    await copy(path.join(slot, 'recipe-run.mp4'), path.join(root, 'videos/recipe-run.mp4')),
+    false,
+  );
+  await captureRunOutput(run.id, false, true, { acquisition });
+  const video = getRun(run.id)!.output!.artifactManifest.find((ref) => ref.path.endsWith('.mp4'));
+  assert.equal(video?.sha256, createHash('sha256').update(recording).digest('hex'));
+  assert.equal(
+    video?.timelinePath,
+    'artifacts/recipe-runs/run-1/videos/recipe-run.mp4.timeline.json',
+  );
+});
+
 test('media read in place from the gateway task refuses a link out of the task', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'in-place-media-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

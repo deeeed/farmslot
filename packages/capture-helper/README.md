@@ -173,6 +173,9 @@ MP4 recording defaults to a 1440-pixel maximum dimension at up to 30 fps. Live
 capture and streaming retain their lower-bandwidth 720-pixel and 15 fps defaults.
 Override either mode with `--max-size` and `--max-fps`.
 
+On macOS, `record` crops a Simulator or Device Hub window to the device screen when
+Accessibility is granted. Use `--crop window` to keep the window's toolbars and bezel.
+
 ## Resolve and snapshot
 
 `resolve` lets agents debug target selection before starting video capture:
