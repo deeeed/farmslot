@@ -21,11 +21,12 @@ import {
 import { readCachedPoolFile } from '@farmslot/protocol/node/slot-by-repo';
 
 import { poolDirectory, type RawPoolJson } from '../core/config.js';
-import { execFileArgv, execLocal, isLocal } from '../core/exec.js';
+import { execLocal, isLocal } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { poolFileName, resolveMachinePoolConfig } from '../fleet/machine-pool.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { nodeLinkTurnedOff, usesNodeLink } from '../fleet/node-link-policy.js';
+import { nodeLinkOffline } from '../fleet/node-transport-errors.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import {
   getLinkedPtyTarget,
@@ -39,8 +40,8 @@ import {
 } from '../runtime/pty-stream.js';
 import {
   type InputLanding,
-  machinePaneInputRecord,
   runInputInOrder,
+  tmuxPaneInputRecord,
   UNRECORDED_PANE,
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
@@ -53,12 +54,17 @@ import {
   markTerminalScrolled,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
-  remoteSshShellArgv,
   runScrollInOrder,
   type TerminalScrollOutcome,
   tmuxExitCopyModeShellCommand,
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
+import {
+  assertTerminalLinked,
+  requireTerminalTransport,
+  terminalLinkDisabled,
+  usableTerminalKey,
+} from '../runtime/terminal-transport.js';
 import {
   captureWorkerTerminal,
   resizeWorkerTerminal,
@@ -110,8 +116,15 @@ export function tmuxWorkerFilterHasDynamicRules(
  * keeps full live `assertTmuxWorkerControlAllowed` evaluation on input and output.
  */
 function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): PtyAttachOptions {
+  const live: PtyAttachOptions = {
+    nodeId: worker.nodeId,
+    assertCurrent: async () => {
+      assertTerminalLinked(worker.nodeId);
+      await assertTmuxWorkerControlAllowed(worker);
+    },
+  };
   if (tmuxWorkerFilterHasDynamicRules(pool.tmuxWorkers)) {
-    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+    return live;
   }
   const file = poolFileName(pool);
   const poolPath = file
@@ -122,7 +135,7 @@ function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): P
   const initialEntry = poolPath ? readCachedPoolFile<RawWorkerPoolFile>(poolPath) : undefined;
   const initialNode = getNode(worker.nodeId);
   if (!poolPath || !initialEntry || !initialNode) {
-    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+    return live;
   }
   const initialMachine = pool.machine;
   const initialFilterJson = JSON.stringify(
@@ -131,9 +144,7 @@ function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): P
   return {
     nodeId: worker.nodeId,
     assertCurrent: () => {
-      if (!usesNodeLink(worker.nodeId)) {
-        throw new GatewayMethodError('STALE_AUTHORITY', 'Worker terminal transport changed');
-      }
+      assertTerminalLinked(worker.nodeId);
       const currentNode = getNode(worker.nodeId);
       if (!currentNode || currentNode !== initialNode || !currentNode.observationAuthority?.()) {
         throw new NodeLinkFailure('STALE_SOCKET', 'Worker terminal node connection changed');
@@ -165,7 +176,7 @@ async function resolveWorkerPtyOptions(worker: TmuxWorkerRef): Promise<PtyAttach
   if (!pool) throw new Error(`pool config for tmux worker node ${worker.nodeId} was not found`);
   if (usesNodeLink(worker.nodeId)) return buildLinkedWorkerPtyOptions(worker, pool);
   if (isLocal(pool.host, pool.machine)) return {};
-  return { sshTarget: `${pool.sshUser}@${pool.host}` };
+  throw terminalLinkDisabled(pool.machine);
 }
 
 export async function terminalWorkerSubscribe(
@@ -197,7 +208,7 @@ export async function terminalWorkerSubscribe(
     params.rows,
     { ...ptyOptions, workerPaneId: pane.paneId, selectTarget },
   );
-  const inputDelivery: TerminalInputDelivery = usesNodeLink(worker.nodeId) ? 'pane' : 'pty';
+  const inputDelivery: TerminalInputDelivery = ptyOptions.nodeId ? 'pane' : 'pty';
   emit('terminal.mode', { worker: params.worker, mode: 'pty', inputDelivery });
   return { key, ptyHandler, joined, inputDelivery };
 }
@@ -228,27 +239,24 @@ async function workerInputLanding(
   attachedReady: boolean,
 ): Promise<InputLanding> {
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
-    const ptyOptions = await resolveWorkerPtyOptions(worker);
-    const local = !ptyOptions.sshTarget;
+    usableTerminalKey(key);
     const scrollScope = `worker:${key}`;
-    // The worker pane keeps its own record of typed input, on the worker's machine.
+    // The worker pane keeps its own record of typed input.
     return {
       write: async () => {
         await runScrollInOrder(scrollScope, async () => {
           if (hasScrolledPanes(scrollScope)) {
             const command = tmuxExitCopyModeShellCommand(worker.target);
-            const exitResult = ptyOptions.sshTarget
-              ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), {
-                  timeout: 5_000,
-                })
-              : await execLocal(command, { timeout: 5_000 });
+            const exitResult = await execLocal(command, { timeout: 5_000 });
             assertTmuxExitCopyModeResult(exitResult, worker.target);
             clearTerminalScrolledScope(scrollScope);
           }
           writePty(key, data);
         });
       },
-      record: machinePaneInputRecord(worker.target, worker.nodeId, local),
+      record: tmuxPaneInputRecord(worker.target, (command) =>
+        execLocal(command, { timeout: 5_000 }),
+      ),
     };
   }
   const cleaned = stripClientTerminalReports(data);
@@ -306,16 +314,14 @@ export async function terminalWorkerSnapshot(
   };
 }
 
-async function execWorkerScrollFallback(
+/** Scrolls a worker on this machine without its node. A remote worker has no other path. */
+async function execLocalWorkerScroll(
   worker: TmuxWorkerRef,
   direction: TerminalScrollDirection,
   lines: number,
 ): Promise<TerminalScrollOutcome> {
-  const ptyOptions = await resolveWorkerPtyOptions(worker);
   const command = tmuxScrollShellCommand(worker.target, direction, lines);
-  const result = ptyOptions.sshTarget
-    ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), { timeout: 5_000 })
-    : await execLocal(command, { timeout: 5_000 });
+  const result = await execLocal(command, { timeout: 5_000 });
   return parseTmuxScrollShellResult(result, worker.target);
 }
 
@@ -333,24 +339,30 @@ export async function terminalWorkerScroll(
   const scrollScope = `worker:${key}`;
   return runScrollInOrder(scrollScope, async () => {
     await assertTmuxWorkerControlAllowed(params.worker);
+    const { nodeId } = params.worker;
+    // A node without a pool file may scroll; one whose file the loader rejects keeps its setting.
+    const pool = resolveMachinePoolConfig(await loadPoolConfigs(), nodeId);
+    const linked = usesNodeLink(nodeId);
+    const local = !linked && pool !== null && isLocal(pool.host, pool.machine);
+    if (pool || nodeLinkTurnedOff(nodeId)) requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;
-    if (getNode(params.worker.nodeId)) {
+    if (getNode(nodeId)) {
       try {
         outcome = await scrollWorkerTerminal(params.worker, direction, lines);
       } catch (error) {
         if (!isUnknownNodeMethodError(error)) throw error;
-        if (usesNodeLink(params.worker.nodeId)) {
+        if (!local) {
           throw new GatewayMethodError(
             'UNSUPPORTED_OPERATION',
-            `Node ${params.worker.nodeId} does not support native tmux.scroll`,
+            `Node ${nodeId} does not support native tmux.scroll`,
           );
         }
-        outcome = await execWorkerScrollFallback(params.worker, direction, lines);
+        outcome = await execLocalWorkerScroll(params.worker, direction, lines);
       }
-    } else if (usesNodeLink(params.worker.nodeId)) {
-      throw new Error(`node ${params.worker.nodeId} is not connected`);
+    } else if (local) {
+      outcome = await execLocalWorkerScroll(params.worker, direction, lines);
     } else {
-      outcome = await execWorkerScrollFallback(params.worker, direction, lines);
+      throw nodeLinkOffline(nodeId, false, { admitted: false });
     }
     const paneKey = outcome.paneId ?? params.worker.target;
     if (direction === 'up' && outcome.scrolled) markTerminalScrolled(scrollScope, paneKey);

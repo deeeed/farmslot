@@ -91,7 +91,7 @@ export async function proveNoFarmWork(
   const refusing = ['claim', 'pickedSlot', 'pickedStaleSlot', 'validateSlot', 'validateStaleSlot'];
   for (const gate of [...refusing, 'review'])
     assert.match(gates[gate], /member's own machine/u, gate);
-  for (const gate of ['ssh', 'terminal']) assert.match(gates[gate], /never over SSH/u, gate);
+  assert.match(gates.ssh, /never over SSH/u);
   pass('5 farm work aimed at the machine is refused', { ...farmWork, ...gates });
 
   // ── SSH ──
@@ -124,15 +124,13 @@ export async function proveNoFarmWork(
     ];
     for (const [args, refused] of scripts)
       assert.match(runScript(args).stderr, refused, `${args[0]} refuses the machine`);
+    // The one SSH start to the operator machine: this script is run by hand and still uses SSH.
     const audit = runScript(['audit-remote-path.sh']).stdout;
     assert.ok(audit.includes('opbox') && !audit.includes(MACHINE), audit);
     await attempt(Methods.SLOT_REFRESH, { slotId: 'opbox-1' });
     await attempt(Methods.SLOT_CHECK, { slotId: 'opbox-1' });
-    const before = sshStarts().length;
     const terminal = { slotId: 'opbox-1', interactive: true, cols: 80, rows: 24 };
     await attempt(Methods.TERMINAL_SUBSCRIBE, terminal);
-    // Only the terminal is still running, so the next SSH start is its own.
-    await until(() => sshStarts().length > before, 'the SSH start of the operator terminal');
   };
   await touch();
   await stop(laptopNode);

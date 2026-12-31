@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 
 import type { WebSocketServer } from 'ws';
 
-import type { PoolConfig, TerminalInputParams } from '@farmslot/protocol';
+import { NodeLinkFailure, type PoolConfig, type TerminalInputParams } from '@farmslot/protocol';
 
 import type { GatewayConnection } from '../../../../packages/cli/src/gateway-client.js';
 
@@ -391,8 +391,16 @@ test('authenticated RPC arrival order is reserved before a delayed native access
       await Promise.all([a, b]);
     }
     assert.deepEqual(sent, ['unrelated', 'a', 'b']);
+    // A link turned off mid-request is refused by the node link itself, not by a terminal check.
+    beforeResolve = async () => {
+      throw new NodeLinkFailure('NODE_LINK_DISABLED', 'node-link is off');
+    };
+    await assert.rejects(connection.call('terminal.input', { slotId: 'routing', data: 'c' }), {
+      code: 'NODE_LINK_DISABLED',
+    });
   } finally {
     first.resolve();
+    beforeResolve = async () => {};
   }
 });
 

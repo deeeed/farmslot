@@ -4,9 +4,7 @@ import test from 'node:test';
 
 import {
   RSYNC_SSH_SHELL_OPTION,
-  SSH_CONNECT_OPTIONS,
   SSH_CONNECT_SHELL_OPTIONS,
-  SSH_INTERACTIVE_CONNECT_OPTIONS,
   SSH_INTERACTIVE_CONNECT_SHELL_OPTIONS,
 } from './ssh-options.js';
 
@@ -18,18 +16,16 @@ function bashWords(shell: string): string[] {
 }
 
 test('the ssh connect options bound the connect to 10 s and never prompt', () => {
-  assert.deepEqual(SSH_CONNECT_OPTIONS, ['-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes']);
-  assert.equal(SSH_CONNECT_SHELL_OPTIONS, '-o ConnectTimeout=10 -o BatchMode=yes');
-  assert.deepEqual(bashWords(SSH_CONNECT_SHELL_OPTIONS), SSH_CONNECT_OPTIONS);
+  assert.deepEqual(bashWords(SSH_CONNECT_SHELL_OPTIONS), [
+    '-o',
+    'ConnectTimeout=10',
+    '-o',
+    'BatchMode=yes',
+  ]);
 });
 
 test('an interactive session gets the connect timeout without BatchMode', () => {
-  assert.deepEqual(SSH_INTERACTIVE_CONNECT_OPTIONS, ['-o', 'ConnectTimeout=10']);
-  assert.equal(SSH_INTERACTIVE_CONNECT_SHELL_OPTIONS, '-o ConnectTimeout=10');
-  assert.deepEqual(
-    bashWords(SSH_INTERACTIVE_CONNECT_SHELL_OPTIONS),
-    SSH_INTERACTIVE_CONNECT_OPTIONS,
-  );
+  assert.deepEqual(bashWords(SSH_INTERACTIVE_CONNECT_SHELL_OPTIONS), ['-o', 'ConnectTimeout=10']);
 });
 
 test('rsync gets the same options as one -e remote shell word', () => {

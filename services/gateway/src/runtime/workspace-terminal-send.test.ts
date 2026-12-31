@@ -387,7 +387,7 @@ test('review terminal ignores an execution-only sibling pool', async () => {
   const target = await resolveWorkspaceTerminal({ slotId: '', runId: run.id });
   assert.equal(target.run.id, run.id);
   assert.equal(target.session, session);
-  assert.equal(target.sshTarget, undefined);
+  assert.equal(target.local, true);
 });
 test('review terminal refuses duplicate review authorities', async () => {
   pools = [reviewPool, { ...reviewPool }];

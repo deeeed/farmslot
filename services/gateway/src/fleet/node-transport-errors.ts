@@ -61,6 +61,11 @@ export function nodeLinkOffline(
   );
 }
 
+/** A remote machine whose pool file turns its node link off. Nothing uses SSH instead. */
+export function nodeLinkDisabledMessage(machine: string): string {
+  return `The pool file of ${machine} turns its node link off (FARMSLOT_NODE_LINK_ENABLED=0), and the gateway does not use SSH instead. Next: remove that setting on the gateway and the node, restart the node, then retry.`;
+}
+
 /** The authenticated daemon rejected admission before executing the request. */
 export class NodeRequestNotAcceptedError extends NodeTransportUnavailableError {
   constructor(machine: string, state: 'stopping' | 'draining' = 'stopping') {
