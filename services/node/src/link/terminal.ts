@@ -226,7 +226,8 @@ function createTerminalWriter(
       remember: (_target, pane, stream, n) => tracker.remember(attach.target, pane, stream, n),
     },
   });
-  writer.prewarm();
+  // A turn later, so that starting tmux again does not hold up the attach's own started event.
+  setImmediate(() => writer.prewarm());
   return writer;
 }
 

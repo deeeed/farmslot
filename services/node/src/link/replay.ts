@@ -71,6 +71,14 @@ export class NodeLinkReplay<Payload> {
 
   /** The journal keeps `payload`; the caller must not change it afterwards. */
   append(payload: Payload): NodeLinkStreamFrame<Payload> {
+    const frame = this.tryAppend(payload, this.limit);
+    if (!frame)
+      throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Stream unit requires bounded producer chunks.');
+    return frame;
+  }
+
+  /** Appends nothing when the serialized frame is larger than `maxBytes`. */
+  tryAppend(payload: Payload, maxBytes: number): NodeLinkStreamFrame<Payload> | undefined {
     const frame: NodeLinkStreamFrame<Payload> = {
       ...this.cursor,
       offset: this.offset + 1,
@@ -80,8 +88,7 @@ export class NodeLinkReplay<Payload> {
     };
     const json = JSON.stringify(frame);
     const bytes = Buffer.byteLength(json);
-    if (bytes > this.limit)
-      throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Stream unit requires bounded producer chunks.');
+    if (bytes > maxBytes) return undefined;
     this.offset++;
     this.frames.set(this.offset, { frame, json, bytes });
     this.bytes += bytes;

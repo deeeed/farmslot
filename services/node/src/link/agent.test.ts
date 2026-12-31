@@ -291,6 +291,8 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
   // Characters that grow most in JSON must not make a frame that holds up the socket.
   const payloadText = `${lines.join('')}${'\x1b'.repeat(50_000)}${'界'.repeat(40_000)}${'😀'.repeat(20_000)}`;
   assert(Buffer.byteLength(payloadText) > 350_000, 'fixture must exceed 256 KB streamBytes limit');
+  // The longest identifiers a command may carry count toward the frame too.
+  const longId = '界'.repeat(512);
   const fixtureFile = path.join(root, 'large-diff.txt');
   await writeFile(fixtureFile, payloadText, 'utf8');
 
@@ -347,12 +349,13 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
     maxOutputBytes: 4 * 1024 * 1024,
   };
   const policy: NodeLinkGrant = {
-    ...grant(root, 'large-stream-order'),
+    ...grant(root, longId),
+    target: { nodeId: 'fixture', resourceId: longId },
     operations: ['process.run'],
     process: proc,
   };
   cmd = {
-    commandId: 'large-stream-order-cmd',
+    commandId: longId,
     operation: 'process.run',
     target: policy.target,
     authority: policy.authority,

@@ -221,8 +221,12 @@ async function measureBurst(root: string, source: 'pty' | 'pipe', kib: number, r
 }
 
 /** A key typed as soon as the attach answers, before the input channel had time to get ready. */
-async function measureColdKeys(ui: Awaited<ReturnType<typeof connectUiClient>>) {
+async function measureColdKeys(
+  ui: Awaited<ReturnType<typeof connectUiClient>>,
+  counter: ReturnType<typeof instrumentNodeRpcs>,
+) {
   const samples: number[] = [];
+  counter.reset();
   for (const slotId of keySlots) {
     const target = { slotId, runId: `run-${slotId}` };
     const waiter = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
@@ -231,10 +235,15 @@ async function measureColdKeys(ui: Awaited<ReturnType<typeof connectUiClient>>) 
     });
     const t0 = performance.now();
     const seen = waiter.waitFor('<<R:1:z>>');
-    await ui.rpc(Methods.TERMINAL_INPUT, { ...target, data: 'z' });
+    await ui.rpc(Methods.TERMINAL_INPUT, {
+      ...{ ...target, data: 'z', seq: { stream: `cold-${slotId}`, n: 1 } },
+    });
     samples.push((await seen) - t0);
     waiter.dispose();
   }
+  const sent = counter.snapshot();
+  assert.equal(sent['node.link.terminal.write'], keySlots.length);
+  assert.equal(sent['tmux.send'], undefined, 'no key took the slower fallback');
   return summarize('key typed as the attach resolves', samples);
 }
 
@@ -409,7 +418,7 @@ async function main() {
       report.burstPipe2048 = await measureBurst(root, 'pipe', 2048, 5);
     }
     // Last: a node carries 32 attachments, and the ones above have been left by now.
-    if (wants('keys')) report.coldKey = await measureColdKeys(ui);
+    if (wants('keys')) report.coldKey = await measureColdKeys(ui, counter);
     if (wants('slow-viewer')) report.slowViewer = await measureSlowViewer(ui, state);
     const text = JSON.stringify(report, null, 2);
     if (args.out) await writeFile(args.out, text);

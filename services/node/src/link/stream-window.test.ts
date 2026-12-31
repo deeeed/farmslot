@@ -13,6 +13,7 @@ function saturate(
   clock: { now: number },
   link: { bytesPerMs: number; delayMs: number },
   rounds: number,
+  each: () => void = () => undefined,
 ): void {
   const flight: Array<{ offset: number; ackAt: number }> = [];
   let offset = 0;
@@ -26,6 +27,7 @@ function saturate(
     const next = flight.shift()!;
     clock.now = Math.max(clock.now, next.ackAt);
     window.acknowledged(next.offset);
+    each();
   }
 }
 
@@ -47,9 +49,18 @@ test('a long link never holds more than 60 ms of queued output', () => {
   const clock = { now: 0 };
   const window = new NodeLinkStreamWindow(NODE_LINK_LIMITS.streamWindowMaxBytes, () => clock.now);
   const link = { bytesPerMs: 1_500, delayMs: 150 };
-  saturate(window, clock, link, 400);
-  const queueMs = window.bytes / link.bytesPerMs - link.delayMs;
-  assert.ok(queueMs > 0 && queueMs <= 60 + (2 * FRAME) / link.bytesPerMs, `${queueMs} ms`);
+  // A full link for over a minute: its own queue must not pass for a longer route.
+  let longestMs = 0;
+  saturate(window, clock, link, 6_000, () => {
+    if (clock.now > 5_000 && clock.now < 70_000)
+      longestMs = Math.max(longestMs, window.bytes / link.bytesPerMs - link.delayMs);
+    if (clock.now >= 70_000) link.delayMs = 300;
+  });
+  // Beside the queue: the frame that the round trip was measured with, and the one last gained.
+  const frameMs = FRAME / link.bytesPerMs;
+  assert.ok(longestMs > 0 && longestMs < 61 + 2 * frameMs, `${longestMs} ms`);
+  assert.ok(clock.now > 100_000);
+  assert.ok(window.bytes > 300 * link.bytesPerMs, 'the window follows a route that got longer');
 });
 
 test('a peer that did not negotiate a window never gets more than the fixed credit', () => {

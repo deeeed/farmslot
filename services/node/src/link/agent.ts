@@ -16,7 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import { NodeLinkExecutor } from './executor.js';
-import { frameTextEnd } from './frame-split.js';
+import { appendNextFrame } from './frame-split.js';
 import {
   NODE_LINK_CAPABILITIES,
   parseNodeLinkCommandRequest,
@@ -410,12 +410,15 @@ export class NodeLinkAgent {
     }
     const { stream, text: data } = update;
     for (let offset = 0; offset < data.length; ) {
-      const end = frameTextEnd(data, offset);
-      const text = data.slice(offset, end);
+      const text = appendNextFrame<ProcessUpdate>(source.journal, data, offset, (part) => ({
+        kind: 'output',
+        stream,
+        text: part,
+        commandId: command.commandId,
+      }));
       const combined = source.tail + text;
       source.omitted += Math.max(0, combined.length - 8000);
       source.tail = combined.slice(-8000);
-      source.journal.append({ kind: 'output', stream, text, commandId: command.commandId });
       const through = source.journal.cursor.offset;
       this.drain(source);
       signal.throwIfAborted();
@@ -440,7 +443,7 @@ export class NodeLinkAgent {
           signal.addEventListener('abort', abort, { once: true });
           if (signal.aborted) abort();
         });
-      offset = end;
+      offset += text.length;
     }
   }
 
