@@ -1545,12 +1545,12 @@ function cmdDoctor(cfg) {
   }
   checks.push({
     id: 'window_enumeration',
-    name: 'window enumeration',
+    name: 'window enumeration (listing only)',
     ok: enumOk,
     code: enumOk ? 'window_enumeration_ok' : 'no_capturable_windows',
     required: true,
     message: enumOk
-      ? 'found capturable windows'
+      ? 'can list capturable windows; this does not check that any window shows live content'
       : 'no capturable application windows found (is a desktop logged in?)',
     details: enumDetail,
   });

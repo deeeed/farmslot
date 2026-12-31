@@ -4,9 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { PNG } from 'pngjs';
 
 import { clearSimctlListings } from '../src/devices.js';
 import { createIosSimulatorVideoRecorder } from '../src/simctl-video-recorder.js';
+
+const images = fileURLToPath(new URL('./fixtures/simulator-mirror', import.meta.url));
 
 interface WindowFixture {
   id: number;
@@ -20,6 +25,13 @@ interface FixtureOptions {
   ignoreInterrupt?: boolean;
   noFirstFrame?: boolean;
   invalidInventory?: boolean;
+  /** What each window shows at every capture, by window ID; the last image repeats and a missing
+   * one fails the capture. Default: live. */
+  frames?: Record<number, string[]>;
+  /** What the simulator shows at each screenshot; the last image repeats. */
+  screens?: string[];
+  /** Screenshots the simulator gives before it stops answering. */
+  screenshots?: number;
   devices?: { udid: string; name: string; state: string }[];
 }
 
@@ -30,20 +42,24 @@ function fixture(t: TestContext, options: FixtureOptions) {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(options));
   const common = `const fs=require('node:fs'),path=require('node:path');
 const dir=path.dirname(process.argv[1]),cfg=JSON.parse(fs.readFileSync(path.join(dir,'config.json'),'utf8')),args=process.argv.slice(2);
-fs.appendFileSync(path.join(dir,'calls'),path.basename(process.argv[1])+' '+args.join(' ')+'\\n');`;
+fs.appendFileSync(path.join(dir,'calls'),path.basename(process.argv[1])+' '+args.join(' ')+'\\n');
+const count=name=>{const file=path.join(dir,name),seen=fs.existsSync(file)?Number(fs.readFileSync(file,'utf8')):0;fs.writeFileSync(file,String(seen+1));return seen};
+const windowId=args[args.indexOf('--window-id')+1];
+const frame=file=>{const shown=cfg.frames?.[windowId]??['window-live-text'];fs.copyFileSync(path.join(${JSON.stringify(images)},shown[Math.min(count('frames-'+windowId),shown.length-1)]+'.png'),file)};`;
   fs.writeFileSync(
     path.join(dir, 'capture-helper'),
     `#!${process.execPath}\n${common}
 if(args[0]==='doctor'){console.log(JSON.stringify({ok:true}));process.exit(0)}
 if(args[0]==='version'){console.log(JSON.stringify({version:'test',capabilities:['record_session_snapshot']}));process.exit(0)}
 if(args[0]==='list'){console.log(JSON.stringify({windows:cfg.windows}));process.exit(0)}
+if(args[0]==='snapshot'){frame(args[args.indexOf('--output')+1]);console.log('{}');process.exit(0)}
 if(args[0]!=='record')process.exit(9);
 fs.writeFileSync(path.join(dir,'helper.pid'),String(process.pid));
 process.on('SIGINT',()=>process.exit(0));process.on('SIGTERM',()=>process.exit(0));
 fs.writeFileSync(args[args.indexOf('--output')+1],'unit recording');
 process.stderr.write(JSON.stringify({type:'record_ready',recording_id:'unit'})+'\\n');
-require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const output=line.slice(9);fs.writeFileSync(output,'unit snapshot');process.stderr.write(JSON.stringify({type:'snapshot',output})+'\\n')});
-setTimeout(()=>process.exit(90),3000);
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const output=line.slice(9);if(path.basename(output)==='window.png')frame(output);else fs.writeFileSync(output,'unit snapshot');process.stderr.write(JSON.stringify({type:'snapshot',output})+'\\n')});
+setTimeout(()=>process.exit(90),15000);
 `,
     { mode: 0o755 },
   );
@@ -52,16 +68,18 @@ setTimeout(()=>process.exit(90),3000);
     `#!${process.execPath}\n${common}
 if(args.includes('list')){if(cfg.invalidInventory){console.log('invalid inventory');process.exit(0)}let devices=cfg.devices??[{udid:'sim-1',name:'Own',state:'Booted'},{udid:'other',name:'Own-other',state:'Booted'}];if(args.includes('booted'))devices=devices.filter(d=>d.state==='Booted');console.log(JSON.stringify({devices:{test:devices}}));process.exit(0)}
 if(args.includes('getenv')){console.log('sim-1');process.exit(0)}
+if(args.includes('screenshot')){const taken=count('screenshots'),screens=cfg.screens??['screen-text'];if(taken>=(cfg.screenshots??Infinity))process.exit(1);fs.copyFileSync(path.resolve(${JSON.stringify(images)},screens[Math.min(taken,screens.length-1)]+'.png'),args.at(-1));process.exit(0)}
 if(!args.includes('recordVideo'))process.exit(8);
 if(cfg.nativeBusy){console.error('A recording is already in progress');process.exit(16)}
 fs.writeFileSync(path.join(dir,'native.pid'),String(process.pid));
 fs.writeFileSync(args.at(-1),'ftypmoov');
 process.on('SIGINT',()=>{if(!cfg.ignoreInterrupt)process.exit(0)});process.on('SIGTERM',()=>process.exit(0));
 process.on('SIGUSR1',()=>fs.writeFileSync(path.join(dir,'alive'),'yes'));
-if(!cfg.noFirstFrame)process.stderr.write('Recording started\\n');setTimeout(()=>process.exit(90),3000);
+if(!cfg.noFirstFrame)process.stderr.write('Recording started\\n');setTimeout(()=>process.exit(90),15000);
 `,
     { mode: 0o755 },
   );
+  fs.writeFileSync(path.join(dir, 'open'), `#!${process.execPath}\n${common}`, { mode: 0o755 });
   fs.writeFileSync(
     path.join(dir, 'npm'),
     `#!/bin/sh\nprintf 'npm probe\n' >> '${dir}/calls'\nexit 1\n`,
@@ -94,6 +112,11 @@ if(!cfg.noFirstFrame)process.stderr.write('Recording started\\n');setTimeout(()=
   });
   return {
     dir,
+    opened: () =>
+      fs
+        .readFileSync(path.join(dir, 'calls'), 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('open ')),
     request: {
       target: { kind: 'simulator' as const, device: 'sim-1' },
       outputPath: path.join(dir, 'run.mp4'),
@@ -126,7 +149,6 @@ test(
 for (const [name, windows] of [
   ['headless', []],
   ['another simulator', [{ ...visible, title: 'Own-other' }]],
-  ['ambiguous windows', [visible, { ...visible, id: 43 }]],
 ] as const) {
   test(`${name} uses selected-device simctl and stops with SIGINT`, async (t) => {
     const f = fixture(t, { windows: [...windows] });
@@ -291,3 +313,130 @@ test(
     ]);
   },
 );
+
+const hub: WindowFixture = { ...visible, app: 'Device Hub' };
+const darwin = { skip: process.platform !== 'darwin' };
+
+test(
+  'doctor does not trust a "Connecting display" window and reopens nothing',
+  darwin,
+  async (t) => {
+    const f = fixture(t, { windows: [hub], frames: { 42: ['window-connecting'] } });
+    const recorder = createIosSimulatorVideoRecorder('sim-1');
+    const result = await recorder.doctor?.();
+    assert.equal(recorder.name, 'simctl');
+    assert.match(String(result?.message), /does not show the simulator's screen/u);
+    assert.deepEqual(f.opened(), []);
+  },
+);
+
+for (const order of [
+  [42, 43],
+  [43, 42],
+])
+  test(
+    `the live window is recorded among windows ${order.join(', ')} of one title`,
+    darwin,
+    async (t) => {
+      const f = fixture(t, {
+        windows: order.map((id) => ({ ...hub, id })),
+        frames: { 42: ['window-connecting'], 43: ['window-live-text'] },
+      });
+      const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+      const result = await active.stop();
+      assert.equal(result.segments[0]?.recorder?.mirrorWindowId, '43');
+      assert.equal(result.interruption, undefined);
+      assert.deepEqual(f.opened(), []);
+    },
+  );
+
+test(
+  'a dead Device Hub window is reopened once, checked three times, then simctl records',
+  darwin,
+  async (t) => {
+    const f = fixture(t, { windows: [hub], frames: { 42: ['window-connecting'] } });
+    const warning = t.mock.method(console, 'warn', () => {});
+    const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+    const recorder = (await active.stop()).segments[0]?.recorder;
+    assert.equal(recorder?.name, 'simctl');
+    assert.match(String(recorder?.fallbackReason), /Connecting display/u);
+    assert.equal(warning.mock.callCount(), 1);
+    assert.deepEqual(f.opened(), [
+      'open -g -b com.apple.dt.Devices devices://device/open?id=sim-1',
+    ]);
+    assert.equal(fs.readFileSync(path.join(f.dir, 'frames-42'), 'utf8'), '3');
+  },
+);
+
+test('a Device Hub window that reconnects after the reopen is recorded', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub],
+    frames: { 42: ['window-connecting', 'window-live-text'] },
+  });
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.equal(result.segments[0]?.recorder?.mirrorWindowId, '42');
+  assert.equal(f.opened().length, 1);
+});
+
+test('a window that loses the simulator during the recording interrupts it', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub],
+    frames: { 42: ['window-live-text', 'window-connecting'] },
+  });
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.equal(result.segments.length, 1);
+  assert.match(String(result.interruption?.cause), /no longer showed/u);
+});
+
+test(
+  'a simulator that gives no screenshot at the end interrupts the recording',
+  darwin,
+  async (t) => {
+    const f = fixture(t, { windows: [hub], screenshots: 1 });
+    const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+    const result = await active.stop();
+    assert.match(String(result.interruption?.cause), /could not be checked/u);
+  },
+);
+
+test('a run cancelled during the window check starts no recording', darwin, async (t) => {
+  const f = fixture(t, { windows: [hub] });
+  const abort = new AbortController();
+  const started = createIosSimulatorVideoRecorder('sim-1').start({
+    ...f.request,
+    signal: abort.signal,
+  });
+  abort.abort();
+  await assert.rejects(started);
+  assert.equal(fs.existsSync(f.request.outputPath), false);
+});
+
+test('a loss that was seen still counts when the last check is unclear', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub],
+    frames: { 42: ['window-live-text', 'window-connecting'] },
+    screens: ['screen-text', 'screen-text', 'screen-text', 'blank'],
+  });
+  fs.writeFileSync(
+    path.join(f.dir, 'blank.png'),
+    PNG.sync.write(new PNG({ width: 230, height: 500 })),
+  );
+  const config = path.join(f.dir, 'config.json');
+  const text = fs.readFileSync(config, 'utf8');
+  fs.writeFileSync(config, text.replace('"blank"', JSON.stringify(path.join(f.dir, 'blank'))));
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.match(String(result.interruption?.cause), /no longer showed/u);
+});
+
+test('a window that closes during the check does not hide the live one', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub, { ...hub, id: 43 }],
+    frames: { 42: ['closed'] },
+  });
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.equal(result.segments[0]?.recorder?.mirrorWindowId, '43');
+});

@@ -175,7 +175,7 @@ func doctorChecks(
         let classification = classifyWindowEnumerationError(brokerError)
         checks.append(DoctorCheck(
             id: "window_enumeration",
-            name: "window enumeration",
+            name: "window enumeration (listing only)",
             ok: false,
             code: classification.code,
             required: true,
@@ -226,11 +226,11 @@ func windowEnumerationCheck(session: SessionIO, launcherEnv: [String: String]? =
         let ok = !capturable.isEmpty
         return DoctorCheck(
             id: "window_enumeration",
-            name: "window enumeration",
+            name: "window enumeration (listing only)",
             ok: ok,
             code: ok ? DoctorCode.windowEnumerationOk : DoctorCode.noCapturableWindows,
             required: true,
-            message: ok ? "ScreenCaptureKit returned capturable windows" : "ScreenCaptureKit worked, but no capturable application windows were found",
+            message: ok ? "ScreenCaptureKit can list capturable windows; this does not check that any window shows live content" : "ScreenCaptureKit worked, but no capturable application windows were found",
             value: windows.count,
             details: [
                 "windowCount": windows.count,
@@ -242,7 +242,7 @@ func windowEnumerationCheck(session: SessionIO, launcherEnv: [String: String]? =
         let classification = classifyWindowEnumerationError(error)
         return DoctorCheck(
             id: "window_enumeration",
-            name: "window enumeration",
+            name: "window enumeration (listing only)",
             ok: false,
             code: classification.code,
             required: true,
