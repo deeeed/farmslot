@@ -21,12 +21,14 @@ import {
   type StagedPersonExchange,
   verifyAndSavePersonExchange,
 } from '../gateway-auth.js';
+import { deviceKeysPath, saveDeviceKeys } from '../gateway-device-key.js';
 import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
   otherHostProfilesNote,
   profileForUrl,
+  profilesPath,
   resolveEnvGatewayUrl,
   saveProfiles,
   storedProfileCredential,
@@ -124,7 +126,7 @@ async function presentCredential(
       stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
     } catch (error) {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
-      stagedPerson = await exchangePerson(profile, { code: opts.code });
+      stagedPerson = await exchangePerson(profile, { code: opts.code }, { bind: true });
     }
   } else if (opts.token) {
     stagedSecret = { authMode: 'token', secret: opts.token };
@@ -140,10 +142,11 @@ async function presentCredential(
     stagedPerson = await withProgress(
       `Signing in to ${name}`,
       () =>
-        exchangePerson(profile, {
-          password,
-          ...(principalId ? { principalId } : {}),
-        }),
+        exchangePerson(
+          profile,
+          { password, ...(principalId ? { principalId } : {}) },
+          { bind: true },
+        ),
       !isMachineMode(output),
     );
   } else if (opts.github)
@@ -228,7 +231,11 @@ export function registerAuthCommands(program: Command): void {
             !isMachineMode(output),
           );
           if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED' && opts.token) {
-            const pending = await exchangePerson(profile, { credential: opts.token });
+            const pending = await exchangePerson(
+              profile,
+              { credential: opts.token },
+              { bind: true },
+            );
             stagedSecret = undefined;
             probe = await verifyAndSavePersonExchange(profile, profiles, pending);
             committedPerson = probe.state === 'authenticated';
@@ -326,6 +333,7 @@ export function registerAuthCommands(program: Command): void {
       delete profile.secret;
       delete profile.authMode;
       saveProfiles(profiles);
+      saveDeviceKeys(profiles, deviceKeysPath(profilesPath()));
       if (output.json) output.writeJson({ profile: name, loggedOut: hadSecret });
       else {
         output.write(

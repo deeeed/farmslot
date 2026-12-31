@@ -74,10 +74,6 @@
       "count": 2
     },
     {
-      "key": "apps/command-center/ui/src/gateway-client.ts:preserve-caught-error",
-      "count": 1
-    },
-    {
       "key": "apps/command-center/ui/src/person-session-storage.ts:preserve-caught-error",
       "count": 1
     },

@@ -11,12 +11,21 @@ import {
 
 import { installFakeGateway } from './testing/fake-gateway.js';
 import { initializeDesktopConnection } from './desktop-connection.js';
+import type { GatewayClient } from './gateway-client.js';
 import {
   GATEWAY_PASSWORD_STORAGE_KEY,
   GATEWAY_SESSION_EXPIRY_STORAGE_KEY,
   GATEWAY_SIGNED_OUT_STORAGE_KEY,
   GATEWAY_TOKEN_STORAGE_KEY,
 } from './gateway-url.js';
+
+/** The module that signs an unsaved session out again loads on first use, so wait for the state. */
+const authRequired = (client: GatewayClient) =>
+  new Promise<void>((resolve) => {
+    client.onConnectionChange((state) => {
+      if (state === 'auth_required') resolve();
+    });
+  });
 
 for (const [method, params] of [
   ['chat.sessions', {}],
@@ -1310,10 +1319,9 @@ test('failed post-exchange verification clears the uncommitted session so the us
   });
 
   await client.signIn('first attempt password');
+  const refused = authRequired(client);
   client.connect();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(client.connectionState, 'auth_required');
+  await refused;
   assert.equal(client.personSession ?? null, null);
   assert.deepEqual(revokedSessionIds, [sessionId]);
 
@@ -1383,12 +1391,11 @@ test('closing the socket after password exchange before auth.connect revokes the
 
   // Socket drops before auth.connect completes; allow the cleanup socket's auth.connect to succeed.
   fake.holdAuth = false;
+  const refused = authRequired(client);
   fake.restart();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await refused;
   assert.deepEqual(revoked, [sessionId]);
   assert.equal(client.personSession ?? null, null);
-  assert.equal(client.connectionState, 'auth_required');
 });
 
 test('password-issued device sessions stay bound to their issuing URL and never refresh against unverified fallback candidates', async (t) => {
@@ -1821,10 +1828,9 @@ test('hosted pairing link failover stages the fallback exchange so failed verifi
   await flush();
   assert.equal(client.gatewayUrl, fallbackUrl);
 
+  const refused = authRequired(client);
   t.mock.timers.tick(2000);
-  await flush();
-  await flush();
-  await flush();
+  await refused;
 
   assert.equal(
     fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([fallbackUrl])}`),
@@ -1832,7 +1838,6 @@ test('hosted pairing link failover stages the fallback exchange so failed verifi
     'failed post-exchange verification after failover must not leave a saved session on disk',
   );
   assert.deepEqual(revoked, [sessionId]);
-  assert.equal(client.connectionState, 'auth_required');
 });
 
 test('failed connect-link pairing sets presentedSignInProof while a fresh credential-free visit stays quiet', async (t) => {
@@ -1966,8 +1971,9 @@ test('delayed cleanup of a failed exchange never discards a newer sign-in attemp
   // Socket drops -> revokeUncommittedBrowserGrant opens cleanup socket and waits on auth.session.revoke.
   fake.holdAuth = false;
   fake.restart();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  const deadline = Date.now() + 1_000;
+  while (!heldRevoke && Date.now() < deadline)
+    await new Promise<void>((resolve) => setImmediate(resolve));
   assert.ok(heldRevoke, 'sign-in #1 cleanup revoke must be in flight');
 
   // While sign-in #1 cleanup is still waiting, the user submits sign-in #2 (replacement storage).

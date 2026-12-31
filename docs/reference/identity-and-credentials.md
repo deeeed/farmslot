@@ -160,6 +160,28 @@ Set each machine pool's `env.FARMSLOT_HOME` to its service profile home; worker
 launches and deployment verification use that existing override. The service
 profile must match the exact node gateway URL, including its host and path.
 
+## Device keys
+
+A device session can be bound to a key that never leaves the device
+([ADR-087](../adr/087-device-key-bound-person-sessions.md)). Its access and refresh tokens then open no
+WebSocket without that key. Command Center (over HTTPS or on localhost), Desktop and Companion bind a
+session when they sign in or next refresh it. The CLI binds at `farmslot login` and keeps the key in
+`gateway-keys.json` (0600) beside `gateways.json`. The device list shows `keyBound` for each session.
+
+`FARMSLOT_GATEWAY_DPOP` sets what a gateway accepts from people. Service and node credentials work in
+every mode.
+
+| Value                | A client with a key | A client without one                                      |
+| -------------------- | ------------------- | --------------------------------------------------------- |
+| `optional` (default) | Binds its session   | Signs in as before                                        |
+| `required`           | Binds its session   | Refused with `AUTH_DPOP_REQUIRED` and what to do about it |
+| `off`                | Signs in unbound    | Signs in as before                                        |
+
+A session that is already bound stays bound in every mode: with `off`, sign in again. Any other value
+stops the gateway at startup. Before choosing `required`, check that `farmslot_auth_connects_total` in
+`gateway.performance.get` shows no `person-token` sign-ins, and that no proxy forwards only `/ws`: the
+sign-in routes are `/api/auth/dpop`, `/api/auth/session/refresh` and `/api/auth/ws-ticket`.
+
 ## Issue, rotate and revoke
 
 People use pairing for each device. An admin issues a service or node credential

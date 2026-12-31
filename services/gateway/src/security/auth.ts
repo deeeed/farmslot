@@ -20,6 +20,7 @@ import { GitHubIdentityService, startMembershipMonitor } from '../github-identit
 
 import { CredentialStoreRuntime } from './credential-store.js';
 import { CredentialStoreWriter } from './credential-store-writer.js';
+import { createGatewayDpop, type GatewayDpop } from './dpop.js';
 import { PrincipalResolver } from './principal-resolver.js';
 
 export type GatewayAuthMode = 'none' | 'token' | 'password';
@@ -44,6 +45,7 @@ export interface GatewayAuthRuntime {
   writer: CredentialStoreWriter;
   resolver: PrincipalResolver;
   github: GitHubIdentityService;
+  dpop: GatewayDpop;
   onAuthenticationPoll?: () => void;
   /** Maximum concurrent password scrypt verifications admitted gateway-wide across all clients. */
   maxConcurrentPasswordVerifications?: number;
@@ -169,6 +171,7 @@ export function createGatewayAuthRuntime(
     writer: new CredentialStoreWriter(store, false, now),
     resolver,
     github: new GitHubIdentityService(store, now),
+    dpop: createGatewayDpop(env),
   };
 }
 
@@ -467,7 +470,6 @@ export function resolveRequestIp(
 export function sanitizeAuthFailureReason(reason: string | undefined): string {
   if (!reason) return 'unauthorized';
   if (reason.includes('mismatch')) return 'credential_mismatch';
-  if (reason.includes('missing')) return reason;
   return reason;
 }
 
@@ -489,7 +491,7 @@ export function getHttpCredential(
     return undefined;
   }
   if (headerOnly) return undefined;
-  const queryToken = getQueryCredential(req.url, 'token');
+  const queryToken = getQueryToken(req.url);
   if (queryToken) return { value: queryToken, transport: 'token' };
   const cookieToken = getCookieValue(req.headers.cookie, HTTP_AUTH_COOKIE);
   return cookieToken ? { value: cookieToken, transport: 'token' } : undefined;
@@ -499,17 +501,14 @@ export function getHttpCredential(
 // token parameter presents an issued or paired credential.
 // Query secrets are intrinsically more exposed than headers, so the gateway must
 // never log raw req.url and fetch-capable clients keep credentials in headers.
-function getQueryCredential(
-  url: string | undefined,
-  name: 'token' | 'password',
-): string | undefined {
+function getQueryToken(url: string | undefined): string | undefined {
   if (!url) return undefined;
   const queryStart = url.indexOf('?');
   if (queryStart < 0) return undefined;
   const hashStart = url.indexOf('#', queryStart);
   const query = url.slice(queryStart + 1, hashStart >= 0 ? hashStart : undefined);
   const params = new URLSearchParams(query);
-  return nonEmpty(params.get(name) ?? undefined);
+  return nonEmpty(params.get('token') ?? undefined);
 }
 
 function getCookieValue(

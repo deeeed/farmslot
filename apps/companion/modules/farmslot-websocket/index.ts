@@ -9,6 +9,15 @@ interface NativeEvents {
 interface FarmslotWebSocketNativeModule {
   /** Missing in a build whose sockets drop binary frames. */
   readonly binarySinks?: boolean;
+  /** Missing in a build without the device key functions below. */
+  readonly deviceKey?: boolean;
+  /** Creates the key on first use. */
+  deviceKeyPublic(): Promise<{ x: string; y: string }>;
+  /** ES256 over the UTF-8 text, as base64url of the 64-byte `r || s`. */
+  deviceKeySign(text: string): Promise<string>;
+  /** Base64url, like every value here. */
+  sha256(text: string): string;
+  randomId(): string;
   connect(id: number, url: string): void;
   /** False when the socket can no longer send it. */
   send(id: number, text: string): boolean;
@@ -152,6 +161,29 @@ class NativeVideoSocket extends CompressedWebSocket implements VideoSocket {
     this.state = CLOSED;
     this.onblocked?.();
   }
+}
+
+/** This phone's non-extractable P-256 key, in the form `dpopSigner` takes. */
+export interface NativeDeviceKey {
+  readonly x: string;
+  readonly y: string;
+  randomId(): string;
+  sha256(text: string): Promise<string>;
+  sign(text: string): Promise<string>;
+}
+
+/** Null when this build has no native signer. */
+export async function nativeDeviceKey(): Promise<NativeDeviceKey | null> {
+  const module = nativeModule();
+  if (!module?.deviceKey) return null;
+  const { x, y } = await module.deviceKeyPublic();
+  return {
+    x,
+    y,
+    randomId: () => module.randomId(),
+    sha256: async (text) => module.sha256(text),
+    sign: (text) => module.deviceKeySign(text),
+  };
 }
 
 /** True in a build that carries the native module. */

@@ -1,0 +1,1 @@
+- `farmslot login` binds the new session to a device key in `gateway-keys.json` (0600) when the gateway supports it. Sessions from an earlier login stay as they are until you log in again.

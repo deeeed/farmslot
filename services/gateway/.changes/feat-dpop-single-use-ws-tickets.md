@@ -1,0 +1,2 @@
+- A person's device session can be bound to a key that stays on the device (ADR-087). It then connects with a single-use ticket, and its access and refresh tokens open no socket without that key. `FARMSLOT_GATEWAY_DPOP` is `optional` by default, so older clients still sign in. `required` refuses people without a key and `off` hides the new routes.
+- `farmslot_auth_connects_total` counts sign-ins by client kind and method.

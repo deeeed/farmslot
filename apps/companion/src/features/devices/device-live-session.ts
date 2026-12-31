@@ -2,6 +2,7 @@ import { type DeviceVideoPlayer, NativePlayerFailure } from '@farmslot/mobile-de
 import type { VideoSocket } from '@farmslot/mobile-websocket';
 import type { ScreenStreamTier, StreamFrameV2 } from '@farmslot/protocol';
 
+import type { SocketAuthenticator } from '../../lib/gateway-device-keys';
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 
 import type { NativeVideo, PlayerKind } from './device-player';
@@ -59,7 +60,9 @@ export class FrameGate {
 
 export interface DeviceLiveOptions {
   url: string;
+  /** The app's current sign-in; a change makes the stream socket sign in again. */
   headers: GatewayHttpAuthHeaders;
+  authenticate: SocketAuthenticator;
   target: StreamTarget;
   tier: ScreenStreamTier;
   /** Tried first; undefined while the feature is off. */
@@ -126,7 +129,7 @@ export class DeviceLiveSession {
   setHeaders(headers: GatewayHttpAuthHeaders): void {
     if (headers.Authorization === this.options.headers.Authorization) return;
     this.options.headers = headers;
-    this.send((socket) => socket.authenticate(headers));
+    this.send((socket) => socket.authenticate(this.options.authenticate));
   }
 
   fallBack(reason: string): void {
@@ -288,7 +291,7 @@ export class DeviceLiveSession {
   }
 
   private async subscribe(socket: DeviceStreamSocket): Promise<void> {
-    await socket.authenticate(this.options.headers);
+    await socket.authenticate(this.options.authenticate);
     this.sentTier = this.wantedTier();
     const result = await socket.subscribe(this.sentTier);
     if (this.socket !== socket) return;

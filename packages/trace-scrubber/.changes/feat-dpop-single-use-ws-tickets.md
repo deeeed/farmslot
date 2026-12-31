@@ -1,0 +1,1 @@
+- Scrub the CLI's device keys (`gateway-keys.json`) from exported traces.

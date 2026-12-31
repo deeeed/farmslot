@@ -34,6 +34,10 @@ export function gatewayAuthenticationRefused(error: unknown): boolean {
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
+    // The key or the client must change, not the connection.
+    'AUTH_DPOP_REQUIRED',
+    'AUTH_DPOP_INVALID',
+    'AUTH_DPOP_UNAVAILABLE',
     // GitHub does not vouch for the person right now: show why instead of retrying behind their back.
     'AUTH_MEMBERSHIP_SUSPENDED',
     'AUTH_MEMBERSHIP_UNVERIFIED',

@@ -1,12 +1,14 @@
 import {
   type GatewayAuthConnectResult,
   type GatewayPingResult,
+  hasAuthErrorCode,
   Methods,
   PersonSessionClient,
   PersonSessionEndedError,
   type RequestFrame,
 } from '@farmslot/protocol';
 
+import { gatewayDeviceKeys } from './gateway-device-keys';
 import type { GatewayAuthCredentials } from './gateway-http-auth';
 import { mobileGatewayProfileUrlError } from './gateway-profile-validation';
 
@@ -78,6 +80,7 @@ function runGatewayConnection(
     const person = auth.sessionStorage
       ? new PersonSessionClient({
           storage: auth.sessionStorage,
+          keys: gatewayDeviceKeys(url),
           request: (method, params) =>
             new Promise((resolve, reject) => {
               if (settled) {
@@ -111,19 +114,46 @@ function runGatewayConnection(
       reject(error);
     };
 
+    /** Set while an `auth.connect` is unanswered; a refused ticket is retried once with a new one. */
+    let authentication: { resolve: () => void; reject: (error: Error) => void } | undefined;
+    const authenticateWith = (credential: object) =>
+      new Promise<void>((resolve, reject) => {
+        if (settled) return;
+        authentication = { resolve, reject };
+        const frame: RequestFrame = {
+          type: 'req',
+          id: 'connection-test-auth',
+          method: Methods.AUTH_CONNECT,
+          params: { clientKind: 'companion', ...credential },
+        };
+        ws.send(JSON.stringify(frame));
+      });
+    const authenticationRefused = (error: Error) => {
+      if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) finishWithError(error);
+      else if (auth.explicitPersonSignIn && auth.token && person) {
+        person
+          .exchange({
+            credential: auth.token,
+            deviceName: 'Mobile Companion',
+            deviceKind: 'companion',
+          })
+          .then((token) => {
+            accessToken = token;
+            sendAuthentication();
+          }, finishWithError);
+      } else if (auth.sessionStorage) {
+        auth.sessionStorage.save(null).then(() => finishWithError(error), finishWithError);
+      } else finishWithError(error);
+    };
     const sendAuthentication = () => {
       if (settled) return;
-      const frame: RequestFrame = {
-        type: 'req',
-        id: 'connection-test-auth',
-        method: Methods.AUTH_CONNECT,
-        params: {
-          clientKind: 'companion',
-          ...(accessToken ? { token: accessToken } : {}),
-          ...(auth.password ? { password: auth.password } : {}),
-        },
-      };
-      ws.send(JSON.stringify(frame));
+      (person?.session && accessToken
+        ? person.connect(accessToken, authenticateWith)
+        : authenticateWith({
+            ...(accessToken ? { token: accessToken } : {}),
+            ...(auth.password ? { password: auth.password } : {}),
+          })
+      ).catch(authenticationRefused);
     };
     ws.onopen = () => {
       if (!person) {
@@ -205,28 +235,12 @@ function runGatewayConnection(
           ),
           { code: body.code },
         );
-        if (
-          response.id === 'connection-test-auth' &&
-          body.code === 'AUTH_PERSON_SESSION_REQUIRED'
-        ) {
-          if (auth.explicitPersonSignIn && auth.token && person) {
-            person
-              .exchange({
-                credential: auth.token,
-                deviceName: 'Mobile Companion',
-                deviceKind: 'companion',
-              })
-              .then((token) => {
-                accessToken = token;
-                sendAuthentication();
-              }, finishWithError);
-          } else if (auth.sessionStorage) {
-            auth.sessionStorage.save(null).then(() => finishWithError(error), finishWithError);
-          } else finishWithError(error);
-        } else finishWithError(error);
+        if (response.id === 'connection-test-auth') authentication?.reject(error);
+        else finishWithError(error);
         return;
       }
       if (response.id === 'connection-test-auth') {
+        authentication?.resolve();
         if (isRecord(response.payload) && response.payload.ok === false) {
           finishWithError(new Error('Gateway authentication failed'));
           return;

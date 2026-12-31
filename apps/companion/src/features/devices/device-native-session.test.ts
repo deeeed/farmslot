@@ -91,6 +91,7 @@ async function begin(
   const session = new DeviceLiveSession({
     url,
     headers,
+    authenticate: (send) => send({ token: 'stream-secret' }),
     target,
     tier: options.tier ?? 'focus',
     native: options.native ?? {
@@ -213,6 +214,7 @@ test('a socket that cannot be made ends in snapshots, not in an exception', asyn
   const web = new DeviceLiveSession({
     url: 'not a url',
     headers,
+    authenticate: (send) => send({ token: 'stream-secret' }),
     target,
     tier: 'grid',
     inject: () => {},

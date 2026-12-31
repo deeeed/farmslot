@@ -1,4 +1,8 @@
-import { CredentialStoreRefusalError, gatewaySignInMethods } from '@farmslot/credential-store';
+import {
+  CredentialStoreRefusalError,
+  gatewaySignInMethods,
+  type SessionKeyProof,
+} from '@farmslot/credential-store';
 import {
   type GitHubSignInProof,
   isRecord,
@@ -17,6 +21,7 @@ import {
 import { redeemNodeEnrollment } from '../node-enrollment/service.js';
 
 import { authRateLimitApplies, type GatewayAuthRuntime, type GatewayAuthSession } from './auth.js';
+import { keyRequired, socketKeyProof } from './dpop.js';
 import {
   assertPasswordTransport,
   invalid,
@@ -45,6 +50,7 @@ export async function routePersonSessionMethod(
   session: GatewayAuthSession,
   clientIp: string,
   passwordTransportProtected: boolean,
+  host?: string,
 ): Promise<unknown> {
   if (!isRecord(value)) throw invalid();
   if (method === Methods.NODE_ENROLLMENT_REDEEM)
@@ -79,7 +85,7 @@ export async function routePersonSessionMethod(
     let result: unknown;
     switch (method) {
       case Methods.AUTH_SESSION_EXCHANGE: {
-        result = await exchange(runtime, value, passwordTransportProtected, () => {
+        result = await exchange(runtime, value, passwordTransportProtected, host, () => {
           // Refund this IP's admission when shedding global concurrency load so legitimate clients
           // are not locked out by distributed password traffic.
           if (reservation) runtime.limiter.release(reservation);
@@ -88,8 +94,14 @@ export async function routePersonSessionMethod(
       }
       case Methods.AUTH_SESSION_REFRESH:
         keys(value, ['refreshToken']);
-        result = await runtime.writer.refreshPersonSession(text(value.refreshToken), (person) =>
-          runtime.github.checkBeforeRefresh(person),
+        // A bound session is refused in the store: it refreshes over HTTP, where it proves its key.
+        result = await runtime.writer.refreshPersonSession(
+          text(value.refreshToken),
+          async (person) => {
+            if (runtime.dpop.mode === 'required')
+              throw await keyRequired(runtime.dpop, person.deviceKind);
+            await runtime.github.checkBeforeRefresh(person);
+          },
         );
         break;
       case Methods.AUTH_SESSION_LIST:
@@ -140,6 +152,7 @@ async function exchange(
   runtime: GatewayAuthRuntime,
   value: Record<string, unknown>,
   passwordTransportProtected: boolean,
+  host: string | undefined,
   onBusy: () => void,
 ): Promise<unknown> {
   keys(value, [
@@ -150,15 +163,23 @@ async function exchange(
     'principalId',
     'deviceName',
     'deviceKind',
+    ...(runtime.dpop.mode === 'off' ? [] : ['dpop']),
   ]);
   const device = parsePersonDeviceDescription(value);
   const proofs = ['credential', 'code', 'password', 'github'].filter((key) => key in value);
   if (!device || proofs.length !== 1 || ('principalId' in value && !('password' in value)))
     throw invalid();
+  // Decided before a one-time code is spent. No `ath`: a hash of a typed password could be guessed.
+  const key =
+    'dpop' in value
+      ? socketKeyProof(runtime.dpop, value.dpop, Methods.AUTH_SESSION_EXCHANGE, host)
+      : undefined;
+  if (!key && runtime.dpop.mode === 'required')
+    throw await keyRequired(runtime.dpop, device.deviceKind);
   if ('credential' in value)
-    return runtime.writer.exchangePersonCredential(text(value.credential), device);
-  if ('code' in value) return pairingExchangePersonSession(text(value.code), device, runtime);
-  if ('github' in value) return exchangeGitHub(runtime, gitHubProof(value.github), device);
+    return runtime.writer.exchangePersonCredential(text(value.credential), device, key);
+  if ('code' in value) return pairingExchangePersonSession(text(value.code), device, runtime, key);
+  if ('github' in value) return exchangeGitHub(runtime, gitHubProof(value.github), device, key);
   assertPasswordTransport(runtime, passwordTransportProtected);
   // Reject before taking a global scrypt slot when no password is configured on this gateway.
   if (!gatewaySignInMethods(runtime.store.snapshot()).passwordEnabled)
@@ -170,6 +191,7 @@ async function exchange(
         password: password(value.password),
         ...('principalId' in value ? { principalId: text(value.principalId) } : {}),
         device,
+        key,
       }),
     onBusy,
   );
@@ -179,6 +201,7 @@ function exchangeGitHub(
   runtime: GatewayAuthRuntime,
   proof: GitHubSignInProof,
   device: PersonDeviceDescription,
+  key?: SessionKeyProof,
 ): Promise<unknown> {
-  return runtime.github.writer.signIn(runtime.github.attempts.redeem(proof), device);
+  return runtime.github.writer.signIn(runtime.github.attempts.redeem(proof), device, key);
 }

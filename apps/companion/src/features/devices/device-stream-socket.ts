@@ -13,7 +13,7 @@ import {
   type StreamTierChangedPayload,
 } from '@farmslot/protocol';
 
-import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
+import type { SocketAuthenticator } from '../../lib/gateway-device-keys';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** The first subscribe may start the capture on the device's machine. */
@@ -44,18 +44,6 @@ function binarySocket(url: string): GatewaySocket {
   const socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
   return socket;
-}
-
-/** The `auth.connect` fields for the credential the app's own socket uses. */
-export function streamAuthParams(headers: GatewayHttpAuthHeaders): {
-  token?: string;
-  password?: string;
-} {
-  const [scheme, value] = (headers.Authorization ?? '').split(' ');
-  if (!value) return {};
-  if (scheme === 'Bearer') return { token: value };
-  const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
-  return { password: new TextDecoder().decode(bytes).replace(/^:/, '') };
 }
 
 /**
@@ -90,12 +78,11 @@ export class DeviceStreamSocket {
   }
 
   /** Also called on a live socket when the app's access token was refreshed. */
-  async authenticate(headers: GatewayHttpAuthHeaders): Promise<void> {
+  async authenticate(authenticator: SocketAuthenticator): Promise<void> {
     await this.opened;
-    await this.request(Methods.AUTH_CONNECT, {
-      clientKind: 'companion',
-      ...streamAuthParams(headers),
-    });
+    await authenticator((credential) =>
+      this.request(Methods.AUTH_CONNECT, { clientKind: 'companion', ...credential }),
+    );
   }
 
   /** `retier` changes the quality of a live stream without restarting the decoder. */
@@ -195,7 +182,12 @@ export class DeviceStreamSocket {
     this.waiting.delete(message.id);
     clearTimeout(waiting.timer);
     if (message.ok) waiting.resolve(message.payload);
-    else waiting.reject(new Error(message.error?.message ?? 'The gateway refused the request'));
+    else
+      waiting.reject(
+        Object.assign(new Error(message.error?.message ?? 'The gateway refused the request'), {
+          code: message.error?.code,
+        }),
+      );
   }
 }
 

@@ -31,8 +31,24 @@ export type PersonSessionMethod =
   | typeof Methods.AUTH_SESSION_LIST
   | typeof Methods.AUTH_SESSION_REVOKE;
 
+/** What `auth.connect` presents for a person: an access token, or for a bound session a ticket. */
+export type PersonConnectParams = { token: string } | { ticket: string; dpop: string };
+
+/** This device's key at one gateway (ADR-087); `person-session-keys.ts` implements it. */
+export interface PersonSessionKeys {
+  exchange<T>(send: (proof: { dpop?: string }) => Promise<T>): Promise<T>;
+  /**
+   * Null when the gateway has no key-bound sign-in. Throws `PersonSessionEndedError` when another
+   * device's key holds the session.
+   */
+  refresh(refreshToken: string, bound: boolean): Promise<unknown>;
+  connect<T>(accessToken: string, send: (params: PersonConnectParams) => Promise<T>): Promise<T>;
+}
+
 export interface PersonSessionClientOptions {
   storage: PersonSessionStorage;
+  /** Null where this client cannot sign, or does not bind the session it holds. */
+  keys?: (session: PersonDeviceSession | null) => Promise<PersonSessionKeys | null>;
   /** The optional access token authenticates this request, never the refresh token. */
   request(method: PersonSessionMethod, params: unknown, accessToken?: string): Promise<unknown>;
   now?: () => number;
@@ -62,6 +78,14 @@ export class PersonSessionEndedError extends Error {
   }
 }
 
+/** A bound session that cannot prove its key here. Its token is never offered instead. */
+export class PersonSessionKeyError extends Error {
+  readonly code = 'AUTH_DPOP_UNAVAILABLE';
+  constructor() {
+    super('Your device sign-in key is unavailable. Sign in again.');
+  }
+}
+
 export class PersonSessionChangedError extends Error {
   constructor() {
     super('The selected sign-in changed while the request was in flight.');
@@ -84,6 +108,18 @@ export class PersonSessionCommittedError extends Error {
 
 export function hasAuthErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+}
+
+/** Presents an access token, or for a bound session a ticket. Never the token of a bound one. */
+export async function connectPersonSession<T>(
+  session: PersonDeviceSession | undefined,
+  keys: PersonSessionKeys | null,
+  accessToken: string,
+  send: (params: PersonConnectParams) => Promise<T>,
+): Promise<T> {
+  if (!session?.keyBound) return send({ token: accessToken });
+  if (!keys) throw new PersonSessionKeyError();
+  return keys.connect(accessToken, send);
 }
 
 /** One instance belongs to one explicitly selected gateway profile. */
@@ -141,7 +177,10 @@ export class PersonSessionClient {
     this.clearTimer();
     this.refreshTask = null;
     const task = (async () => {
-      const grant = await this.options.request(Methods.AUTH_SESSION_EXCHANGE, params);
+      const send = (proof: { dpop?: string }) =>
+        this.options.request(Methods.AUTH_SESSION_EXCHANGE, { ...params, ...proof });
+      const keys = await this.keys(null);
+      const grant = await (keys ? keys.exchange(send) : send({}));
       const accepted = await this.adopt(grant, generation);
       this.loadTask = Promise.resolve();
       return accepted.accessToken;
@@ -189,7 +228,12 @@ export class PersonSessionClient {
     const task = (async () => {
       let grant: unknown;
       try {
-        grant = await this.options.request(Methods.AUTH_SESSION_REFRESH, { refreshToken });
+        const { session } = expected;
+        const keys = await this.keys(session);
+        grant = await keys?.refresh(refreshToken, session.keyBound === true);
+        // Never for a bound session: hiding the key routes must not make it show its token.
+        if (!grant && session.keyBound) throw new PersonSessionKeyError();
+        grant ??= await this.options.request(Methods.AUTH_SESSION_REFRESH, { refreshToken });
       } catch (error) {
         this.assertCurrent(generation);
         if (!hasAuthErrorCode(error, 'AUTH_SESSION_ENDED')) throw error;
@@ -204,6 +248,26 @@ export class PersonSessionClient {
       return await task;
     } finally {
       if (this.refreshTask === task) this.refreshTask = null;
+    }
+  }
+
+  /** Authenticates a socket as this session; `send` runs again if its ticket ended on the way. */
+  async connect<T>(
+    accessToken: string,
+    send: (params: PersonConnectParams) => Promise<T>,
+  ): Promise<T> {
+    const session = this.saved?.session;
+    const keys = session?.keyBound ? await this.keys(session) : null;
+    return connectPersonSession(session, keys, accessToken, send);
+  }
+
+  private async keys(session: PersonDeviceSession | null): Promise<PersonSessionKeys | null> {
+    try {
+      return (await this.options.keys?.(session)) ?? null;
+    } catch (error) {
+      if (session?.keyBound) throw error;
+      // A device that cannot open its key store still signs in, unbound as before.
+      return null;
     }
   }
 
@@ -236,7 +300,9 @@ export class PersonSessionClient {
     try {
       await this.revoke(this.saved.session.id);
     } catch (error) {
-      if (!(error instanceof PersonSessionEndedError)) throw error;
+      // Without its key the session can never be used or revoked from here again.
+      if (error instanceof PersonSessionKeyError) await this.clear(this.generation);
+      else if (!(error instanceof PersonSessionEndedError)) throw error;
       // A rejected refresh already cleared this confirmed expired/revoked session.
     }
   }

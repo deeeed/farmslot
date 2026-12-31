@@ -1,0 +1,1 @@
+- Add key-bound person sessions: `ticket` and `dpop` on `auth.connect`, `capabilities.wsTickets`, `keyBound` on device sessions, and the `./dpop` and `./person-session-keys` entry points with the shared client.

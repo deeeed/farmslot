@@ -59,6 +59,7 @@ import {
   type PersonSessionRecord,
   refreshPersonSession,
   revokePersonSession,
+  type SessionKeyProof,
 } from './person-sessions.js';
 import { prepareSecretWork, type SecretWork } from './secret-work.js';
 
@@ -462,6 +463,7 @@ export class CredentialStoreWriter {
   async exchangePersonCredential(
     credential: string,
     device: PersonDeviceDescription,
+    key?: SessionKeyProof,
   ): Promise<PersonSessionGrant> {
     const parsed = parseCredentialWire(credential);
     const source =
@@ -477,7 +479,7 @@ export class CredentialStoreWriter {
       parsed && source ? 2 : 0,
     );
     return this.mutate((store) =>
-      exchangePersonCredential(store, credential, device, this.now(), secrets),
+      exchangePersonCredential(store, credential, device, this.now(), secrets, key),
     );
   }
 
@@ -531,7 +533,14 @@ export class CredentialStoreWriter {
       const verified = candidate;
       secrets ??= await prepareSecretWork([], 2);
       const outcome = this.mutate((store) =>
-        commitVerifiedPersonPassword(store, verified, request.device, this.now(), secrets!),
+        commitVerifiedPersonPassword(
+          store,
+          verified,
+          request.device,
+          this.now(),
+          secrets!,
+          request.key,
+        ),
       );
       if (outcome.status === 'issued') return outcome.grant;
       candidate = outcome.candidate;
@@ -543,10 +552,11 @@ export class CredentialStoreWriter {
     principalId: string,
     generation: number,
     device: PersonDeviceDescription,
+    key?: SessionKeyProof,
   ): Promise<PersonSessionGrant> {
     const secrets = await prepareSecretWork([], 2);
     return this.mutate((store) =>
-      issuePersonSession(store, principalId, generation, device, this.now(), {}, secrets),
+      issuePersonSession(store, principalId, generation, device, this.now(), {}, secrets, key),
     );
   }
 
@@ -554,6 +564,7 @@ export class CredentialStoreWriter {
   async refreshPersonSession(
     refreshToken: string,
     beforeCommit?: (session: PersonSessionRecord) => Promise<void>,
+    key?: SessionKeyProof,
   ): Promise<PersonSessionGrant> {
     const parsed = parsePersonSessionToken(refreshToken, 'fsr');
     const record =
@@ -564,7 +575,9 @@ export class CredentialStoreWriter {
     );
     if (beforeCommit && parsed && record && secrets.verify(parsed.secret, record.refreshSecret))
       await beforeCommit(record);
-    return this.mutate((store) => refreshPersonSession(store, refreshToken, this.now(), secrets));
+    return this.mutate((store) =>
+      refreshPersonSession(store, refreshToken, this.now(), secrets, key),
+    );
   }
 
   listPersonSessions(actor: PersonSessionAuthority): PersonDeviceSession[] {

@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { createServer, type IncomingMessage } from 'node:http';
+import test, { type TestContext } from 'node:test';
+
+import { dpopSigner, webCryptoDpopKey } from '../src/dpop.js';
+import {
+  PersonSessionClient,
+  PersonSessionEndedError,
+  PersonSessionKeyError,
+} from '../src/person-session-client.js';
+import { GatewayPersonKeys } from '../src/person-session-keys.js';
+import type { PersonSessionAuth, PersonSessionGrant } from '../src/rpc/auth.js';
+
+const ID = 'a'.repeat(32);
+const ACCESS = `fsa_${ID}_${'s'.repeat(43)}`;
+const REFRESH = `fsr_${ID}_${'r'.repeat(43)}`;
+
+function boundGrant(): PersonSessionGrant {
+  const now = Date.now();
+  return {
+    session: {
+      id: ID,
+      principalId: 'person',
+      principalGeneration: 0,
+      deviceName: 'Fixture device',
+      deviceKind: 'cli',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+      keyBound: true,
+    },
+    refreshToken: REFRESH,
+    accessToken: ACCESS,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+  };
+}
+
+interface Reply {
+  status?: number;
+  body: unknown;
+}
+
+const discovery: Reply = {
+  body: {
+    version: 1,
+    instance: 'gateway',
+    mode: 'optional',
+    algs: ['ES256'],
+    nonce: 'nonce-1',
+    nonceExpiresInMs: 120_000,
+  },
+};
+
+/** A real HTTP server with scripted answers, and a client that holds a bound session with it. */
+async function fixture(t: TestContext, answer: (req: IncomingMessage) => Reply, signs = true) {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    seen.push(`${req.url} ${req.headers.authorization ?? ''}`.trim());
+    const { status = 200, body } = answer(req);
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'sign',
+  ]);
+  const keys = new GatewayPersonKeys({
+    url: `ws://127.0.0.1:${address.port}/ws`,
+    clientKind: 'ui',
+    signer: dpopSigner(await webCryptoDpopKey(pair)),
+  });
+  const { session, refreshToken } = boundGrant();
+  let saved: PersonSessionAuth | null = { session, refreshToken };
+  const requests: string[] = [];
+  const client = new PersonSessionClient({
+    keys: async () => (signs ? keys : null),
+    storage: {
+      load: async () => saved,
+      save: async (value) => {
+        saved = value;
+      },
+    },
+    request: async (method) => {
+      requests.push(method);
+      return boundGrant();
+    },
+  });
+  return { client, seen, requests, saved: () => saved };
+}
+
+const withTicket = (ticket: string): Reply => ({
+  body: { version: 1, ticket, ticketExpiresInMs: 30_000, nonce: 'nonce-2', grant: boundGrant() },
+});
+
+test('a bound session never shows its token where it cannot use its key', async (t) => {
+  const never = async () => assert.fail('nothing may be sent');
+  const noSigner = await fixture(t, () => assert.fail('no request without a signer'), false);
+  await assert.rejects(noSigner.client.accessToken(), PersonSessionKeyError);
+  await assert.rejects(noSigner.client.connect(ACCESS, never), PersonSessionKeyError);
+
+  // A proxy that sends only /ws to Farmslot, and everything else to another app.
+  const otherApp = await fixture(t, () => ({ body: '<!doctype html>' }));
+  await assert.rejects(otherApp.client.accessToken(), PersonSessionKeyError);
+  await assert.rejects(otherApp.client.connect(ACCESS, never), PersonSessionKeyError);
+  assert.deepEqual([...new Set(otherApp.seen)], ['/api/auth/dpop']);
+
+  assert.deepEqual([...noSigner.requests, ...otherApp.requests], []);
+  assert(noSigner.saved(), 'the session is kept for when its key works again');
+  await noSigner.client.signOut();
+  assert.equal(noSigner.saved(), null, 'signing out still forgets it');
+});
+
+test('one socket gets the ticket of the refresh; a refused ticket is replaced once', async (t) => {
+  let issued = 0;
+  const { client, requests } = await fixture(t, (req) =>
+    req.url === '/api/auth/dpop' ? discovery : withTicket(`fst_${++issued}`),
+  );
+  const token = await client.accessToken();
+  const presented: string[] = [];
+  const send =
+    (refusals: number) =>
+    async (params: object): Promise<string> => {
+      assert('ticket' in params && typeof params.ticket === 'string' && !('token' in params));
+      presented.push(params.ticket);
+      if (refusals-- > 0)
+        throw Object.assign(new Error('refused'), { code: 'AUTH_TICKET_INVALID' });
+      return 'connected';
+    };
+  assert.equal(await client.connect(token, send(0)), 'connected');
+  assert.equal(await client.connect(token, send(1)), 'connected');
+  await assert.rejects(client.connect(token, send(2)), { code: 'AUTH_TICKET_INVALID' });
+  assert.deepEqual(presented, ['fst_1', 'fst_2', 'fst_3', 'fst_4', 'fst_5']);
+  assert.deepEqual(requests, [], 'nothing went over the WebSocket instead');
+});
+
+test('a key the gateway does not know for this session ends it here', async (t) => {
+  const { client, saved } = await fixture(t, (req) =>
+    req.url === '/api/auth/dpop'
+      ? discovery
+      : { status: 401, body: { code: 'AUTH_DPOP_KEY_MISMATCH', message: 'Another key.' } },
+  );
+  await assert.rejects(client.accessToken(), PersonSessionEndedError);
+  assert.equal(saved(), null);
+});

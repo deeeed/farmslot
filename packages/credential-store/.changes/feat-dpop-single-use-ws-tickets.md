@@ -1,0 +1,1 @@
+- A person session can store the thumbprint of its device key (`dpopJkt`). Refreshing it then needs a proof from that key, and device lists report `keyBound`.

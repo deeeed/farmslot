@@ -32,6 +32,16 @@ public final class FarmslotWebSocketModule: Module {
 
     Constant("binarySinks") { true }
 
+    Constant("deviceKey") { true }
+
+    AsyncFunction("deviceKeyPublic") { () -> [String: String] in try DeviceKey.publicKey() }
+
+    AsyncFunction("deviceKeySign") { (text: String) -> String in try DeviceKey.sign(text) }
+
+    Function("sha256") { (text: String) -> String in DeviceKey.sha256(text) }
+
+    Function("randomId") { () -> String in DeviceKey.randomId() }
+
     Function("connect") { (id: Int, address: String) in
       guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
         scheme == "ws" || scheme == "wss"

@@ -5,18 +5,41 @@ import { WebSocket as NodeWebSocket } from 'ws';
 import {
   type EventFrame,
   type Frame,
-  hasAuthErrorCode,
-  type PersonSessionAuth,
+  type GatewayAuthConnectResult,
   PersonSessionClient,
-  type ResponseFrame,
 } from '@farmslot/protocol';
 import {
   measureClientRequest,
   performanceActionClass,
   PerformanceRecorder,
 } from '@farmslot/protocol/performance';
+import { GatewayPersonKeys } from '@farmslot/protocol/person-session-keys';
 
 import { connectionCallTimeoutMs } from './call-timeout.js';
+import {
+  effectiveCredential,
+  forgetRejectedPersonCredential,
+  type GatewayCredential,
+  presentCredential,
+  type SocketCredential,
+  socketCredentialFields,
+} from './gateway-credential.js';
+import {
+  connectionFailed,
+  GatewayConnectionError,
+  gatewayFetch,
+  GatewayRpcError,
+  rpcFailure,
+} from './gateway-errors.js';
+
+export {
+  connectionFailed,
+  effectiveCredential,
+  forgetRejectedPersonCredential,
+  GatewayConnectionError,
+  type GatewayCredential,
+  GatewayRpcError,
+};
 
 export interface GatewayClientOpts {
   url: string;
@@ -43,62 +66,6 @@ export function cliReconnectWindowMs(environment: NodeJS.ProcessEnv = process.en
   return configured && Number.isFinite(value) && value >= 0 ? value : GATEWAY_RECONNECT_WINDOW_MS;
 }
 
-// A reloading gateway refuses the port, drops the upgrade or answers it with 503.
-const RELOAD_FAILURE = /ECONNREFUSED|ECONNRESET|socket hang up|Unexpected server response: 503/;
-
-/** Transport-level failure (refused/timeout/closed) — distinct from RPC errors. */
-export class GatewayConnectionError extends Error {
-  /** The socket never opened, so nothing was sent, and the failure is what a reload looks like. */
-  readonly reconnectable: boolean;
-
-  constructor(message: string, reconnectable = false) {
-    super(message);
-    this.name = 'GatewayConnectionError';
-    this.reconnectable = reconnectable;
-  }
-}
-
-/** A socket error with the transport's reason, such as a refusal, a reset, an HTTP status or DNS. */
-export function connectionFailed(error: unknown, beforeOpen = false): GatewayConnectionError {
-  // A host with several addresses fails with one error per address tried.
-  const causes = error instanceof AggregateError ? error.errors : [error];
-  const reasons = causes
-    .map((cause) => (cause instanceof Error ? cause.message : ''))
-    .filter(Boolean);
-  return new GatewayConnectionError(
-    `Connection failed — is the gateway running?${reasons.length ? ` (${reasons.join('; ')})` : ''}`,
-    beforeOpen && reasons.length > 0 && reasons.every((reason) => RELOAD_FAILURE.test(reason)),
-  );
-}
-
-/** Structured RPC failure from the gateway; userAction names the exact next command(s). */
-export class GatewayRpcError extends Error {
-  readonly code: string;
-  readonly userAction?: string;
-  readonly details?: unknown;
-
-  constructor(message: string, code: string, userAction?: string, details?: unknown) {
-    super(message);
-    this.name = 'GatewayRpcError';
-    this.code = code;
-    this.userAction = userAction;
-    this.details = details;
-  }
-}
-
-function rpcFailure(
-  error: ResponseFrame['error'],
-  message = 'Unknown gateway error',
-  code = 'METHOD_ERROR',
-): GatewayRpcError {
-  return new GatewayRpcError(
-    error?.message || message,
-    error?.code || code,
-    error?.userAction,
-    error?.details,
-  );
-}
-
 export interface GatewayConnection {
   call<T = unknown>(method: string, params?: unknown, options?: { timeoutMs?: number }): Promise<T>;
   /** Subscribe to broadcast events; returns an unsubscribe function. */
@@ -108,22 +75,6 @@ export interface GatewayConnection {
   /** Credentials for the gateway's HTTP endpoints, refreshed like those of this socket. */
   currentCredentials?(): ReturnType<GatewayClient['currentCredentials']>;
   close(): void;
-}
-
-export interface GatewayCredential {
-  token?: string;
-  password?: string;
-  personSession?: PersonSessionAuth;
-  persistPersonSession?: (value: PersonSessionAuth | null) => Promise<void>;
-  forgetLegacyPerson?: () => Promise<void>;
-}
-
-export async function forgetRejectedPersonCredential(
-  error: unknown,
-  credential: GatewayCredential | null | undefined,
-): Promise<void> {
-  if (hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED'))
-    await credential?.forgetLegacyPerson?.();
 }
 
 export class GatewayClient {
@@ -170,12 +121,29 @@ export class GatewayClient {
     }
   }
 
+  /** The gateway's HTTP sign-in routes, waiting out a reload like a socket does. */
+  private readonly fetch: typeof fetch = (input, init) =>
+    this.untilReconnected(() => gatewayFetch(input, init));
+
   async currentCredentials(
     forceRefresh = false,
-  ): Promise<{ token?: string; password?: string } | null> {
+  ): Promise<Pick<GatewayCredential, 'token' | 'password' | 'keys'> | null> {
     const credential = this.credential;
     if (!this.personClient && credential?.personSession) {
-      this.personClient = new PersonSessionClient({
+      let keys: GatewayPersonKeys | null = null;
+      const person: PersonSessionClient = new PersonSessionClient({
+        // Only `farmslot login` binds: an older CLI sharing gateways.json would lose the session.
+        keys: async (session) => {
+          const signer = session?.keyBound && credential.deviceSigner?.(session);
+          if (signer)
+            keys ??= new GatewayPersonKeys({
+              url: this.url,
+              clientKind: 'ui',
+              signer,
+              fetch: this.fetch,
+            });
+          return keys;
+        },
         storage: {
           load: async () => credential.personSession ?? null,
           save: async (value) => {
@@ -188,22 +156,43 @@ export class GatewayClient {
           new GatewayClient({
             url: this.url,
             timeout: this.timeout,
-            credential: accessToken ? { token: accessToken } : null,
+            credential: accessToken ? { token: accessToken, keys: person } : null,
             reconnectWindowMs: this.reconnectWindowMs,
           }).call(method, params),
         onAccess: async (grant) => {
-          if (this.activeConnection)
-            await this.activeConnection.call('auth.connect', {
-              clientKind: 'ui',
-              clientName: 'farmslot-tui',
-              token: grant.accessToken,
-            });
+          const { activeConnection } = this;
+          if (activeConnection)
+            await person.connect(grant.accessToken, (presented) =>
+              activeConnection.call('auth.connect', {
+                clientKind: 'ui',
+                clientName: 'farmslot-tui',
+                ...presented,
+              }),
+            );
         },
       });
+      this.personClient = person;
     }
     return this.personClient
-      ? { token: await this.personClient.accessToken(forceRefresh) }
+      ? { token: await this.personClient.accessToken(forceRefresh), keys: this.personClient }
       : credential;
+  }
+
+  /** Signs in with this client's credential and returns the gateway's answer. */
+  async authenticate(): Promise<GatewayAuthConnectResult> {
+    const credential = await this.currentCredentials();
+    return presentCredential(credential, (presented) =>
+      this.callWithCredential<GatewayAuthConnectResult>(
+        'auth.connect',
+        {
+          clientKind: 'ui',
+          clientName: 'farmslot-cli',
+          ...socketCredentialFields(presented),
+        },
+        undefined,
+        null,
+      ),
+    );
   }
 
   async call<T = unknown>(method: string, params: unknown = {}): Promise<T> {
@@ -221,7 +210,15 @@ export class GatewayClient {
 
   private async openConnection(signal?: AbortSignal): Promise<GatewayConnection> {
     signal?.throwIfAborted();
-    const credential = await this.currentCredentials(true);
+    return presentCredential(await this.currentCredentials(true), (credential) =>
+      this.openSocket(credential, signal),
+    );
+  }
+
+  private async openSocket(
+    credential: SocketCredential | null,
+    signal?: AbortSignal,
+  ): Promise<GatewayConnection> {
     signal?.throwIfAborted();
     const ws = new NodeWebSocket(this.url);
     let socketOpened = false;
@@ -296,7 +293,7 @@ export class GatewayClient {
     signal?.addEventListener('abort', abort, { once: true });
     try {
       await new Promise<void>((resolve, reject) => {
-        const needsAuth = Boolean(credential?.token || credential?.password);
+        const fields = socketCredentialFields(credential);
         const opened = setTimeout(
           () => reject(new GatewayConnectionError(`Timeout — no activity for ${this.timeout}ms`)),
           this.timeout,
@@ -315,7 +312,7 @@ export class GatewayClient {
         ws.addEventListener('open', () => {
           if (signal?.aborted) return;
           socketOpened = true;
-          if (!needsAuth) {
+          if (!Object.keys(fields).length) {
             pending.delete(authId);
             clearTimeout(opened);
             resolve();
@@ -329,8 +326,7 @@ export class GatewayClient {
               params: {
                 clientKind: 'ui',
                 clientName: 'farmslot-tui',
-                ...(credential?.token ? { token: credential.token } : {}),
-                ...(credential?.password ? { password: credential.password } : {}),
+                ...fields,
               },
             }),
           );
@@ -424,9 +420,10 @@ export class GatewayClient {
     onEvent?: (event: EventFrame) => void,
   ): Promise<T> {
     const credential = await this.currentCredentials();
-    if (this.personClient)
-      return this.personClient.withAccess((token) =>
-        this.callWithCredential<T>(method, params, onEvent, { token }),
+    const { personClient } = this;
+    if (personClient)
+      return personClient.withAccess((token) =>
+        this.callWithCredential<T>(method, params, onEvent, { token, keys: personClient }),
       );
     try {
       return await this.callWithCredential<T>(method, params, onEvent, credential);
@@ -440,7 +437,7 @@ export class GatewayClient {
     method: string,
     params: unknown,
     onEvent: ((event: EventFrame) => void) | undefined,
-    credential: { token?: string; password?: string } | null,
+    credential: GatewayCredential | null,
   ): Promise<T> {
     return measureClientRequest(
       this.performance,
@@ -448,7 +445,9 @@ export class GatewayClient {
       performanceActionClass(method),
       (received) =>
         this.untilReconnected(() =>
-          this.callOnce<T>(method, params, onEvent, credential, received),
+          presentCredential(credential, (presented) =>
+            this.callOnce<T>(method, params, onEvent, presented, received),
+          ),
         ),
     );
   }
@@ -457,7 +456,7 @@ export class GatewayClient {
     method: string,
     params: unknown,
     onEvent: ((event: EventFrame) => void) | undefined,
-    credential: { token?: string; password?: string } | null,
+    credential: SocketCredential | null,
     received?: (bytes: number) => void,
   ): Promise<T> {
     const reqId = `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -500,7 +499,8 @@ export class GatewayClient {
       ws.addEventListener('open', () => {
         socketOpened = true;
         resetTimer();
-        if (credential?.token || credential?.password) {
+        const fields = socketCredentialFields(credential);
+        if (Object.keys(fields).length) {
           authPending = true;
           ws.send(
             JSON.stringify({
@@ -510,8 +510,7 @@ export class GatewayClient {
               params: {
                 clientKind: 'ui',
                 clientName: 'farmslot-cli',
-                ...(credential.token ? { token: credential.token } : {}),
-                ...(credential.password ? { password: credential.password } : {}),
+                ...fields,
               },
             }),
           );
@@ -570,11 +569,4 @@ export class GatewayClient {
       });
     });
   }
-}
-
-/** Only a caller-selected profile or explicit test credential authenticates. */
-export function effectiveCredential(
-  optCredential: GatewayCredential | null | undefined,
-): GatewayCredential | null {
-  return optCredential ?? null;
 }

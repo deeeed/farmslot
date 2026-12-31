@@ -4,6 +4,7 @@ import {
   type Principal,
   type PrincipalSubject,
 } from '@farmslot/protocol';
+import { SHA256_BASE64URL } from '@farmslot/protocol/dpop';
 
 import type {
   CredentialRecord,
@@ -251,7 +252,9 @@ function validatePersonSession(
     !isStoredSecret(value.refreshSecret) ||
     (value.sourceCredentialId !== undefined &&
       (typeof value.sourceCredentialId !== 'string' || !value.sourceCredentialId)) ||
-    (value.externalIdentityId !== undefined && !validSessionId(value.externalIdentityId))
+    (value.externalIdentityId !== undefined && !validSessionId(value.externalIdentityId)) ||
+    (value.dpopJkt !== undefined &&
+      (typeof value.dpopJkt !== 'string' || !SHA256_BASE64URL.test(value.dpopJkt)))
   )
     fail(path, 'personSessions[' + index + '] is invalid');
 }

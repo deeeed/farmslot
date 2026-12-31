@@ -11,6 +11,7 @@ const GATEWAY_ONLY_METRICS = new Set<string>([
   'farmslot_process_rss_bytes',
   'farmslot_process_heap_used_bytes',
   'farmslot_ws_clients_active',
+  'farmslot_auth_connects_total',
   'farmslot_ws_broadcast_frames_total',
   'farmslot_ws_broadcast_bytes_total',
 ]);

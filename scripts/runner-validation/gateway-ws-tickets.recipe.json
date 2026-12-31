@@ -1,0 +1,25 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Gateway WebSocket tickets",
+  "description": "Real compiled gateways on spare ports: key-bound person sessions, single-use tickets, refused tokens and proofs, the CLI's own sign-in, a restart, and required mode.",
+  "workflow": {
+    "entry": "build",
+    "nodes": {
+      "build": {
+        "action": "command",
+        "cmd": "node scripts/build-dist-atomic.mjs . @farmslot/gateway",
+        "timeout_ms": 300000,
+        "intent": "The proof runs the compiled gateway of this checkout.",
+        "next": "ws-tickets"
+      },
+      "ws-tickets": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/ws-tickets.mts \"$FARMSLOT_WS_TICKETS_OUTPUT\"",
+        "timeout_ms": 120000,
+        "intent": "A stolen token, ticket or proof opens no socket without the device's key, older clients still sign in, and no log holds a credential.",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}
