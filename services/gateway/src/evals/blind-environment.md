@@ -441,7 +441,9 @@ recorded when it started:
 The gateway compares the version with its own, so a node on another release is refused
 too when the versions differ, even if its host needs no refresh. Each launch or resume
 of a trial's worker then carries that version, and the node checks it on the host it
-selected, since that can be another host, or another release, than the one admitted. It
+selected, since that can be another host, or another release, than the one admitted. For
+a node too old to check, the gateway refuses when that node reports a stale host, and a
+blind launch from an older gateway needs the node's own version. The check
 refuses with `NATIVE_HOST_VERSION_SKEW` before anything starts, and
 the launch waits for the refresh within its usual budget. A worker the host already has
 is reconciled there.

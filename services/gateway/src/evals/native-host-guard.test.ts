@@ -367,6 +367,17 @@ test('a trial records the host that started its worker process', async () => {
   // Facts about another process, or malformed ones, are not recorded as this worker's.
   await recordTrialNativeHost(seed.id, role, { ...reply('one', true), generation: 'three' });
   assert.equal(recorded(), undefined);
+  // A node's reply is untyped: matching generations that name no process are not one.
+  for (const generation of [42, '']) {
+    const malformed: ReturnType<typeof reply> = JSON.parse(
+      JSON.stringify({
+        generation,
+        nativeHost: { ...launched.nativeHost, workerGeneration: generation },
+      }),
+    );
+    await recordTrialNativeHost(seed.id, role, malformed);
+    assert.equal(recorded(), undefined);
+  }
   const partial = reply('four', false);
   partial.nativeHost.hostRuntimeBuild = 'dev build';
   await recordTrialNativeHost(seed.id, role, partial);

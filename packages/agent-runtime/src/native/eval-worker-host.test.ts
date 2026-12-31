@@ -28,18 +28,24 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
       safetyTier: 'sandboxed',
       environment: { set: {}, unset: [] },
     };
+    const boundary = {
+      capsule: join(fixture.root, 'capsule'),
+      seatbelt: false,
+      environmentNames: ['PATH'],
+      environment: {},
+    };
     const params = { runner: 'codex', cwd: fixture.cwd };
     const version = NATIVE_HOST_EVAL_CAPSULE_VERSION;
     /** As a gateway on a release with capsule version `required` sends it to this node. */
-    const route = (method: string, request: object, required?: number) =>
+    const route = (method: string, request: object, required?: number, blind = false) =>
       routeNativeWorkerSession(client, 'owner', method, {
         ...params,
         ...request,
-        launch,
+        launch: blind ? { ...launch, blind: boundary } : launch,
         ...(required === undefined ? {} : { evalCapsuleVersion: required }),
       }) as Promise<{ session: NativeSessionInfo }>;
-    const start = (sessionId: string, required?: number) =>
-      route(NATIVE_WORKER_ENSURE, { sessionId }, required);
+    const start = (sessionId: string, required?: number, blind = false) =>
+      route(NATIVE_WORKER_ENSURE, { sessionId }, required, blind);
 
     const { session: live } = await start(randomUUID());
     assert.equal(live.nativeHost, undefined, 'only a trial worker names its host');
@@ -59,28 +65,34 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
       leaseId: launch.leaseId,
     });
 
-    const cases: { host: Partial<HostIdentity>; required: number }[] = [
+    const cases: { host: Partial<HostIdentity>; required?: number }[] = [
       // The version alone, then with the build a deploy left behind; the live worker keeps the host.
       { host: { evalCapsuleVersion: version + 1 }, required: version },
       { host: { evalCapsuleVersion: undefined, runtimeBuild: 'older' }, required: version },
       // Node and host agree, on an older release than the gateway.
       { host: {}, required: version + 1 },
+      // An older gateway sends a blind launch without a version: this node's own applies.
+      { host: { evalCapsuleVersion: version + 1 } },
+      { host: { evalCapsuleVersion: undefined, runtimeBuild: 'older' } },
     ];
     for (const { host, required } of cases) {
       writeFileSync(hostFile, JSON.stringify({ ...before, ...host }));
       const refused = {
         code: 'NATIVE_HOST_VERSION_SKEW',
-        message: new RegExp(`needs eval capsule version ${required}`),
+        message: new RegExp(`needs eval capsule version ${required ?? version}`),
       };
       const fresh = randomUUID();
-      await assert.rejects(start(fresh, required), refused);
+      await assert.rejects(start(fresh, required, required === undefined), refused);
       const resume = {
         sessionId: ended.id,
         resumeSessionId: ended.nativeSessionId,
         generation: ended.generation,
         commandId: randomUUID(),
       };
-      await assert.rejects(route(NATIVE_WORKER_RESUME, resume, required), refused);
+      await assert.rejects(
+        route(NATIVE_WORKER_RESUME, resume, required, required === undefined),
+        refused,
+      );
       const listed = await client.list('owner');
       assert.ok(!listed.some(({ id }) => id === fresh), 'nothing was launched');
       assert.equal(listed.find(({ id }) => id === ended.id)?.generation, ended.generation);

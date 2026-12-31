@@ -1,11 +1,17 @@
 // What a native eval trial's worker needs from the host its launch reaches. The gateway sends the
 // eval capsule version it requires with each launch and resume, and it is checked on the host the
 // client selected: a refresh, a retry, a resume or a replaced node can reach another host, or
-// another release, than the one the trial was admitted on. Nodes from before the field ignore it.
+// another release, than the one the trial was admitted on. An older gateway sends no version, so a
+// blind launch then needs this node's own.
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { nativeHostMetadata, nativeHostVersionSkew } from './host-runtime.js';
-import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
+import {
+  type HostIdentity,
+  type HostRequest,
+  NATIVE_HOST_EVAL_CAPSULE_VERSION,
+  requestHost,
+} from './ipc.js';
 import {
   NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_RESUME,
@@ -35,9 +41,12 @@ export function workerLaunchRequest<Method, Params extends { executionNodeId?: s
   return { method, owner, params, launch, evalCapsuleVersion };
 }
 
-const isEvalLaunch = (request: HostRequest): request is WorkerLaunchRequest =>
-  (request.method === NATIVE_WORKER_ENSURE || request.method === NATIVE_WORKER_RESUME) &&
-  request.evalCapsuleVersion !== undefined;
+const isWorkerLaunch = (request: HostRequest): request is WorkerLaunchRequest =>
+  request.method === NATIVE_WORKER_ENSURE || request.method === NATIVE_WORKER_RESUME;
+
+/** The eval capsule version a launch needs; undefined when it is no eval trial's. */
+const requiredEvalCapsule = ({ evalCapsuleVersion, launch }: WorkerLaunchRequest) =>
+  evalCapsuleVersion ?? (launch.blind ? NATIVE_HOST_EVAL_CAPSULE_VERSION : undefined);
 
 /** Refuses a trial worker that would start on a host with another eval capsule version. */
 async function assertEvalCapsuleHost(
@@ -45,7 +54,9 @@ async function assertEvalCapsuleHost(
   host: HostIdentity,
   busy: readonly string[],
 ): Promise<void> {
-  if (!isEvalLaunch(request) || host.evalCapsuleVersion === request.evalCapsuleVersion) return;
+  if (!isWorkerLaunch(request)) return;
+  const required = requiredEvalCapsule(request);
+  if (required === undefined || host.evalCapsuleVersion === required) return;
   // A worker the host already has is reconciled there. ENSURE never restarts one; RESUME does once
   // its process stopped.
   const { owner } = request;
@@ -56,13 +67,13 @@ async function assertEvalCapsuleHost(
   throw nativeHostVersionSkew(
     host,
     busy,
-    `The eval trial needs eval capsule version ${request.evalCapsuleVersion}, the host has ${host.evalCapsuleVersion ?? 'none'}.`,
+    `The eval trial needs eval capsule version ${required}, the host has ${host.evalCapsuleVersion ?? 'none'}.`,
   );
 }
 
 /** Adds the host that answered a trial worker's launch, so the trial records the one that ran it. */
 function withEvalWorkerHost<T>(request: HostRequest, host: HostIdentity, result: T): T {
-  if (!isEvalLaunch(request)) return result;
+  if (!isWorkerLaunch(request) || requiredEvalCapsule(request) === undefined) return result;
   const { hostRuntimeBuild, hostEvalCapsuleVersion, hostUpdatePending } = nativeHostMetadata(host);
   const { generation } = result as NativeSessionInfo;
   const nativeHost: NativeSessionInfo['nativeHost'] = {

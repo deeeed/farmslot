@@ -28,6 +28,7 @@ type ConfirmedSession = Pick<NativeSessionInfo, 'generation' | 'nativeHost'>;
 /** The host a node's reply named, when well-formed and about this worker process. */
 function reportedHost({ generation, nativeHost }: ConfirmedSession) {
   const host: unknown = nativeHost;
+  if (typeof generation !== 'string' || !generation) return undefined;
   if (!isRecord(host) || host.workerGeneration !== generation) return undefined;
   if (typeof host.hostUpdatePending !== 'boolean') return undefined;
   const facts = nodeNativeHostFacts({
