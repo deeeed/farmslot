@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -5264,25 +5265,37 @@ describe('call artifacts', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8'), /hunter3/u);
   });
 
-  test('an evidence page read during the trim shows the trimmed package', async () => {
-    const compact = (await loggedCall('shop.ping', ['mode=fast'])).dir;
-    const dir = tempRoot('recipe-cli-call-trimming-');
-    fs.cpSync(compact, dir, { recursive: true });
-    const manifest = read(compact, 'artifact-manifest.json');
-    assert.ok(Array.isArray(manifest.artifacts));
-    const entry = { path: 'observer-artifacts.json', type: 'json', label: 'x', category: 'system' };
-    fs.writeFileSync(path.join(dir, entry.path), '{}');
-    fs.writeFileSync(
-      path.join(dir, 'artifact-manifest.json'),
-      JSON.stringify({ ...manifest, artifacts: [...manifest.artifacts, entry] }),
+  test('an evidence page read during the trim shows the trimmed package', async (t) => {
+    const { dir } = await loggedCall('shop.ping', ['mode=fast']);
+    // Put back a file the trim removes, then remove it once the page has listed the folder.
+    const proof = path.join(dir, 'recipe.json');
+    const manifest = path.join(dir, 'artifact-manifest.json');
+    fs.writeFileSync(proof, '{}');
+    const readdir = fsPromises.readdir;
+    const listing = t.mock.method(
+      fsPromises,
+      'readdir',
+      async (...args: Parameters<typeof readdir>) => {
+        const entries = await readdir(...args);
+        if (args[0] === dir && fs.existsSync(proof)) {
+          const body = fs.readFileSync(manifest);
+          fs.rmSync(manifest);
+          fs.rmSync(proof);
+          fs.writeFileSync(manifest, body);
+        }
+        return entries;
+      },
     );
-    // The read has sampled the finished state when it first yields; the trim lands then.
-    const reading = readRunEvidencePageSnapshot(dir);
-    fs.rmSync(path.join(dir, entry.path));
-    fs.writeFileSync(path.join(dir, 'artifact-manifest.json'), JSON.stringify(manifest));
-    const { view } = await reading;
-    assert.equal(view.run?.status, 'pass');
-    assert.deepEqual(view.errors, []);
+    syncBuiltinESMExports();
+    try {
+      const { view } = await readRunEvidencePageSnapshot(dir);
+      assert.equal(fs.existsSync(proof), false, 'the trim landed during the read');
+      assert.equal(view.run?.status, 'pass');
+      assert.deepEqual(view.errors, []);
+    } finally {
+      listing.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 
   test('a failing call also keeps its diagnostics, without naming the dropped log', async () => {
