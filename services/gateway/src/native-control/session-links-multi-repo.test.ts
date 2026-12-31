@@ -44,6 +44,7 @@ const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { setClipsDirForTests } = await import('../methods/clip.js');
 const links = await import('./session-links.js');
+const drops = await import('./session-drop-push.js');
 const { effectiveWorkLinks, SessionLinksIndex } = await import('./session-links-store.js');
 const { searchSessionLinks } = await import('./session-links-search.js');
 const { nativeSessionWatchRoute, startNativeSessionWatches, stopNativeSessionWatches } =
@@ -115,12 +116,12 @@ test('drop --link with a GitHub PR URL auto-attaches PR without duplicating or o
   const prUrl = 'https://github.com/MetaMask/metamask-mobile/pull/1234';
 
   const first = as(alice, () =>
-    links.attributedDropPush(alice, { kind: 'link', text: prUrl, nativeSession: claim }),
+    drops.attributedDropPush(alice, { kind: 'link', text: prUrl, nativeSession: claim }),
   );
   assert.equal(first.nativeSession?.verified, true);
   // Second drop of same PR URL (with /files) deduplicates while keeping both dropIds.
   as(alice, () =>
-    links.attributedDropPush(alice, {
+    drops.attributedDropPush(alice, {
       kind: 'link',
       text: `${prUrl}/files`,
       nativeSession: claim,
@@ -128,14 +129,14 @@ test('drop --link with a GitHub PR URL auto-attaches PR without duplicating or o
   );
   // Non-PR link and plain text containing a PR URL must not auto-attach PRs.
   as(alice, () =>
-    links.attributedDropPush(alice, {
+    drops.attributedDropPush(alice, {
       kind: 'link',
       text: 'https://github.com/MetaMask/metamask-mobile/issues/999',
       nativeSession: claim,
     }),
   );
   as(alice, () =>
-    links.attributedDropPush(alice, {
+    drops.attributedDropPush(alice, {
       kind: 'text',
       text: 'See https://github.com/MetaMask/core/pull/777 for details',
       nativeSession: claim,
@@ -165,7 +166,7 @@ test('drop --link with a GitHub PR URL auto-attaches PR without duplicating or o
   assert.ok(removed.ok);
   links.saveSessionLinks({ ...rec, ...removed.value });
   as(alice, () =>
-    links.attributedDropPush(alice, { kind: 'link', text: prUrl, nativeSession: claim }),
+    drops.attributedDropPush(alice, { kind: 'link', text: prUrl, nativeSession: claim }),
   );
   assert.deepEqual(getRecord(S1)?.workLinks.prs, []);
 });

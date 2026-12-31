@@ -86,7 +86,16 @@ export interface FarmStatusSlotRow {
   release_gateway_instance?: string | null;
   handoff_run_id?: string | null;
   manual_reservation?: unknown;
+  /** The lead close that changes this slot's checkout (ADR-088). Outlives the gateway that set it. */
+  close_fence?: SlotCloseFence | null;
   workspace_recovery?: SlotRecovery | { id: string } | null;
+}
+
+/** `token` names the close's one cleanup command on the slot's host. */
+export interface SlotCloseFence {
+  run_id: string;
+  token: string;
+  since: string;
 }
 
 export type FarmStatusSlotUpdate = Partial<FarmStatusSlotRow>;

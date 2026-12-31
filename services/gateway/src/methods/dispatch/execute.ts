@@ -11,6 +11,7 @@ import {
   DEFAULT_CLAUDE_MODEL,
   type DispatchExecuteParams,
   FLOW_STEPS,
+  type NativeDispatchTimings,
   nativeWorkerBindingIsHeld,
   normalizeFlowType,
   PipelineSteps,
@@ -943,7 +944,7 @@ export async function dispatchExecute(
     /** Awaited before a launch can reach a worker. */
     onLaunchAttempt?: () => void | Promise<void>;
   } = {},
-): Promise<{ dispatched: boolean; launchCommand?: string }> {
+): Promise<{ dispatched: boolean; launchCommand?: string; timings?: NativeDispatchTimings }> {
   options.assertCurrent?.();
   const vars = await loadSlotVars(params.slotId);
   options.assertCurrent?.();

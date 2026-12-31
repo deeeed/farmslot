@@ -1225,6 +1225,7 @@ export async function executeDispatchStep(
       success: true,
       subSteps,
       readinessWaitMs: Date.now() - dispatchStart,
+      ...(dispatchResult!.timings ? { timings: dispatchResult!.timings } : {}),
       promptSent: runnerNeedsPostLaunchPrompt(current.metrics.runner),
       launchCommand,
       cliCommand,

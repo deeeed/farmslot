@@ -54,6 +54,8 @@ export async function inspectSlotWorkspace(
     passive?: boolean;
     /** Read the publication of an ended run's hold too (automatic reclaim). */
     settledHold?: boolean;
+    /** The run that holds the slot reads its own work before it closes. */
+    ownerRunId?: string;
   } = {},
   passiveMetadata?: WorkspaceMetadataVersion,
 ): Promise<SlotWorkspace> {

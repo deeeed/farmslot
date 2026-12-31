@@ -404,6 +404,11 @@
       "enum": ["sandboxed", "full-auto", "dangerous"],
       "description": "Project-level safety-tier policy (ADR-023 \u00a73). Applied at run create time when neither dispatch params nor a parent run supplies an explicit tier. Runners intrinsically default to 'sandboxed'; set this to 'full-auto' or 'dangerous' to opt the project into a more permissive posture."
     },
+    "default_lead_run_mode": {
+      "type": "string",
+      "enum": ["interactive"],
+      "description": "Opt in to lead-driven dev runs (ADR-088). A dev run that a native lead session creates without a mode starts as an interactive run linked to that session. Backlog, scheduled and terminal creates keep their usual mode. Omit it to require `farmslot run create --interactive`."
+    },
     "recipe_run_supports_playback_slow": {
       "type": "boolean",
       "description": "Opt in when hooks.recipe_run supports the gateway-appended --slow <ms> playback flag. Projects that omit this keep replay commands backwards-compatible even if the UI exposes playback controls.",

@@ -24,7 +24,7 @@
 
 import path from 'node:path';
 
-import { isRecord, type Run } from '@farmslot/protocol';
+import { isRecord, leadDrivenState, type Run } from '@farmslot/protocol';
 import { formatBytes } from '@farmslot/protocol/format';
 
 import {
@@ -44,12 +44,13 @@ import { normalizeEvidenceManifestArtifactPath } from './evidence-manifest.js';
 /**
  * Review result snapshots have no recipe package marker, but the gate reads them from the retained
  * bundle. That holds for every publish-gate review, whether the pipeline, a dispatch or a human
- * gate started it.
+ * gate started it. A lead's own reviews (ADR-088) are read from the run's page the same way.
  */
 export function gateReviewArtifactPaths(run: Run): string[] {
   const output = run.steps.find((step) => step.name === 'review')?.outputs;
   const reviews = run.engineState?.publishGate?.reviews ?? [];
-  const records = [output, ...reviews].flatMap((record) => [
+  const leadReviews = leadDrivenState(run)?.reviews ?? [];
+  const records = [output, ...reviews, ...leadReviews].flatMap((record) => [
     record,
     ...(isRecord(record) && Array.isArray(record.attempts) ? record.attempts : []),
   ]);

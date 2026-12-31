@@ -26,7 +26,7 @@ import { terminalInput } from '../methods/terminal.js';
 import { workGraphCardList, workGraphGet, workGraphList } from '../methods/work-graph.js';
 import { nativeSessionCardReceiptsRoute } from '../native-control/session-card-receipts.js';
 import { withRunSessionAttribution } from '../native-control/session-links.js';
-import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
+import { assertRunLead, nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
 import { nativeSessionOutlineRoute } from '../native-control/session-outline-route.js';
 import { attachNativeSessionTask } from '../native-control/session-task.js';
@@ -354,7 +354,8 @@ async function routeAuthorizedMethod(
     attestationSession,
   );
   const runContext = createRunRouteContext(context, attestationSession);
-  if (method === Methods.RUN_CREATE || method === Methods.RUN_CREATE_NATIVE)
+  if (method === Methods.RUN_CREATE || method === Methods.RUN_CREATE_NATIVE) {
+    await assertRunLead(p, actingPrincipal);
     return withRunSessionAttribution(currentSessionPrincipal(), p, async (params, origin) => {
       const created = await routeRunMethod(method, params, {
         ...runContext,
@@ -363,6 +364,7 @@ async function routeAuthorizedMethod(
       if (!created.handled) throw new Error(`Unhandled run creation method: ${method}`);
       return created.value;
     });
+  }
   const runRoute = await routeRunMethod(method, p, runContext);
   if (runRoute.handled) return runRoute.value;
 

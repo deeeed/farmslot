@@ -1,6 +1,11 @@
 // prepare/prepare-profile-config.ts — pure prepare profile resolution & hook expansion (ADR-037)
 
-import { PREPARE_PHASES, type PreparePhase, type PrepareRequirement } from '@farmslot/protocol';
+import {
+  INTERACTIVE_PREPARE_PROFILE,
+  PREPARE_PHASES,
+  type PreparePhase,
+  type PrepareRequirement,
+} from '@farmslot/protocol';
 
 import {
   expandHook,
@@ -58,6 +63,16 @@ export function blindReviewPrepareProfile(): ResolvedPrepareProfile {
   };
 }
 
+/** Built in, for a lead-driven run (ADR-088): a clean checkout and nothing else. */
+function interactivePrepareProfile(): ResolvedPrepareProfile {
+  return {
+    name: INTERACTIVE_PREPARE_PROFILE,
+    phases: new Set<PreparePhase>(['git']),
+    hooks: {},
+    requires: [],
+  };
+}
+
 const IMPLICIT_FULL = 'full';
 export const CORE_PROFILE = 'core';
 
@@ -110,6 +125,8 @@ export function resolvePrepareProfile(
       : requested;
   if (!requestedName && core) return core;
   if (requestedName === CORE_PROFILE && core) return core;
+  if (requestedName === INTERACTIVE_PREPARE_PROFILE && !profiles?.[INTERACTIVE_PREPARE_PROFILE])
+    return interactivePrepareProfile();
   if (!profiles) {
     if (requestedName && requestedName !== IMPLICIT_FULL) {
       throw new Error(

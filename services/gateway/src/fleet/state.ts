@@ -1537,6 +1537,9 @@ function extractProjectPRRepairField(
   return prRepair ? { prRepair } : {};
 }
 
+const leadRunMode = (value: unknown): Pick<ProjectConfig, 'defaultLeadRunMode'> =>
+  value === 'interactive' ? { defaultLeadRunMode: value } : {};
+
 export async function loadProjectConfigs(strictRead = false): Promise<ProjectConfig[]> {
   const projects: ProjectConfig[] = [];
   try {
@@ -1689,6 +1692,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           ...(isValidSafetyTier(raw.default_safety_tier)
             ? { defaultSafetyTier: raw.default_safety_tier }
             : {}),
+          ...leadRunMode(raw.default_lead_run_mode),
           ...(resources ? { resources } : {}),
           ...(slotActions ? { slotActions } : {}),
           ...(raw.webhooks ? { webhooks: normalizeProjectWebhooks(raw.webhooks) } : {}),

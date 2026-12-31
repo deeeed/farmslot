@@ -13,6 +13,8 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import { registerRunInteractiveCommands } from './run-interactive.js';
+
 export function parseOptionalPrNumber(raw: string | undefined): number | undefined {
   if (raw == null || raw.trim() === '') return undefined;
   const prNumber = Number(raw);
@@ -33,6 +35,7 @@ export function parseInteractiveCompletionAction(raw: string): DevInteractiveCom
 
 /** Operator exits from a run the pipeline will not finish by itself. */
 export function registerRunOperatorExitCommands(run: Command): void {
+  registerRunInteractiveCommands(run);
   run
     .command('force-complete <runId>')
     .description('Force-complete a run (operator escape hatch)')

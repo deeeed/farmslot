@@ -80,6 +80,7 @@ import {
   withTerminalTeardown,
 } from '../../run-engine/terminal-teardown-registry.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
+import { assertCheckoutSettled } from '../../run-lifecycle/lead-close-fence.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
 import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
 import { slotTeardownBlocker } from '../../run-lifecycle/slot-teardown.js';
@@ -335,6 +336,7 @@ async function releasePreflight(
   // releasing-marker CAS in slotReleaseImpl, after this preflight). A slot
   // already mid-release belongs to that teardown — a bound release joining at
   // the same epoch would run a second destructive pass.
+  await assertCheckoutSettled(params.slotId);
   const row = await readSlotRow(params.slotId);
   const recovery = options?.workspaceRecovery;
   if (row?.workspace_recovery && !recovery) throw new Error(recoveryPendingRefusal(params.slotId));

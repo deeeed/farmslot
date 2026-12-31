@@ -23,6 +23,7 @@ Object.assign(process.env, {
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const links = await import('./session-links.js');
+const drops = await import('./session-drop-push.js');
 const { SessionLinksIndex } = await import('./session-links-store.js');
 const { searchNativeSessions, searchSessionLinks } = await import('./session-links-search.js');
 const { setClipsDirForTests } = await import('../methods/clip.js');
@@ -423,7 +424,7 @@ test('controller-to-index: a fresh Co-Pilot session gets the work and stop close
     const sessionId = started.session.nativeSession?.sessionId;
     assert.ok(sessionId);
     const pushed = as(alice, () =>
-      links.attributedDropPush(alice, {
+      drops.attributedDropPush(alice, {
         text: 'from Co-Pilot',
         nativeSession: { sessionId, executionNodeId: 'local' },
       }),

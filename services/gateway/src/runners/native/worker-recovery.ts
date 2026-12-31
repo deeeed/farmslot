@@ -45,6 +45,7 @@ import {
   callRecoveryResume,
   type ResumeNativeWorkerOptions,
 } from './host-skew-launch.js';
+import { leadDrivenNativeRole } from './lead-driven-launch.js';
 import { routeNativeExecution } from './node.js';
 import {
   prepareAccountSwitch,
@@ -425,6 +426,7 @@ async function resumeNativeWorkerExclusive(
     taskLibraries: runTaskLibraries(run),
     ...trialLibraryBindings(run, vars, context.role),
     ...blindNativeRole(run, context.role),
+    ...leadDrivenNativeRole(run, context.role),
     project: projectVars.projectJson,
     projectVars,
     runner: context.runner,

@@ -472,6 +472,7 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
       proofMeasurement?: true;
       scriptedCommand?: true;
       noRecipes?: true;
+      devInteractiveProfile?: string;
     },
   ) => WorkerTerminalContractDocument = createRequire(import.meta.url)(
     '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
@@ -479,10 +480,12 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
   const { flow, runMode: mode, terminalContract } = request.task;
   const proof = !request.scriptedCommand && flow === 'qa' && terminalContract?.proofMeasurement;
   const noRecipes = request.recipeLibraries?.names.length === 0;
+  const leadSettles =
+    flow === 'dev' && mode === 'interactive' && terminalContract?.leadSettles === true;
   // An authored contract is otherwise taken as written, and the checker honors this waiver.
-  if (terminalContract?.acceptance?.require === false && !noRecipes)
+  if (terminalContract?.acceptance?.require === false && !noRecipes && !leadSettles)
     throw refusal(
-      'Only a no-recipe eval trial may waive acceptance verdicts.',
+      'Only a no-recipe eval trial or a lead-driven run may waive acceptance verdicts.',
       'TASK_INIT_POLICY_CHANGED',
       'Remove `acceptance.require: false` from the task terminal contract, then start the run again.',
     );
@@ -494,6 +497,7 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
       ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
       ...(proof === true ? { proofMeasurement: true } : {}),
       ...(noRecipes ? { noRecipes: true } : {}),
+      ...(leadSettles ? { devInteractiveProfile: 'lightweight' } : {}),
     },
   );
   if (isBlindReviewTrial(request)) {

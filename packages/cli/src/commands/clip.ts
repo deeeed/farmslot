@@ -361,7 +361,12 @@ export function registerDropCommand(program: Command): void {
             ? await readDropStdin(process.stdin)
             : undefined;
         const attribution = resolveDropAttribution(options);
-        const params = withNativeSessionClaim(dropPushParams(options, stdinText, attribution));
+        // Advisory: the gateway links the run only if this session is its worker.
+        const runId = process.env.FARMSLOT_RUN_ID?.trim();
+        const params = withNativeSessionClaim({
+          ...dropPushParams(options, stdinText, attribution),
+          ...(runId ? { runId } : {}),
+        });
         const result = await client.call<DropPushResult>(Methods.DROP_PUSH, params);
         const item = result.drop;
         const links = item.kind === 'artifact' ? dropCliLinks(target.url, item) : undefined;

@@ -323,22 +323,7 @@ export interface PrepareStepOutput {
 }
 
 // ─── dispatch ───
-
-export interface DispatchStepInput {
-  slotId: string;
-  runner?: string;
-  model?: string;
-  taskFile: string;
-}
-
-export interface DispatchStepOutput {
-  success: boolean;
-  subSteps: SubStepRecord[];
-  launchCommand?: string;
-  readinessWaitMs?: number;
-  promptSent?: boolean;
-  cliCommand?: string;
-}
+export * from './dispatch-step-io.js';
 
 // ─── monitor ───
 

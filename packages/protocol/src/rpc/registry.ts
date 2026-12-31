@@ -399,6 +399,8 @@ export const Methods = {
   RUN_REHYDRATE_PR_NUMBER: 'run.rehydratePrNumber',
   RUN_ADOPT_PUBLISHED_PR: 'run.adoptPublishedPr',
   RUN_INTERACTIVE_DEV_RESOLVE: 'run.interactiveDev.resolve',
+  RUN_REVIEW: 'run.review',
+  RUN_CLOSE: 'run.close',
   RUN_FOR_SLOT: 'run.forSlot',
   RUN_RESOLVE_DECISION: 'run.resolveDecision',
   RUN_OVERRIDE_CLAIM: 'run.overrideClaim',

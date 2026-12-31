@@ -267,6 +267,8 @@ export interface RawProjectJson {
   // 'full-auto' or 'dangerous'; fresh or audited projects leave this unset
   // to inherit the runner's intrinsic 'sandboxed' fallback.
   default_safety_tier?: 'sandboxed' | 'full-auto' | 'dangerous';
+  /** ADR-088: dev runs a lead session creates without a mode become lead-driven. */
+  default_lead_run_mode?: 'interactive';
   review?: {
     enabled?: boolean;
     runner?: string;

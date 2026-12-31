@@ -6,6 +6,7 @@ import {
   failedRunCancelEffects,
   isInteractiveDevRun,
   isTerminalRunStatus,
+  leadDrivenState,
   parseGitHubRef,
   type Run,
   type RunInteractiveDevResolveParams,
@@ -149,7 +150,7 @@ async function markInteractiveDevDoneWithoutPr(
   return { ok: true, run: finalRun };
 }
 
-async function resolveInteractiveDevPrRef(
+export async function resolveInteractiveDevPrRef(
   run: Run,
   prRef: string,
 ): Promise<{ ref: string; number: number }> {
@@ -173,15 +174,11 @@ async function linkInteractiveDevPrAndStartCiWatch(
   bumpRunGeneration(run.id);
   const { persistRunPrNumber } = await import('../../integrations/pr-linkage.js');
   await persistRunPrNumber(run.id, pr.number);
-  const engineState = appendInteractiveDevAction(run.id, params, run);
   updateRun(run.id, {
     devInteractiveProfile: 'reviewed',
     engineState: {
-      ...engineState,
-      interactiveDev: {
-        ...engineState?.interactiveDev,
-        profile: 'reviewed',
-      },
+      ...run.engineState,
+      interactiveDev: { ...run.engineState?.interactiveDev, profile: 'reviewed' },
     },
   });
   const reason =
@@ -202,9 +199,13 @@ async function linkInteractiveDevPrAndStartCiWatch(
     { runId: run.id, stepName: 'complete', triggeredBy: 'operator' },
     emit,
   );
+  // Recorded once the pipeline runs again, so a failed resume does not read as done.
+  const resumed = updateRun(run.id, {
+    engineState: appendInteractiveDevAction(run.id, params, getRun(run.id) ?? replay.run),
+  });
   return {
     ok: true,
-    run: replay.run,
+    run: resumed,
     prNumber: pr.number,
     reason: 'pipeline resumed; the publication gate must be approved before CI watch starts',
   };
@@ -345,9 +346,14 @@ async function handleLinkPrAndPrComplete(
 export async function runInteractiveDevResolve(
   params: RunInteractiveDevResolveParams,
   emit: RunEmit,
+  { byLeadClose = false } = {},
 ): Promise<RunInteractiveDevResolveResult> {
   const run = getRun(params.runId);
   if (!run) throw new Error(`Run not found: ${params.runId}`);
+  // Its close saves the work first; ending the run beside it would free the slot under the close.
+  const lead = leadDrivenState(run);
+  if (lead && !lead.close?.closedAt && !byLeadClose && params.action !== 'abort')
+    return { ok: false, run, reason: `run is lead-driven; use \`farmslot run close ${run.id}\`` };
   if (!isInteractiveDevRun(run)) {
     return { ok: false, run, reason: 'run is not an interactive dev run' };
   }

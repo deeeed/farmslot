@@ -3,6 +3,7 @@ import {
   type AgentRole,
   detectNativeSnapshotContextTooLarge,
   Events,
+  leadDrivenState,
   type MonitorViolation,
 } from '@farmslot/protocol';
 
@@ -45,6 +46,8 @@ async function detectNativeViolations(
   const question = nativePendingRequestText(snapshot.pendingRequests);
   trackOpenQuestion(state, question, true);
   if (question !== null) return violations;
+  // The lead has the next move; an idle worker is what this run expects.
+  if (leadDrivenState(getRun(runId))?.waitingOn === 'lead') return violations;
   if (
     snapshot.session.state === 'idle' &&
     !snapshot.pendingRequests.length &&

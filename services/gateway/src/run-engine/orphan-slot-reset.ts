@@ -12,6 +12,7 @@ import {
 import { activeRunSlotIds } from '../dispatch/slot-scoring.js';
 import { isManualReservationActive } from '../fleet/manual-reservation.js';
 import { releaseSlotDeviceClaims } from '../fleet/slot-device-claims.js';
+import { reconcileCheckoutFence } from '../run-lifecycle/lead-close-fence.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 
 import type { RunRecoveryCollaborators } from './recovery.js';
@@ -28,7 +29,7 @@ type OrphanResetCollaborators = Pick<
 >;
 
 type Row = Readonly<Record<string, unknown>>;
-type OrphanResetOutcome = 'reset' | 'held' | 'changed';
+type OrphanResetOutcome = 'reset' | 'held' | 'changed' | 'fenced';
 
 const restores = new Set<Promise<unknown>>();
 
@@ -47,6 +48,11 @@ export async function resetOrphanedSlot(
   slot: { slot: string; lifecycle?: unknown; phase?: unknown },
   ownerId: unknown,
 ): Promise<OrphanResetOutcome | 'restoring'> {
+  const closing = await reconcileCheckoutFence(slot.slot);
+  if (closing) {
+    console.log(`[run-engine] reconcile: ${closing}`);
+    return 'fenced';
+  }
   const ownerReleasable = () => {
     const currentOwner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
     return !(
@@ -129,6 +135,7 @@ export function logOrphanReset(
   slot: { slot: string; lifecycle?: unknown; phase?: unknown },
   outcome: OrphanResetOutcome | 'restoring',
 ): void {
+  if (outcome === 'fenced') return;
   console.log(
     outcome === 'reset'
       ? `[run-engine] reconcile: orphaned ${slot.slot} (${String(slot.lifecycle)}/${String(slot.phase)}) → ready`

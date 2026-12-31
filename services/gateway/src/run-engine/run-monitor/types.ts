@@ -89,6 +89,7 @@ export type MonitorNudgeRunView = {
   status: Run['status'];
   steps?: ReadonlyArray<Pick<RunStep, 'name' | 'status'>>;
   decisions?: ReadonlyArray<Pick<RunDecision, 'type' | 'resolvedAt'>>;
+  engineState?: Run['engineState'];
 };
 
 /**

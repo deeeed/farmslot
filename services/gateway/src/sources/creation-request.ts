@@ -87,6 +87,8 @@ const REQUEST_FIELDS = {
   initialContext: true,
   devChecklist: true,
   taskNote: true,
+  interactive: true,
+  parentSession: true,
 } satisfies Record<keyof RunCreateParams, true>;
 
 /** Retain caller choices without copying unknown wire fields or trusted verification flags. */

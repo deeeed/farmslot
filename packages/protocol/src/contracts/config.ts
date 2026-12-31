@@ -454,6 +454,7 @@ export interface ProjectConfig {
   defaults: Record<string, { runner: string; model: string; effort?: string }>;
   /** Absolute review picker defaults configured by the project. */
   review?: Partial<ReviewSelection>;
+  defaultLeadRunMode?: 'interactive'; // dev runs a lead creates without a mode (ADR-088)
   workflowDefaults?: ProjectWorkflowDefaults;
   hooks: Record<string, string | Record<string, string>>;
   health: Record<string, string>;

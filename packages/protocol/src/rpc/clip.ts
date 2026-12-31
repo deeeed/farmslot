@@ -112,6 +112,8 @@ export interface DropItem {
   source?: string;
   sourceKind?: DropSourceKind;
   tags?: string[];
+  /** The lead-driven run whose worker pushed it, as the gateway verified it (ADR-088). */
+  runId?: string;
   /** Stable lowercase slug for live-updating canonical drops (e.g. `farm-board`). */
   slug?: string;
   /** Future-ready visibility scope; currently only `'farm'` is supported. */
@@ -135,6 +137,8 @@ export interface DropPushParams {
   slug?: string;
   visibility?: DropVisibility;
   artifact?: DropArtifactPushInput;
+  /** The run the pusher says it works for; kept only when the gateway can confirm it. */
+  runId?: string;
   /** Advisory session claim from the pushing process's environment (ADR-079). */
   nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim;
 }

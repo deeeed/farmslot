@@ -7,6 +7,7 @@ export * from './runs/feedback.js';
 export * from './runs/flows.js';
 export * from './runs/gate-payloads.js';
 export * from './runs/gate-summary.js';
+export * from './runs/lead-driven.js';
 export * from './runs/lifecycle.js';
 export * from './runs/machine-park.js';
 export * from './runs/machine-park-eligibility.js';

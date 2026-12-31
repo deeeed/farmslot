@@ -29,6 +29,34 @@ const interactivePrComplete = resolveWorkerTerminalContract(null, 'pr-complete',
 });
 assert.equal(interactivePrComplete.requireSignal, false);
 
+const strictDev = {
+  acceptance: { require: true, allowWeak: true },
+  flows: { dev: { complete: { report: 'artifacts/report.md', artifacts: ['artifacts/x.md'] } } },
+};
+const leadDriven = resolveWorkerTerminalContract(strictDev, 'dev', {
+  mode: 'interactive',
+  devInteractiveProfile: 'lightweight',
+});
+assert.deepEqual(leadDriven.commands, {
+  complete: { artifacts: [] },
+  'no-change': { artifacts: [] },
+  blocked: { artifacts: [] },
+});
+assert.deepEqual(leadDriven.acceptance, { allowWeak: true, require: false });
+assert.equal(leadDriven.leadSettles, true);
+assert.deepEqual(leadDriven.whenPresent, []);
+assert.equal(leadDriven.requireSignal, true);
+for (const options of [
+  { mode: 'interactive' },
+  { mode: 'interactive', devInteractiveProfile: 'reviewed' },
+  { mode: 'autonomous', devInteractiveProfile: 'lightweight' },
+]) {
+  const strict = resolveWorkerTerminalContract(strictDev, 'dev', options);
+  assert.equal(strict.acceptance.require, true);
+  assert.equal(strict.leadSettles, undefined);
+  assert.ok(strict.commands.complete.artifacts.includes('artifacts/x.md'));
+}
+
 const projectContract = resolveWorkerTerminalContract(
   {
     flows: {

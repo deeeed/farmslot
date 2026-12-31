@@ -20,6 +20,7 @@ import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 
 import { resolveConfiguredExecutionTemplateForSlot } from './execution-template-catalog.js';
 import { initializeHostedTaskOnSlot, verifyHostedTaskOnSlot } from './hosted-task-init.js';
+import { assertLeadSettledContract, leadDrivenTerminalOptions } from './lead-driven-terminal.js';
 import { HANDOFF_INPUT } from './task-document.js';
 import {
   readWorkerTerminalProjectConfig,
@@ -28,7 +29,15 @@ import {
 } from './worker-terminal-contract.js';
 
 interface AuthoredTaskContext extends Partial<
-  Pick<Run, 'domain' | 'mode' | 'ticketData' | 'executionTemplateId' | 'devInteractiveProfile'>
+  Pick<
+    Run,
+    | 'domain'
+    | 'mode'
+    | 'ticketData'
+    | 'executionTemplateId'
+    | 'devInteractiveProfile'
+    | 'engineState'
+  >
 > {
   taskFile: string;
   project: string;
@@ -104,12 +113,12 @@ export async function initializeAuthoredTaskOnSlot(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  let terminalContract = authoredContract;
+  let terminalContract = assertLeadSettledContract(run, authoredContract);
   if (!terminalContract) {
     const configuredContract = resolveWorkerTerminalContract(
       readWorkerTerminalProjectConfig(project.projectJson as Record<string, unknown>),
       run.flowType,
-      { mode: run.mode },
+      { mode: run.mode, ...leadDrivenTerminalOptions(run) },
     );
     terminalContract = authored
       ? withTerminalReportPath(configuredContract, authored.report, [authored.learnings])

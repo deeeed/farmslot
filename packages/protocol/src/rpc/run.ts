@@ -12,6 +12,7 @@ import type { RecipeFlowUpdate, RecipeInvocationTree } from '../recipe/common.js
 import type { WorkerSignalProbeResult } from '../transport/signal.js';
 
 import { Methods } from './registry.js';
+import { type RunLeadCreateParams, RunLeadMethods } from './run-lead.js';
 
 export const RunMethods = {
   create: Methods.RUN_CREATE,
@@ -39,6 +40,7 @@ export const RunMethods = {
   rehydratePrNumber: Methods.RUN_REHYDRATE_PR_NUMBER,
   adoptPublishedPr: Methods.RUN_ADOPT_PUBLISHED_PR,
   interactiveDevResolve: Methods.RUN_INTERACTIVE_DEV_RESOLVE,
+  ...RunLeadMethods,
   forSlot: Methods.RUN_FOR_SLOT,
   resolveDecision: Methods.RUN_RESOLVE_DECISION,
   overrideClaim: Methods.RUN_OVERRIDE_CLAIM,
@@ -107,7 +109,8 @@ export interface RunAdoptPublishedPrResult {
   refusals: import('../contracts/run-gate-readiness.js').RunGatePrerequisiteReason[];
 }
 
-export interface RunCreateParams extends Pick<Run, 'autoFailover'>, WarmQaRequest {
+export interface RunCreateParams
+  extends RunLeadCreateParams, Pick<Run, 'autoFailover'>, WarmQaRequest {
   /** Atomic run-scoped selections, resolved before executable source planning. */
   sourceSelections?: import('../sources/pins.js').SourceSelection[];
   /** Farm preset and skill inputs, resolved and frozen at admission. */

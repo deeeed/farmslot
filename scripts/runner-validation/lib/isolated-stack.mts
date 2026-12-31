@@ -96,13 +96,14 @@ export async function poll<T>(
   description: string,
   read: () => Promise<T | undefined>,
   timeoutMs: number,
+  intervalMs = 500,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (value !== undefined) return value;
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
-    await delay(500);
+    await delay(intervalMs);
   }
 }
 
@@ -383,13 +384,15 @@ export async function startIsolatedStack(
     reaper?: Reaper;
     gatewayEnv?: NodeJS.ProcessEnv;
     node?: { machine: string; env?: NodeJS.ProcessEnv };
+    /** Start the gateway again as the same caller, after it was stopped. */
+    resume?: { port: number; token: string };
   },
   parts: IsolatedStackParts,
 ): Promise<{ connection: GatewayConnection; port: number; token: string }> {
   const { root, evidence, env, fixture } = options;
-  const port = await freePort();
+  const port = options.resume?.port ?? (await freePort());
   const url = `ws://127.0.0.1:${port}`;
-  const token = testGatewayIdentity(path.join(fixture, 'home'), url);
+  const token = options.resume?.token ?? testGatewayIdentity(path.join(fixture, 'home'), url);
   const start = (workspace: string, log: string, extra: NodeJS.ProcessEnv) => {
     const child = startWorkspaceProcess(
       { root, evidence, env: { ...env, ...extra } },

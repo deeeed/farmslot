@@ -94,7 +94,12 @@ export function creationRequestForFreeze(
   params: RunCreateParams,
   override: RunCreateParams | undefined,
 ): RunCreateParams {
-  const selected = override ?? params;
+  // A pack default made this run lead-driven; planned again without its caller, it must stay so.
+  const lead = params.interactive && {
+    interactive: true,
+    ...(params.parentSession ? { parentSession: params.parentSession } : {}),
+  };
+  const selected = { ...(override ?? params), ...lead };
   const taskNote = normalizeTaskNote(selected);
   if (!taskNote) {
     const { taskNote: _omitted, ...rest } = selected;

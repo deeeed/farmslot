@@ -1,0 +1,1 @@
+- An interactive `dev` run that a lead settles no longer needs report, recipe or acceptance files before `mark complete`.

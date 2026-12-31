@@ -28,7 +28,6 @@ import {
 import { hasUserSlotChanges } from '../fleet/slot-scaffolding.js';
 import { writeTextFileOnSlot } from '../methods/dispatch/slot-file-write.js';
 import { probeWorkerSignalForRun } from '../run-engine/run-monitor.js';
-import { stackPrBase } from '../run-engine/stack-base.js';
 import { copyTaskFilesToSlot } from '../run-engine/task-sync.js';
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
 import { assertNativeRunnerAuthReady } from '../runners/native/auth-preflight.js';
@@ -121,6 +120,7 @@ import {
   scopeReviewFeedbackPath,
   workingTreeReviewScope,
 } from './review-agent.js';
+import { type ReviewBaseOverride, reviewBaseRef, reviewRange } from './review-base.js';
 import {
   admitReviewRound,
   recordReviewRoundVerdict,
@@ -182,7 +182,7 @@ type NativeReviewInput = {
   effort?: string | null;
   /** A validated re-review: an unavailable session runs the delta-scoped COLD fallback. */
   rereview?: ReReviewContinuation | null;
-};
+} & ReviewBaseOverride;
 
 /** The retained reviewer's resume never started; the attempt continues as the fallback. */
 class NativeReviewResumeFailure extends Error {
@@ -480,7 +480,7 @@ async function runNativeReviewAttempt(
             throw new Error(`Native review prepared task marker is missing: ${taskDir}/mark`);
         }
       }
-      const baseRef = (await stackPrBase(original)) ?? original.repeatReviewContext?.baseRef;
+      const baseRef = await reviewBaseRef(original, input.baseRef);
       const deltaHead = retained?.lastReviewedHeadSha ?? input.rereview?.lastReviewedHeadSha;
       const priorBaseSha =
         input.rereview?.lastReviewedHeadSha === deltaHead
@@ -505,7 +505,7 @@ async function runNativeReviewAttempt(
         ? await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)
         : (delta ??
           (await captureReviewSnapshot(vars, taskDir, loopNumber, artifactScope, {
-            mode: input.mode,
+            ...reviewRange(input),
             baseRef,
             lastReviewedHeadSha: retained?.lastReviewedHeadSha,
             ...(original.engineState?.evalExperiment?.blind?.firstOutput

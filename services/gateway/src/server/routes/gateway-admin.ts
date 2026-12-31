@@ -57,7 +57,7 @@ import {
   runnerVisibleModelsSet,
 } from '../../methods/runner-models.js';
 import { sourcesPin, sourcesStatus, sourcesSync, sourcesUnpin } from '../../methods/sources.js';
-import { attributedDropPush } from '../../native-control/session-links.js';
+import { attributedDropPush } from '../../native-control/session-drop-push.js';
 import {
   approveNodeEnrollment,
   listNodeEnrollments,

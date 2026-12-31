@@ -12,6 +12,7 @@ import {
   type DevInteractiveCompletionAction,
   type FamilyObservabilityArtifact,
   isEvalCandidateRun,
+  isLeadDrivenRun,
   isSettledBlockedRun,
   isSlotFreedByPark,
   isTerminalRunStatus,
@@ -228,6 +229,8 @@ export interface InteractiveDevGateRenderContext {
 }
 
 export function renderInteractiveDevGate(run: Run, ctx: InteractiveDevGateRenderContext): unknown {
+  // A lead ends this run with `run close`, which checks for unsaved work first.
+  if (isLeadDrivenRun(run)) return html`<lead-run-panel .run=${run}></lead-run-panel>`;
   if (!isActiveInteractiveDevRun(run)) return nothing;
   const button = (
     action: DevInteractiveCompletionAction,

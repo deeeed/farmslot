@@ -1,0 +1,1 @@
+- `project.json` accepts `default_lead_run_mode: "interactive"`, which makes `dev` runs created from a lead session interactive.

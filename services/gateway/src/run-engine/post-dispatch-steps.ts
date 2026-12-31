@@ -115,6 +115,7 @@ import {
   supersedeStaleHumanGateDecisions,
 } from './gate-policy.js';
 import { assertRunGateReady, RunGateNotReadyError } from './gate-prerequisites.js';
+import { settleHeldCompletion } from './held-completion.js';
 import { retainLostWorkerOutput, retainMonitorOutput } from './monitor-output.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
 import { bindHeldResult, freezeHeldCandidate } from './promotion-hold.js';
@@ -136,7 +137,6 @@ import {
   recoverInflightPublicationReviews,
   TerminalReviewArtifactError,
 } from './recover-inflight-reviews.js';
-import { reconcileRunPosture } from './resource-posture.js';
 import { publicationReviewLaunchRejectionFromError } from './review-launch-gate.js';
 import {
   automaticPublicationReviewPlan,
@@ -682,7 +682,7 @@ export async function executeMonitorStep(
       broadcastFn(Events.RUN_UPDATED, { run: getRun(runId) });
       // ADR-054: the run is now waiting on its operator, so shed what that wait
       // does not need. Never throws; a failure is recorded on the run's posture.
-      await reconcileRunPosture({ runId, boundary: 'operator-wait' });
+      await settleHeldCompletion(after, workerSignal);
       return {
         inputs,
         outputs: heldOutputs,

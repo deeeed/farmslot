@@ -7,13 +7,18 @@ import {
   type SlotReleaseParams,
 } from '@farmslot/protocol';
 
+import type { SlotCloseFence } from '../../core/slot-status-row.js';
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
+import { checkoutFenceRefusal } from '../../run-lifecycle/lead-close-fence.js';
 import { runAsRecorded } from '../../runs/store.js';
 
 import type { SlotReleaseOptions } from './release.js';
 
 /** The slot row fields that name the runs holding it. */
-type SlotOwnerRow = { current_run_id?: unknown; cleanup_run_id?: unknown } | null | undefined;
+type SlotOwnerRow =
+  | { current_run_id?: unknown; cleanup_run_id?: unknown; close_fence?: SlotCloseFence | null }
+  | null
+  | undefined;
 const runId = (value: unknown) => (typeof value === 'string' && value ? value : null);
 
 /**
@@ -28,6 +33,8 @@ export function releaseOwnerRefusal(
   options?: SlotReleaseOptions,
 ): string | null {
   const owner = runId(slot?.current_run_id);
+  // Whoever owns the slot: the close's cleanup command may still be changing the checkout.
+  if (slot?.close_fence) return checkoutFenceRefusal(params.slotId, slot.close_fence);
   // Refused before anything is stopped: the engine's own send-back still owns this hold, and its
   // Close is refused until the engine hands it to a person (ADR-065 Amendment 15).
   const named = owner ?? runId(slot?.cleanup_run_id);

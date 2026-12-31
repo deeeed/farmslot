@@ -1,0 +1,18 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A lead-driven run from create to close",
+  "description": "A real isolated gateway, throwaway Git repositories and a scripted Claude worker and reviewer, driven by the checkout-local CLI as the lead session. Proves the git-only checkout, the worker's run identity, callbacks with the last speaker, a mid-turn steer, the drop link, a review the worker never sees, and close with a refusal, --keep, --discard and clean work. An autonomous worker refuses every by-run command. run close --pr needs GitHub and is not covered. No model, device or public farm state.",
+  "workflow": {
+    "entry": "lead",
+    "nodes": {
+      "lead": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/lead-driven-run.mts",
+        "timeout_ms": 360000,
+        "intent": "Let a lead start, steer, review and close a worker's run without losing work or reaching an autonomous worker",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

@@ -171,11 +171,11 @@ export function unlinkedPrs(
 
 /** The PRs a list row shows this chat opened and its record does not have yet. */
 export function newSessionPrs(
-  record: (OwnedPrRecord & DismissiblePrRecord) | undefined,
+  record: (OwnedPrRecord & DismissiblePrRecord & { leadDriven?: object }) | undefined,
   session: SessionPrEvidence & { workerManaged?: boolean },
 ): NativeSessionPrLinkInput[] {
-  // A worker's PRs are linked by its run's publication.
-  if (!record || session.workerManaged) return [];
+  // A worker's PRs are linked by its run's publication, unless a lead drives it.
+  if (!record || (session.workerManaged && !record.leadDriven)) return [];
   return unlinkedPrs(record, createdSessionPrs(session, cachedPrFacts(record.ownerPrincipalId)));
 }
 

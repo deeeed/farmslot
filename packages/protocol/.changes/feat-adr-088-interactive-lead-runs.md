@@ -1,0 +1,3 @@
+- Add lead-driven runs (ADR-088): `parentSession` and `interactive` on `run.create`, the `run.review` and `run.close` methods, and the run's lead state (`waitingOn`, turn, steer and lead-wait counts, reviews, close record).
+- `native.session.send`, `read` and `respond` accept a `runId` in place of a session for a lead-driven run.
+- Drops carry the `runId` of the lead-driven run whose worker pushed them. `FARMSLOT_RUN_ID` and `FARMSLOT_TASK_DIR` are reserved environment names.
