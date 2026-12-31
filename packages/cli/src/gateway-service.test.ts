@@ -109,10 +109,18 @@ test('reinstall ignores commented-out settings and refuses ones it cannot read',
     );
   edit('<!-- <key>OFF</key><string>1</string> --><key>ON</key><!-- why --><string>1</string>');
   assert.deepEqual((await service.install(config(checkout.root, home))).keptEnv, ['ON']);
-  edit('<key>NUMBER</key><integer>1</integer>');
-  const before = readFileSync(service.plist, 'utf8');
-  await assert.rejects(service.install(config(checkout.root, home)), /not a plain <string>/);
-  assert.equal(readFileSync(service.plist, 'utf8'), before);
+  const readable = readFileSync(service.plist, 'utf8');
+  for (const [from, to] of [
+    ['<key>ON</key>', '<key>NUMBER</key><integer>1</integer><key>ON</key>'],
+    ['<key>ON</key>', '<key >ON</key>'],
+    ['<dict>\n        <key>GATEWAY_PORT', '<dict >\n        <key>GATEWAY_PORT'],
+  ]) {
+    const unreadable = readable.replace(from, to);
+    assert.notEqual(unreadable, readable);
+    writeFileSync(service.plist, unreadable);
+    await assert.rejects(service.install(config(checkout.root, home)), /cannot read every/);
+    assert.equal(readFileSync(service.plist, 'utf8'), unreadable);
+  }
 });
 
 test('install refuses a missing or stale compiled gateway and a port another process holds', async (t) => {

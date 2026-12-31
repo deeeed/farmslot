@@ -19,14 +19,17 @@ export function plistString(text: string, key: string): string | undefined {
   return match ? unxml(match[1]) : undefined;
 }
 
-/** The job's EnvironmentVariables; launchd accepts only string values there. */
+/**
+ * The job's EnvironmentVariables; launchd accepts only string values there. Throws rather than skip
+ * an entry it cannot read, because an install replaces the plist with what this returns.
+ */
 export function plistEnvironment(text: string): Record<string, string> {
   const live = text.replace(/<!--[\s\S]*?-->/g, '');
-  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(live)?.[1] ?? '';
-  const entries = [...dict.matchAll(/<key>([^<]*)<\/key>\s*<string>([^<]*)<\/string>/g)];
-  if (entries.length !== (dict.match(/<key>/g) ?? []).length)
+  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(live)?.[1];
+  const entries = [...(dict ?? '').matchAll(/<key>([^<]*)<\/key>\s*<string>([^<]*)<\/string>/g)];
+  if (dict === undefined || entries.length !== (dict.match(/<key\b/g) ?? []).length)
     throw new Error(
-      'the installed plist has an EnvironmentVariables entry that is not a plain <string>; fix it (plutil -p shows it) or remove it, then install again',
+      'cannot read every EnvironmentVariables entry of the installed plist; rewrite it with plutil -convert xml1, make each value a <string>, then install again',
     );
   return Object.fromEntries(entries.map(([, key, value]) => [unxml(key), unxml(value)]));
 }
