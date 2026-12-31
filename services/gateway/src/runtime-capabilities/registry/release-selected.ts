@@ -6,7 +6,7 @@ import {
 } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { drainFreedClaims } from './claim-drain.js';
+import { drainClaimIds, drainFreedClaims, queuedClaimIds } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
 import type { DeviceLock } from './device-locks.js';
 import {
@@ -276,6 +276,7 @@ async function releasePass(
       failures: [],
       stillHolding: new Set(),
     };
+    const leftQueues = queuedClaimIds(snapshot, order);
     for (const lease of order) {
       await releaseSingleLease(ctx, snapshot, catalog, lease, selectedIds, options, acc);
     }
@@ -288,6 +289,8 @@ async function releasePass(
     // granted a device with a durable clean receipt.
     await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
     drainFreedClaims(ctx, snapshot, acc.freedClaims, catalog);
+    // A run that ends while it waits frees nothing, but may have been the head holding the line.
+    drainClaimIds(ctx, snapshot, leftQueues);
     await ctx.persist(snapshot);
     return {
       result: {

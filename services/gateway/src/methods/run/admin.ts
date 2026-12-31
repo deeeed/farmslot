@@ -12,12 +12,8 @@ import {
   type Run,
   type RunArchiveParams,
   type RunArchiveResult,
-  type RunBulkDeleteParams,
-  type RunBulkDeleteResult,
   type RunCleanupParams,
   type RunCleanupResult,
-  type RunDeleteParams,
-  type RunDeleteResult,
   type RunGetGradeParams,
   type RunGetGradeResult,
   type RunGradeParams,
@@ -54,7 +50,6 @@ import {
   assertRunArchivable,
   blockedRunOwnsSlot,
   cleanupRuns as storeCleanup,
-  deleteRun as storeDeleteRun,
   getRun,
   listRuns,
   listRunTags as storeListRunTags,
@@ -65,7 +60,7 @@ import { withRunSessionUsageContext } from '../../runtime/run-session-usage-cont
 import { schedulerTick } from '../../work-graph/store.js';
 import { slotRelease, slotReleasePreflight } from '../slot/release.js';
 
-import { cleanGatewayReviewCaches } from './retention.js';
+import { cleanGatewayReviewCaches } from './retention-schedule.js';
 
 type Emit = (event: string, payload: unknown) => void;
 
@@ -124,31 +119,10 @@ export function runGetGrade(params: RunGetGradeParams): RunGetGradeResult {
   return { grade: existing.humanGrade ?? null };
 }
 
-async function cleanupReviewWorkspaceBeforeEviction(runId: string): Promise<void> {
+export async function cleanupReviewWorkspaceBeforeEviction(runId: string): Promise<void> {
   if (!getRun(runId)?.reviewWorkspace) return;
   const { cleanupReviewWorkspaceForArchive } = await import('../../review-workspaces/pipeline.js');
   await cleanupReviewWorkspaceForArchive(runId);
-}
-
-async function deleteRunEvict(runId: string): Promise<boolean> {
-  const current = getRun(runId);
-  if (current && isTerminalRunStatus(current.status) && !isCompletionPrerequisiteFailure(current))
-    await cleanupReviewWorkspaceBeforeEviction(runId);
-  return storeDeleteRun(runId);
-}
-
-export async function runDelete(
-  params: RunDeleteParams,
-  emit: Emit,
-  slot: ArchiveSlotRelease = ARCHIVE_SLOT_RELEASE,
-): Promise<RunDeleteResult> {
-  const ok = await withTerminalRunSlotReleased(getRun(params.runId), emit, slot, () =>
-    deleteRunEvict(params.runId),
-  );
-  if (!ok) throw new Error(`Run not found: ${params.runId}`);
-  await reconcileDeletedRun(params.runId);
-  emit(Events.RUN_DELETED, { runId: params.runId });
-  return { ok: true };
 }
 
 export interface ArchiveSlotRelease {
@@ -157,7 +131,7 @@ export interface ArchiveSlotRelease {
   returnToIdle: typeof reuseSafeIdleSlot;
 }
 
-const ARCHIVE_SLOT_RELEASE: ArchiveSlotRelease = {
+export const ARCHIVE_SLOT_RELEASE: ArchiveSlotRelease = {
   preflight: slotReleasePreflight,
   release: slotRelease,
   returnToIdle: reuseSafeIdleSlot,
@@ -244,7 +218,7 @@ async function releaseBlockedRunSlot(
  * its existing checkout policy. The archive fence
  * prevents replay from reclaiming the slot during teardown.
  */
-async function withTerminalRunSlotReleased(
+export async function withTerminalRunSlotReleased(
   run: Run | undefined,
   emit: Emit,
   slot: ArchiveSlotRelease,
@@ -357,33 +331,6 @@ async function slotStillHeldError(runId: string, slotId: string): Promise<Error>
       ? `Cannot archive blocked run ${runId}: slot ${slotId} is still fenced by a release that did not finish (a gateway restart interrupts one). Retry the owner-bound slot release to finish verified checkout cleanup, then archive again.`
       : `Cannot archive blocked run ${runId}: another release or a handoff is in progress on slot ${slotId}; retry`,
   );
-}
-
-export async function runBulkDelete(
-  params: RunBulkDeleteParams,
-  emit: Emit,
-): Promise<RunBulkDeleteResult> {
-  let deleted = 0;
-  for (const id of params.runIds) {
-    try {
-      const ok = await withTerminalRunSlotReleased(getRun(id), emit, ARCHIVE_SLOT_RELEASE, () =>
-        deleteRunEvict(id),
-      );
-      if (!ok) continue;
-      await reconcileDeletedRun(id);
-      deleted++;
-    } catch (err) {
-      // Bulk deletion is intentionally best-effort: one run may still be
-      // reconciling its backlog link, while independent selected runs remain
-      // safe to delete and must not be stranded behind it.
-      console.warn(
-        `[run] bulk delete skipped ${id}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      continue;
-    }
-    emit(Events.RUN_DELETED, { runId: id });
-  }
-  return { deleted };
 }
 
 export async function runCleanup(

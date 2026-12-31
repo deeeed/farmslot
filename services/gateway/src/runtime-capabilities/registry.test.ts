@@ -3331,6 +3331,27 @@ test('a bounded shared fleet claim queues the third proof and reserves only one 
   );
 });
 
+test('a waiter that leaves lets the next one take a permit freed while it was blocked', async (t) => {
+  const permit = { id: 'budget', access: 'shared' as const, scope: 'fleet' as const, capacity: 2 };
+  const token = { id: 'token', access: 'exclusive' as const, scope: 'fleet' as const };
+  const [proof, both, only] = [entry('proof'), entry('both'), entry('only')];
+  proof.cost.resources = [permit];
+  both.cost.resources = [permit, token];
+  only.cost.resources = [token];
+  const { registry } = await fixture(t, [proof, both, only]);
+  const queue = { queueOnConflict: true };
+  assert.equal((await acquireOn(registry, SLOT, 'proof', 'run-a')).ok, true);
+  assert.equal((await acquireOn(registry, SLOT_B, 'proof', 'run-b')).ok, true);
+  assert.equal((await acquireOn(registry, SLOT_C, 'both', 'run-c', queue)).ok, false);
+  assert.equal((await acquireOn(registry, 'slot-d', 'proof', 'run-d', queue)).ok, false);
+  assert.equal((await acquireOn(registry, 'slot-e', 'only', 'run-e')).ok, true);
+  const waiterState = async () => (await registry.status({ slotId: 'slot-d' })).leases[0]?.state;
+  await registry.release({ slotId: SLOT_B, ownerRunId: 'run-b', keepWarm: false });
+  assert.equal(await waiterState(), 'queued', 'run-c is first and still needs the token');
+  await registry.releaseRunTerminal(SLOT_C, 'run-c');
+  assert.equal(await waiterState(), 'acquiring', 'run-a holds one permit, run-d gets the other');
+});
+
 test('a bounded shared provider counts separate owners on one slot', async (t) => {
   const provider = entry('shared-proof', 'shared');
   provider.cost.resources = [{ id: 'budget', access: 'shared', scope: 'fleet', capacity: 2 }];

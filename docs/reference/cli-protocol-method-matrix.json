@@ -1332,8 +1332,8 @@
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
     "run.bulkDelete": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+      "surface": "typed-command",
+      "command": "farmslot run delete"
     },
     "run.bundle.export": {
       "surface": "rpc-only",
@@ -1381,7 +1381,7 @@
     },
     "run.delete": {
       "surface": "typed-command",
-      "command": "farmslot runs"
+      "command": "farmslot run delete"
     },
     "run.episode.recapture": {
       "surface": "typed-command",

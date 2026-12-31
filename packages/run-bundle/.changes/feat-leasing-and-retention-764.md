@@ -1,0 +1,1 @@
+- Bundle collection can be limited to named bundles.

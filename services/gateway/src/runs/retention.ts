@@ -1,7 +1,7 @@
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { Run } from '@farmslot/protocol';
+import { hasUnsettledRunExecution, type Run } from '@farmslot/protocol';
 import {
   resolveRetainedRunBundleRef,
   runBundleRecordPaths,
@@ -79,12 +79,20 @@ export interface RunRetentionContext {
 
 const time = (value: string | undefined) => (value ? Date.parse(value) || 0 : 0);
 
-export const runIsSettled = (run: Run) =>
-  Boolean(run.archivedAt) || run.status === 'done' || run.status === 'cancelled';
+/** Archived or ended. A refused completion keeps its worker and resources until they are released. */
+export const runIsSettled = (run: Run) => Boolean(run.archivedAt) || !hasUnsettledRunExecution(run);
 
 /** Periodic bookkeeping (e.g. resource posture) keeps touching settled runs' updatedAt. */
 export const runSettledAt = (run: Run) =>
   Math.max(time(run.completedAt), time(run.archivedAt)) || time(run.updatedAt);
+
+/** Unsettled, or a failed run an operator may still replay: it reads what it inherited again. */
+export const runStillReads = (
+  run: Run,
+  { now, ageMs }: Pick<RunRetentionContext, 'now' | 'ageMs'>,
+): boolean =>
+  !runIsSettled(run) ||
+  (run.status === 'failed' && !run.archivedAt && now - runSettledAt(run) < ageMs);
 
 function retentionAge(ageMs: number): string {
   const days = Number((ageMs / DAY_MS).toFixed(2));
@@ -96,7 +104,7 @@ export function runRetentionHold(
   run: Run,
   { now, ageMs, prState, activeSource }: RunRetentionContext,
 ): string | undefined {
-  if (!runIsSettled(run)) return 'not done, cancelled or archived';
+  if (!runIsSettled(run)) return 'not ended or archived';
   if (run.tags?.includes(RUN_RETENTION_KEEP_TAG)) return 'tagged keep';
   if (runNeedsExecutionStorage(run)) return 'still needs its execution storage';
   if (run.backlogReconcilePending) return 'backlog reconciliation pending';

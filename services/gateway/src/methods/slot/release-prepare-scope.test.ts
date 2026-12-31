@@ -392,7 +392,8 @@ mock.module('../../run-completion/output.js', {
 
 const { slotRelease, slotReleasePreflight } = await import('./release.js');
 const { connectSettlingNode } = await import('../../fleet/settling-node.test-support.js');
-const { runArchive, runCleanup, runDelete } = await import('../run/admin.js');
+const { runArchive, runCleanup } = await import('../run/admin.js');
+const { runDelete } = await import('../run/delete.js');
 const { activePrepareAborts } = await import('./shared.js');
 const { slotPrepare } = await import('./prepare.js');
 

@@ -905,14 +905,6 @@ export interface RunGetGradeResult {
 
 // ─── Run cleanup param/result types ───
 
-export interface RunDeleteParams {
-  runId: string;
-}
-
-export interface RunDeleteResult {
-  ok: boolean;
-}
-
 export interface RunTagsSetParams {
   runId: string;
   tags: string[];
@@ -932,26 +924,6 @@ export interface RunArchiveParams {
 
 export interface RunArchiveResult {
   ok: boolean;
-}
-
-export interface RunBulkDeleteParams {
-  runIds: string[];
-}
-
-export interface RunBulkDeleteResult {
-  deleted: number;
-}
-
-export interface RunCleanupParams {
-  dryRun?: boolean;
-}
-
-export interface RunCleanupResult {
-  /** Retired execution caches removed, or proposed by dry-run. Retained evidence is preserved. */
-  cacheDirsRemoved?: string[];
-  taskDirsRemoved: string[];
-  runsArchived: string[];
-  syntheticRunsDeleted: string[];
 }
 
 export interface RunProposeImprovementParams {

@@ -234,7 +234,7 @@ run the pass 10 minutes after startup and hourly. It MUST keep `.runs/<id>.json`
 and `.runs/archive/<id>.json` in place permanently. It MUST NOT emit `RUN_DELETED`
 or release backlog/history links during retention.
 
-Storage is eligible only when the run is done/cancelled/archived, settled at least
+Storage is eligible only when the run is done/failed/cancelled/archived, settled at least
 the retention age, holds no slot or native worker, has no open decision, uncleaned
 review workspace, pending closeout/backlog reconciliation or `keep` tag, is not read
 by an unsettled run, and is not on an open PR. Shared paths and admitted task
@@ -271,12 +271,13 @@ next pass.
 
 An unsettled run holds what it still reads, whatever the PR state. A follow-up
 (`review-pr`, `pr-complete` or `update-branch` with a `parentRunId`) that is not
-done, cancelled or archived holds every run of its family, as `getFamilyRuns` lists
+done, failed, cancelled or archived holds every run of its family, as `getFamilyRuns` lists
 it: the parent, the family root and the other members it may inherit task artifacts
 from. An in-flight `review-pr` run holds `repeatReviewContext.priorRunId` and
 `repeatReviewContext.session.priorRunId`. The pass computes these at its start and
 again from the current runs just before it moves each run, so a follow-up or review
-dispatched during the pass keeps its sources. Once the reader settles, its sources
+dispatched during the pass keeps its sources. A failed reader that is not archived
+can be replayed, so it holds them until its own retention age. Once the reader settles, its sources
 follow the age rule again. A follow-up dispatched later than that reads the bundle of
 every family member with a live run record: the root, the parent and the others.
 Members whose record was archived are skipped. If any live member's storage is
@@ -303,6 +304,12 @@ MUST be archived intact, including its restoration metadata, never purged.
 Gateway startup and capture MUST NOT invoke destructive bundle/media GC. Capacity
 admission retains its current budget checks. Another node's storage and slot
 checkouts remain outside this pass. Automated restore is not part of this change.
+
+### Deleting a run
+
+`farmslot run delete <runId...>` removes ended runs that are not archived, and the retained
+bundles only they used. `--dry-run` lists them and changes nothing; without a terminal it
+needs `--yes`.
 
 ### Stores no run owns
 

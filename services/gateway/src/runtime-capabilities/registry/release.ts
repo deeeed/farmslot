@@ -4,7 +4,7 @@ import type {
   RuntimeCapabilityReleaseResult,
 } from '@farmslot/protocol';
 
-import { drainFreedClaims } from './claim-drain.js';
+import { drainClaimIds, drainFreedClaims, queuedClaimIds } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
 import { liveOwnerPredicate } from './fencing.js';
 import {
@@ -64,6 +64,7 @@ export async function releaseOwnership(
     const released: RuntimeCapabilityLease[] = [];
     const retained: RuntimeCapabilityLease[] = [];
     const freed: RuntimeCapabilityLease[] = [];
+    const leftQueues = queuedClaimIds(snapshot, selected);
     for (const lease of releaseOrder(snapshot, selected).filter((lease) => ids.has(lease.id))) {
       if (
         snapshot.leases.some(
@@ -109,6 +110,7 @@ export async function releaseOwnership(
       });
     }
     drainFreedClaims(ctx, snapshot, freed, catalog);
+    drainClaimIds(ctx, snapshot, leftQueues);
     await ctx.persist(snapshot);
     return { ok: true, released, retained, effects: [], failures: [] };
   });

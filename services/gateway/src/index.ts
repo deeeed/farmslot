@@ -115,7 +115,7 @@ import {
 } from './methods/provider-accounts.js';
 import { resolveCreateSafetyTier } from './methods/run.js';
 import { resumeBlockedRunWhoseWorkerContinued } from './methods/run/replay-step.js';
-import { startRunRetention } from './methods/run/retention.js';
+import { startRunRetention } from './methods/run/retention-schedule.js';
 import {
   startRunnerModelCatalogObservation,
   wakeRunnerModelCatalogObservation,

@@ -27,11 +27,14 @@ async function reclaimUnreferencedBundles(
   pinned: Set<string>,
   committedIntents: Map<string, string[]>,
   archivable: RunBundleHousekeepingPath[],
+  only?: ReadonlySet<string>,
 ): Promise<number> {
   let reclaimedBytes = 0;
   const digestRoot = path.join(store.root, 'sha256');
   await mkdir(digestRoot, { recursive: true });
   for (const digest of await readdir(digestRoot)) {
+    // A named collection never looks at the rest, such as a bundle retention is still moving out.
+    if (only && !only.has(digest)) continue;
     const directory = bundleDirectory(store, digest);
     if (pinned.has(digest) || referenced.has(digest)) continue;
     reclaimedBytes += (await readBundleRecord(store, digest)) ?? (await physicalBytes(directory));
@@ -47,7 +50,7 @@ async function reclaimUnreferencedBundles(
     for (const intent of committedIntents.get(digest) ?? []) await rm(intent);
     invalidateManifestCache(store, digest);
   }
-  for (const entry of archivable) {
+  for (const entry of only ? [] : archivable) {
     if (
       entry.store !== 'bundle-records' ||
       !(
@@ -64,6 +67,10 @@ async function reclaimUnreferencedBundles(
   return reclaimedBytes;
 }
 
+/**
+ * Permanently remove bundles no run references. With `only`, nothing but those digests is looked
+ * at: other unreferenced bundles and abandoned staging stay for housekeeping, which archives them.
+ */
 export async function collectRunBundleGarbage(
   store: RunBundleStore,
   policy = DEFAULT_RUN_BUNDLE_RETENTION,
@@ -72,6 +79,7 @@ export async function collectRunBundleGarbage(
     RunBundleMediaArchiveRequest,
     'archiveRoot' | 'farmslotRoot' | 'assertArchiveWriteRoom'
   >,
+  only?: ReadonlySet<string>,
 ): Promise<{ reclaimedBytes: number; prunedPaths: string[] }> {
   await assertStorePairing(store);
   assertPolicy(policy);
@@ -80,7 +88,7 @@ export async function collectRunBundleGarbage(
     const { cleanup, archivable, referenced, pinned, committedIntents } =
       await runBundleHousekeepingInventory(store, now);
     let reclaimedBytes = 0;
-    for (const entry of cleanup) {
+    for (const entry of only ? [] : cleanup) {
       if (entry.store === 'bundle-staging') reclaimedBytes += await physicalBytes(entry.path);
       await rm(entry.path, { recursive: true, force: true });
     }
@@ -90,6 +98,7 @@ export async function collectRunBundleGarbage(
       pinned,
       committedIntents,
       archivable,
+      only,
     );
     if (archive) {
       const moved = await archiveRunBundleMediaLocked(

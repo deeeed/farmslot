@@ -102,9 +102,7 @@ import {
   runArchive,
   runBackfillSummaries,
   type RunBackfillSummariesParams,
-  runBulkDelete,
   runCleanup,
-  runDelete,
   runGetGrade,
   runGrade,
   runListTags,
@@ -124,6 +122,7 @@ import {
   runRecipeRunsForRun,
   runRecipeRunsForSlot,
 } from '../methods/run/context.js';
+import { runBulkDelete, runDelete } from '../methods/run/delete.js';
 import {
   runActivateOnSlot,
   runAutoRecoveryStop,
