@@ -297,3 +297,8 @@ export function weakenedCheckLines({ checks, unread }: WeakenedCheckReview): str
     ...unread.map((reason) => `Not compared with run ${reason}`),
   ];
 }
+
+/** Advisory for a finished package: a corrected check and an evaded one look the same from here. */
+export function weakenedCheckWarnings(artifactDir: string): string[] {
+  return weakenedCheckLines(reviewWeakenedChecks(artifactDir));
+}

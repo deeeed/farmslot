@@ -13,7 +13,7 @@ import { readRecipeCliJsonFile, resolveRecipeCliPath } from '@farmslot/recipe-ru
 
 import { runnerRevision } from './artifact-files.js';
 import { validateRuntimeProof } from './runtime-proof.js';
-import { reviewWeakenedChecks, weakenedCheckLines } from './weakened-checks.js';
+import { weakenedCheckWarnings } from './weakened-checks.js';
 
 export interface RecipeArtifactsValidateOptions {
   recipe?: string;
@@ -136,8 +136,7 @@ export async function validateRecipeArtifactRead(
     recipe: recorded ? retained.recipe : recipe,
   });
   let captures: string[] = [];
-  // Advisory: a corrected check and an evaded one look the same from the recipes alone.
-  const warnings = weakenedCheckLines(reviewWeakenedChecks(artifactDir));
+  const warnings = weakenedCheckWarnings(artifactDir);
   if (opts.liveProof) {
     try {
       captures = validateRuntimeProof(

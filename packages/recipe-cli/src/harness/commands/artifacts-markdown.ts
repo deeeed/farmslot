@@ -18,6 +18,7 @@ import {
 } from '../artifact-validation.js';
 import { isPathWithin } from '../paths.js';
 import { countRecipeNodes } from '../run-engine.js';
+import { weakenedCheckWarnings } from '../weakened-checks.js';
 
 import { renderRecipeTranscript } from './transcript.js';
 
@@ -27,8 +28,6 @@ export interface TaskArtifactsMarkdownInput {
   artifactDir?: string;
   /** Invocation displayed above the retained run log. */
   command?: string;
-  /** What a reviewer must check in the selected attempt, shown above its folded output. */
-  warnings?: readonly string[];
   /** Put the selected attempt's transcript above its full output. */
   transcript?: boolean;
 }
@@ -113,6 +112,42 @@ function trimEnd(lines: string[]): string[] {
   return lines.slice(0, end);
 }
 
+/** What identifies the selected attempt, then what a reviewer must check in it. */
+async function attemptProvenance(artifactDir: string): Promise<string[]> {
+  const provenance: string[] = [];
+  const summary = await readContainedJsonArtifact<unknown>(
+    artifactDir,
+    'summary.json',
+    MAX_ARTIFACT_BYTES,
+    'Recipe summary',
+  );
+  const resolution = await readContainedJsonArtifact<unknown>(
+    artifactDir,
+    'recipe-resolution.json',
+    MAX_ARTIFACT_BYTES,
+    'Recipe resolution',
+  );
+  if (isRecord(summary)) {
+    if (typeof summary.recipeRunId === 'string')
+      provenance.push(`Run: ${escapeHtml(summary.recipeRunId)}`);
+    if (isRecord(summary.runner)) {
+      const runner = summary.runner;
+      const revision = runnerRevision(runner);
+      if (typeof runner.name === 'string') provenance.push(`Runner: ${escapeHtml(runner.name)}`);
+      if (typeof revision === 'string') provenance.push(`Runner revision: ${escapeHtml(revision)}`);
+    }
+  }
+  if (
+    isRecord(resolution) &&
+    isRecord(resolution.root) &&
+    typeof resolution.root.digest === 'string'
+  )
+    provenance.push(`Recipe digest: ${escapeHtml(resolution.root.digest)}`);
+  for (const warning of weakenedCheckWarnings(artifactDir))
+    provenance.push(`> ⚠️ ${escapeHtml(warning)}`);
+  return provenance;
+}
+
 /** Render authored PR prose and existing evidence without executing or publishing it. */
 export async function renderTaskArtifactsMarkdown(
   input: TaskArtifactsMarkdownInput,
@@ -128,38 +163,7 @@ export async function renderTaskArtifactsMarkdown(
   const report = await optionalText(reportRoot, 'report.md');
   if (input.artifactDir && (recipeText === undefined || report === undefined))
     throw new Error('Selected artifact package must contain its captured recipe and report.');
-  const provenance: string[] = [];
-  if (input.artifactDir) {
-    const summary = await readContainedJsonArtifact<unknown>(
-      recipeRoot,
-      'summary.json',
-      MAX_ARTIFACT_BYTES,
-      'Recipe summary',
-    );
-    const resolution = await readContainedJsonArtifact<unknown>(
-      recipeRoot,
-      'recipe-resolution.json',
-      MAX_ARTIFACT_BYTES,
-      'Recipe resolution',
-    );
-    if (isRecord(summary)) {
-      if (typeof summary.recipeRunId === 'string')
-        provenance.push(`Run: ${escapeHtml(summary.recipeRunId)}`);
-      if (isRecord(summary.runner)) {
-        const runner = summary.runner;
-        const revision = runnerRevision(runner);
-        if (typeof runner.name === 'string') provenance.push(`Runner: ${escapeHtml(runner.name)}`);
-        if (typeof revision === 'string')
-          provenance.push(`Runner revision: ${escapeHtml(revision)}`);
-      }
-    }
-    if (
-      isRecord(resolution) &&
-      isRecord(resolution.root) &&
-      typeof resolution.root.digest === 'string'
-    )
-      provenance.push(`Recipe digest: ${escapeHtml(resolution.root.digest)}`);
-  }
+  const provenance = input.artifactDir ? await attemptProvenance(input.artifactDir) : [];
   const transcript =
     input.transcript && input.artifactDir
       ? await renderRecipeTranscript({
@@ -212,7 +216,6 @@ export async function renderTaskArtifactsMarkdown(
       LOGS_HEADING,
       [
         ...(provenance.length ? [provenance.join('\n\n'), ''] : []),
-        ...(input.warnings ?? []).flatMap((warning) => [`> ⚠️ ${escapeHtml(warning)}`, '']),
         ...(input.command ? ['Command:', '', markdownFence(input.command, 'bash'), ''] : []),
         ...(transcript ? ['Transcript:', '', markdownFence(transcript.trimEnd()), ''] : []),
         `<details><summary>${summary}</summary>`,
@@ -401,7 +404,6 @@ export async function renderRetainedArtifactsMarkdown(
         taskDir,
         artifactDir,
         command: input.command,
-        warnings: checked?.warnings,
         transcript: input.transcript,
       })
     : undefined;
