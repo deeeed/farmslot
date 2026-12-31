@@ -1,3 +1,0 @@
-- `farmslot recipe view` marks each recorded step on the video's scrubber. A click on a mark seeks to it, and lists the steps when several share one spot. Previous step and Next step buttons move between them.
-- A subtitle over the video names the running step and its result. The Subtitles button hides it.
-- On a wide window the recording no longer slides over the timeline when the page scrolls, and a tall phone recording fits the screen.

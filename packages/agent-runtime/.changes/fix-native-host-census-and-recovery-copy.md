@@ -1,2 +1,0 @@
-- The native host and its sessions survive any number of slow or timed-out process censuses. The census backs off to at most 30 seconds while `ps` is slow and logs the degradation to `host.log`. A `ps` that reports an error still stops the host; host exit and shutdown cleanup still confirm every descendant stopped.
-- A standalone session cut off mid-turn by a host stop says a message resumes it in place once its old process is confirmed stopped, instead of asking for a manual process check.

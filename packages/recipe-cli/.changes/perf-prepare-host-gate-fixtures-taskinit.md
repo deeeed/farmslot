@@ -1,1 +1,0 @@
-- Add `verifySelectedTaskAsync`, which verifies a task's retained tooling with overlapping reads; repinning a task uses it.

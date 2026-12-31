@@ -1,1 +1,0 @@
-- Address a device no slot configures by its machine and identity, and report `direct`, `activeRuns` and the `devicectl` source in the device fleet. A take-over sent with `expectIdle` is refused with `DEVICE_IN_USE` instead of stopping a run.

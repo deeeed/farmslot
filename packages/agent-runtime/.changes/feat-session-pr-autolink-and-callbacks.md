@@ -1,2 +1,0 @@
-- Report the PRs a chat opened with `gh pr create` and the start of its last message, so the gateway can link and relay them.
-- Tell child agents to report with `farmslot chat send --parent`.

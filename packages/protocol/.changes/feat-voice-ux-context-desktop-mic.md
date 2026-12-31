@@ -1,2 +1,0 @@
-- Gateway speech-to-text status names the model in use, without provider addresses, keys or commands.
-- Add `@farmslot/protocol/voice`: one transcriber shape, a transcription context (language, keywords, replacements, hint), a sub-millisecond glossary and streamed transcription events.

@@ -1,1 +1,0 @@
-- `review checklist` writes the parity row as `N/A` in a blind eval and does not name the reference checkout.

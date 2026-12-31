@@ -1,1 +1,0 @@
-- `doctor` says that its window enumeration check covers listing only, not whether a listed window shows live content. Check IDs and codes are unchanged.

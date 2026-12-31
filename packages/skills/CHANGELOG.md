@@ -6,6 +6,10 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.18.2 - 2027-01-01
+
+- Tell child sessions to report with `farmslot chat send --parent`.
+
 ## 0.18.1 - 2026-12-29
 
 - Align workspace dependency ranges with the @farmslot/agent-runtime@0.57.0, @farmslot/protocol@0.100.0 release cohort.

@@ -1,1 +1,0 @@
-- `runEvidenceView` lists the steps each measured recording shows in `videos[].steps`, with where to seek. A step that started before the footage or spans two recordings is included.

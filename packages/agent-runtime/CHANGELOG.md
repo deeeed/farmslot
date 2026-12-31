@@ -4,6 +4,24 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.58.0 - 2027-01-01
+
+- An interactive `dev` run that a lead settles no longer needs report, recipe or acceptance files before `mark complete`.
+- Describe a queued message's files on its receipt until it is submitted, and serve staged files back to the session's owner in pieces.
+- Native hosts record an `evalCapsuleVersion`, and `metadata()` reports the running host's build, that version and whether a host waiting to refresh can still run native eval trials.
+- A worker launch or resume can name the eval capsule version it needs. A host on another version refuses it with `NATIVE_HOST_VERSION_SKEW`, and the reply names the host that served it.
+- Report the PRs a chat opened with `gh pr create` and the start of its last message, so the gateway can link and relay them.
+- Tell child agents to report with `farmslot chat send --parent`.
+- The native host restarts after an unconfirmed cleanup when a retained session journal is larger than 512 MiB. Recovery, orphan cleanup and `readJournal` now stream journals instead of failing with `ERR_STRING_TOO_LONG`.
+- Native host cleanup repeats one timed-out process census per process tree, and the wait for a host stop allows 5 more seconds for the host and for each runner.
+- The native host and its sessions survive any number of slow or timed-out process censuses. The census backs off to at most 30 seconds while `ps` is slow and logs the degradation to `host.log`. A `ps` that reports an error still stops the host; host exit and shutdown cleanup still confirm every descendant stopped.
+- A standalone session cut off mid-turn by a host stop says a message resumes it in place once its old process is confirmed stopped, instead of asking for a manual process check.
+- A native session records when its host stopped under it, until it is resumed. Review terminals no longer start the tmux server inside a checkout.
+- Freeing a slot's simulator also stops the `xcodebuild` test runner that an agent-device daemon detaches when it exits, including one whose daemon is already gone. The simulator is reported held, not free, when that runner survives SIGTERM or cannot be verified.
+- Task initialization copies and hashes a task's retained tooling with overlapping reads, and reads each file once instead of twice. Recorded digests are unchanged.
+- Add `verifyTaskExecutionProvenanceAsync`, the same verification with overlapping reads, and `checkTaskExecutionReceipt`, which checks a receipt and its pin allocation without reading the pinned files.
+- `repinTask` now returns a promise; callers must await it for the new receipt.
+
 ## 0.57.0 - 2026-12-29
 
 - Name the Antigravity account from its token file when the login did not change during the probe.

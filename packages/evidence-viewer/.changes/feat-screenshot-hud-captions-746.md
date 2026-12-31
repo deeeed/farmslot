@@ -1,1 +1,0 @@
-- `farmslot recipe view` prints each screenshot's intent, pass or fail, step number and duration below the image, and hides its `agent-previews` copy.

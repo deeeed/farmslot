@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 2.3.0 - 2027-01-01
+
+- `scripts/qa-fresh-install.sh` ignores an installed Farmslot.app when it checks that the isolated npm install resolves.
+- `sign-macos-binary.sh` adds a secure timestamp and the `io.farmslot.capture-helper` identifier when it signs with a Developer ID, so the binary can be notarized. Ad-hoc signing is unchanged.
+- `doctor` says that its window enumeration check covers listing only, not whether a listed window shows live content. Check IDs and codes are unchanged.
+- A Device Hub window with no device screen, such as a shut down simulator, reports `untrustedReason: "device_screen_not_found"` instead of `content_aspect_mismatch`.
+- macOS `record` captures at the display's full resolution, crops Simulator and Device Hub windows to the device screen, and encodes H.264 High at a higher bit rate, so small app text stays readable. `--crop window` keeps the whole window.
+- `record_start` reports `crop` and why a simulator window could not be cropped.
+
 ## 2.2.0 - 2026-12-28
 
 - `doctor` reports a missing Accessibility grant as `accessibility_not_trusted` with the steps to fix it. It is a warning: only the Simulator content crop needs it.
