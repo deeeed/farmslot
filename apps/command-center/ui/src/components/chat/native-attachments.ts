@@ -209,7 +209,7 @@ export async function uploadNativeAttachment(
   };
 }
 
-function attachmentKindBadge(
+export function attachmentKindBadge(
   attachment: Pick<NativeChatAttachmentRef, 'kind' | 'mimeType'>,
 ): string {
   if (attachment.kind === 'audio') return 'AUD';

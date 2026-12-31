@@ -8,6 +8,7 @@ import type {
   NativeContextCompactionRecord,
   NativeContextCompactionRequest,
   NativeSessionArchiveReceipt,
+  NativeSessionAttachmentReadResult,
   NativeSessionAttachmentUploadResult,
   NativeSessionCreateParams,
   NativeSessionEnsureParams,
@@ -30,6 +31,7 @@ import { HostStoppedSessions, readGracefulRetireHostPid } from './manager/host-s
 import {
   cancelSessionCommand,
   interruptSession,
+  readSessionAttachment,
   respondToRequest,
   scheduleQueuedInput,
   sendSessionInput,
@@ -71,6 +73,7 @@ import {
   confirmWorkerStopped,
   transferWorker,
 } from './manager/worker-lifecycle.js';
+import type { NativeAttachmentPiece } from './attachment-read.js';
 import { type NativeAttachmentChunkPayload, NativeAttachmentStore } from './attachments.js';
 import type { NativeConversationJournal } from './conversation.js';
 import type { WorkerContinuation } from './ipc-decoders.js';
@@ -382,6 +385,14 @@ export class NativeSessionManager {
     payload: NativeAttachmentChunkPayload,
   ): NativeSessionAttachmentUploadResult | Promise<NativeSessionAttachmentUploadResult> {
     return this.whenReady(owner, id, () => uploadSessionAttachment(this.state, owner, id, payload));
+  }
+
+  readAttachment(
+    owner: string,
+    id: string,
+    piece: NativeAttachmentPiece,
+  ): NativeSessionAttachmentReadResult {
+    return readSessionAttachment(this.state, owner, id, piece);
   }
 
   send(

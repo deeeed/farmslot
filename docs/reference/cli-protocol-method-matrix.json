@@ -775,6 +775,10 @@
       "command": "farmslot chat rename <target> <name>",
       "note": "Assign or clear a friendly single-line alias on a standalone native session."
     },
+    "native.session.attachment.read": {
+      "surface": "rpc-only",
+      "note": "Read one piece of a file staged for an owned native session."
+    },
     "native.session.attachment.upload": {
       "surface": "rpc-only",
       "note": "Chunked multimodal attachment staging for an owned native session on its execution node."

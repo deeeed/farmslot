@@ -17,6 +17,7 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
     text: _text,
     textTruncated: _textTruncated,
     attachmentCount: _attachmentCount,
+    attachmentRefs: _attachmentRefs,
     leaseId: _leaseId,
     queuedAt: _queuedAt,
     usageLimited: _usageLimited,
@@ -29,8 +30,8 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
 
 /**
  * Project a stored command into a public `NativeCommandReceipt`.
- * Populates bounded `text` (up to 4 KiB UTF-8) and `attachmentCount` ONLY while the command
- * is actively queued and unsubmitted so completed, failed, or cancelled receipts carry zero bloat.
+ * Populates bounded `text` (up to 4 KiB UTF-8), `attachmentCount` and `attachmentRefs` ONLY while
+ * the command is actively queued and unsubmitted so completed, failed, or cancelled receipts carry zero bloat.
  */
 export function toPublicCommandReceipt(command: StoredCommand): NativeCommandReceipt {
   const base = toPassiveCommandReceipt(command);
@@ -42,6 +43,9 @@ export function toPublicCommandReceipt(command: StoredCommand): NativeCommandRec
     ...base,
     ...(bounded ?? {}),
     ...(attachmentCount > 0 ? { attachmentCount } : {}),
+    ...(attachmentCount > 0 && command.attachmentRefs
+      ? { attachmentRefs: command.attachmentRefs }
+      : {}),
   };
 }
 
@@ -94,4 +98,5 @@ export function releaseSpentInput(
   command.inputDigest = commandInputDigest(command.text, command.attachments);
   command.text = '';
   delete command.attachments;
+  delete command.attachmentRefs;
 }

@@ -243,6 +243,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.profile.list`                   | native           | read-only     | —                                  | —                                  | Native Profile List gateway method.                   |
 | `native.profile.remove`                 | native           | bounded-write | —                                  | —                                  | Native Profile Remove gateway method.                 |
 | `native.profile.status`                 | native           | read-only     | —                                  | —                                  | Native Profile Status gateway method.                 |
+| `native.session.attachment.read`        | native           | read-only     | —                                  | —                                  | Native Session Attachment Read gateway method.        |
 | `native.session.attachment.upload`      | native           | bounded-write | —                                  | —                                  | Native Session Attachment Upload gateway method.      |
 | `native.session.cancel`                 | native           | bounded-write | —                                  | —                                  | Native Session Cancel gateway method.                 |
 | `native.session.cardReceipts.get`       | native           | read-only     | —                                  | —                                  | Native Session CardReceipts Get gateway method.       |

@@ -17,6 +17,7 @@ import type {
   NativeConversationCursor,
   NativeConversationUpdate,
   NativeSessionArchiveReceipt,
+  NativeSessionAttachmentReadResult,
   NativeSessionAttachmentUploadResult,
   NativeSessionCreateParams,
   NativeSessionEnsureParams,
@@ -33,6 +34,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { SwitchSessionProfileTarget } from './manager/profile-switch.js';
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
+import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import {
   NATIVE_ADMISSION_METHODS,
@@ -973,6 +975,10 @@ export class NativeSessionClient {
     return this.call<NativeSessionSendResult>(
       sessionSendRequest('steer', owner, id, commandId, text, attachments),
     );
+  }
+  readAttachment(owner: string, id: string, piece: NativeAttachmentPiece) {
+    const request = { method: 'readAttachment' as const, owner, id, ...piece };
+    return this.call<NativeSessionAttachmentReadResult>(request);
   }
   uploadAttachment(owner: string, id: string, attachment: NativeAttachmentChunkPayload) {
     return this.call<NativeSessionAttachmentUploadResult>({

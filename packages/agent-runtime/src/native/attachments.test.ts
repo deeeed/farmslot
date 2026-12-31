@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -17,6 +25,7 @@ import {
   buildCodexTurnInput,
   buildPiPromptPayload,
 } from './attachment-delivery.js';
+import { readStagedAttachment } from './attachment-read.js';
 import { NativeAttachmentStore } from './attachments.js';
 import type { NativeSessionClient } from './client.js';
 import { decodeRequest } from './ipc.js';
@@ -153,6 +162,82 @@ describe('NativeAttachmentStore', () => {
     assert.throws(
       () => store.resolveForSend('sess-2', [{ attachmentId: 'att-isolated' }]),
       /missing/i,
+    );
+  });
+
+  it('reads a staged file back in pieces, to its own session and by attachment id only', () => {
+    const root = createTempRoot();
+    const store = new NativeAttachmentStore(root);
+    const bytes = Buffer.alloc(NATIVE_ATTACHMENT_CHUNK_BYTES + 128, 0x42);
+    const upload = (chunkIndex: number) => {
+      const start = chunkIndex * NATIVE_ATTACHMENT_CHUNK_BYTES;
+      return store.uploadChunk('sess-1', {
+        attachmentId: 'att-read',
+        filename: 'notes.txt',
+        mimeType: 'text/plain',
+        byteLength: bytes.byteLength,
+        chunkIndex,
+        chunkCount: 2,
+        contentBase64: bytes
+          .subarray(start, start + NATIVE_ATTACHMENT_CHUNK_BYTES)
+          .toString('base64'),
+      });
+    };
+    upload(0);
+    assert.throws(
+      () => readStagedAttachment(store, 'sess-1', { attachmentId: 'att-read', chunkIndex: 0 }),
+      /missing or expired/,
+    );
+    upload(1);
+
+    const pieces = [0, 1].map((index) =>
+      readStagedAttachment(store, 'sess-1', { attachmentId: 'att-read', chunkIndex: index }),
+    );
+    assert.deepEqual(
+      Buffer.concat(pieces.map((piece) => Buffer.from(piece.contentBase64, 'base64'))),
+      bytes,
+    );
+    const { contentBase64: _content, ...described } = pieces[1]!;
+    assert.deepEqual(described, {
+      attachmentId: 'att-read',
+      filename: 'notes.txt',
+      mimeType: 'text/plain',
+      kind: 'document',
+      byteLength: bytes.byteLength,
+      chunkIndex: 1,
+      chunkCount: 2,
+    });
+
+    for (const index of [-1, 2, 0.5, Number.NaN])
+      assert.throws(
+        () =>
+          readStagedAttachment(store, 'sess-1', { attachmentId: 'att-read', chunkIndex: index }),
+        /outside 0\.\.1/,
+      );
+    assert.throws(
+      () => readStagedAttachment(store, 'sess-2', { attachmentId: 'att-read', chunkIndex: 0 }),
+      /missing or expired/,
+    );
+    assert.throws(
+      () => readStagedAttachment(store, '../sess-1', { attachmentId: 'att-read', chunkIndex: 0 }),
+      /Invalid session ID/,
+    );
+    assert.throws(
+      () =>
+        readStagedAttachment(store, 'sess-1', { attachmentId: '../../host.json', chunkIndex: 0 }),
+      /missing or expired/,
+    );
+
+    // A link of the right size in the file's place is refused, not followed.
+    const dir = store.sessionDirectory('sess-1');
+    const stored = join(dir, readdirSync(dir).find((name) => name.endsWith('.txt'))!);
+    const outside = join(root, 'outside');
+    writeFileSync(outside, bytes);
+    rmSync(stored);
+    symlinkSync(outside, stored);
+    assert.throws(
+      () => readStagedAttachment(store, 'sess-1', { attachmentId: 'att-read', chunkIndex: 0 }),
+      { code: 'ELOOP' },
     );
   });
 

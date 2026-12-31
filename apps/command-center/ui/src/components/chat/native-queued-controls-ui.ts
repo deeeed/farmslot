@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeChatAttachmentRef, NativeSessionInfo } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
   formatNativeQueuedHeader,
@@ -39,6 +39,11 @@ export interface RenderQueuedFollowUpsStripOptions {
   onClearAll?: (items: readonly NativeQueuedFollowUp[]) => void;
   onRetry?: (commandId: string) => void;
   onDismiss?: (commandId: string) => void;
+  /** Draws the files of a message the host described; `fallback` shows until it can. */
+  renderAttachments?: (
+    attachments: readonly NativeChatAttachmentRef[],
+    fallback: TemplateResult | typeof nothing,
+  ) => TemplateResult;
 }
 
 const QUEUED_HEADER_STYLE =
@@ -176,15 +181,38 @@ function renderQueuedActionButtons(
   >`;
 }
 
+function renderAttachmentPill(item: NativeQueuedFollowUp): TemplateResult | typeof nothing {
+  const count = formatNativeQueuedAttachmentCount(item.attachmentCount);
+  return count
+    ? html`<span
+        class="queued-attachments"
+        data-testid="native-queued-attachments"
+        style=${QUEUED_ATTACHMENT_CHIP_STYLE}
+        >${count}</span
+      >`
+    : nothing;
+}
+
+/** The message's files, or undefined when an older host reported only their count. */
+function renderAttachments(
+  item: NativeQueuedFollowUp,
+  { renderAttachments: render }: Pick<RenderQueuedFollowUpsStripOptions, 'renderAttachments'>,
+): TemplateResult | undefined {
+  return item.attachments?.length
+    ? render?.(item.attachments, renderAttachmentPill(item))
+    : undefined;
+}
+
 function renderInlineQueuedEditor(
   item: NativeQueuedFollowUp,
   editState: QueuedFollowUpEditState,
   options: Pick<
     RenderQueuedFollowUpsStripOptions,
-    'onEditDraftChange' | 'onEditSave' | 'onEditCancel'
+    'onEditDraftChange' | 'onEditSave' | 'onEditCancel' | 'renderAttachments'
   >,
 ): TemplateResult {
-  const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
+  const attachmentPill = renderAttachmentPill(item);
+  const files = renderAttachments(item, options);
   const originChip = !item.isLocal
     ? html`<span
         class="queued-origin"
@@ -201,16 +229,9 @@ function renderInlineQueuedEditor(
     <div style=${QUEUED_EDIT_FORM_STYLE}>
       <div style="display:flex;align-items:center;gap:6px;">
         <span class="queued-badge">Editing</span>
-        ${originChip}
-        ${attachmentPill
-          ? html`<span
-              class="queued-attachments"
-              data-testid="native-queued-attachments"
-              style=${QUEUED_ATTACHMENT_CHIP_STYLE}
-              >${attachmentPill}</span
-            >`
-          : nothing}
+        ${originChip} ${files ? nothing : attachmentPill}
       </div>
+      ${files}
       <textarea
         class="queued-edit-input"
         data-testid="native-queued-edit-input"
@@ -288,7 +309,8 @@ function renderQueuedFollowUpItem(
   }
   const controlsDisabled = disabled || Boolean(steeringAll) || Boolean(editState?.saving);
   const preview = summarizeNativeQueuedFollowUp(item);
-  const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
+  const attachmentPill = renderAttachmentPill(item);
+  const files = renderAttachments(item, options);
   const hasFullText = Boolean(item.text?.trim());
   const originChip = !item.isLocal
     ? html`<span
@@ -305,43 +327,38 @@ function renderQueuedFollowUpItem(
       data-testid="native-queued-item"
       style="align-items:flex-start;"
     >
-      <details
-        class="queued-details"
-        data-testid="native-queued-details"
-        style="flex:1;min-width:0;margin:0;padding:0;border:0;"
-      >
-        <summary style=${QUEUED_SUMMARY_STYLE} title="Click to inspect full queued prompt">
-          ${originChip}
-          <span class="queued-preview">${preview}</span>
-          ${attachmentPill
-            ? html`<span
-                class="queued-attachments"
-                data-testid="native-queued-attachments"
-                style=${QUEUED_ATTACHMENT_CHIP_STYLE}
-                >${attachmentPill}</span
-              >`
-            : nothing}
-          ${renderQueuedRowStatus(item)}
-        </summary>
-        <pre class="queued-body" data-testid="native-queued-full-text" style=${QUEUED_BODY_STYLE}>
-${item.text}</pre
+      <div style="flex:1;min-width:0;">
+        <details
+          class="queued-details"
+          data-testid="native-queued-details"
+          style="margin:0;padding:0;border:0;"
         >
-        ${item.textTruncated
-          ? html`<div
-              class="queued-truncated"
-              data-testid="native-queued-truncated"
-              style=${QUEUED_TRUNCATED_STYLE}
-            >
-              ${formatNativeQueuedTruncatedNotice()}
-            </div>`
-          : nothing}
-      </details>
+          <summary style=${QUEUED_SUMMARY_STYLE} title="Click to inspect full queued prompt">
+            ${originChip}
+            <span class="queued-preview">${preview}</span>
+            ${files ? nothing : attachmentPill} ${renderQueuedRowStatus(item)}
+          </summary>
+          <pre class="queued-body" data-testid="native-queued-full-text" style=${QUEUED_BODY_STYLE}>
+${item.text}</pre
+          >
+          ${item.textTruncated
+            ? html`<div
+                class="queued-truncated"
+                data-testid="native-queued-truncated"
+                style=${QUEUED_TRUNCATED_STYLE}
+              >
+                ${formatNativeQueuedTruncatedNotice()}
+              </div>`
+            : nothing}
+        </details>
+        ${files}
+      </div>
       ${renderQueuedActionButtons(item, controlsDisabled, onCancel, onSteer, onEditStart)}
     </div>`;
   }
 
   return html`<div class="queued-item" data-testid="native-queued-item">
-    ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing}
+    ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing} ${files}
     <span
       class="queued-preview"
       title=${!item.isLocal && item.attachmentCount === 0 ? NATIVE_QUEUED_LEGACY_HINT : nothing}

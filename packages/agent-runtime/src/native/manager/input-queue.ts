@@ -2,11 +2,13 @@ import {
   type NativeChatAttachmentInput,
   type NativeCommandReceipt,
   nativeMultimodalCapabilities,
+  type NativeSessionAttachmentReadResult,
   type NativeSessionAttachmentUploadResult,
   type NativeSessionResponse,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 
+import { type NativeAttachmentPiece, readStagedAttachment } from '../attachment-read.js';
 import {
   type NativeAttachmentChunkPayload,
   toPublicAttachmentRefs,
@@ -81,6 +83,28 @@ export function resolveTurnAttachments(
   return resolved;
 }
 
+/** A queued command's attachments: the input as sent, and what each one is for its receipt. */
+export function queuedAttachments(
+  inputs?: NativeChatAttachmentInput[],
+  resolved?: NativeAdapterAttachment[],
+): Pick<StoredCommand, 'attachments' | 'attachmentRefs'> {
+  const refs = toPublicAttachmentRefs(resolved)?.map(({ sha256: _sha256, ...ref }) => ref);
+  return {
+    ...(inputs ? { attachments: inputs } : {}),
+    ...(refs ? { attachmentRefs: refs } : {}),
+  };
+}
+
+/** One piece of a file the owner's session still holds staged. */
+export function readSessionAttachment(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  piece: NativeAttachmentPiece,
+): NativeSessionAttachmentReadResult {
+  return readStagedAttachment(state.attachments, ownedRecord(state, owner, id).info.id, piece);
+}
+
 export function assertCompactionReady(record: SessionRecord): void {
   if (
     record.compacting ||
@@ -130,7 +154,7 @@ export async function sendSessionInput(
   ) {
     const queued: StoredCommand = {
       text,
-      ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+      ...queuedAttachments(normalizedAttachments, resolvedAttachments),
       commandId,
       generation: record.info.generation,
       state: 'pending',

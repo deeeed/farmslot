@@ -192,6 +192,7 @@ export const Methods = {
   NATIVE_SESSION_WORKSPACE_DIFF: 'native.session.workspace.diff',
   NATIVE_SESSION_WORKSPACE_RESOLVE: 'native.session.workspace.resolve',
   NATIVE_SESSION_TURN_DIFF: 'native.session.turn.diff',
+  NATIVE_SESSION_ATTACHMENT_READ: 'native.session.attachment.read',
   NATIVE_SESSION_SUBAGENT_READ: 'native.session.subagent.read',
   NATIVE_SESSION_WORK_READ: 'native.session.work.read',
   WORKER_SESSION_HISTORY_GET: 'worker.session.history.get', // read-only transcript projection

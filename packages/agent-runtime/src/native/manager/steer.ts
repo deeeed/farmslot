@@ -13,6 +13,7 @@ import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { appendSessionEvent } from './events.js';
 import {
   assertCompactionReady,
+  queuedAttachments,
   resolveTurnAttachments,
   scheduleQueuedInput,
   sendSessionInput,
@@ -28,10 +29,11 @@ async function steerViaInterrupt(
   commandId: string,
   text: string,
   normalizedAttachments?: NativeChatAttachmentInput[],
+  resolvedAttachments?: NativeAdapterAttachment[],
 ): Promise<NativeSessionSendResult> {
   const queued: StoredCommand = {
     text,
-    ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+    ...queuedAttachments(normalizedAttachments, resolvedAttachments),
     commandId,
     generation: record.info.generation,
     state: 'pending',
@@ -178,7 +180,14 @@ export async function steerSessionInput(
   assertCompactionReady(record);
   const resolvedAttachments = resolveTurnAttachments(state, record, normalizedAttachments);
   if (interruptSteer)
-    return steerViaInterrupt(state, record, commandId, text, normalizedAttachments);
+    return steerViaInterrupt(
+      state,
+      record,
+      commandId,
+      text,
+      normalizedAttachments,
+      resolvedAttachments,
+    );
   // Only an incoming direct steer can keep a turn open indefinitely. Explicit queue
   // drains call this without a callback so their command-ID snapshot stays authoritative.
   if (drainQueued) {

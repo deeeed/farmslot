@@ -1,7 +1,7 @@
 import type { Methods } from '@farmslot/protocol';
 
 /**
- * Commands, live subagent tails, chapter titles and the session watch list (gateway read
+ * Commands, live subagent tails, queued file bytes, chapter titles and the session watch list (gateway read
  * exceptions) a native view sends; other reads use the resource cache.
  */
 export type NativeSessionCommand =
@@ -13,6 +13,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_SET_MODEL
   | typeof Methods.NATIVE_SESSION_RESTORE_FILES
   | typeof Methods.NATIVE_SESSION_RENAME
+  | typeof Methods.NATIVE_SESSION_ATTACHMENT_READ
   | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
   | typeof Methods.NATIVE_SESSION_SEND
   | typeof Methods.NATIVE_SESSION_RESPOND

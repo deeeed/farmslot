@@ -91,6 +91,7 @@ const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
   },
   {
     needed: (method, params) =>
+      method === Methods.NATIVE_SESSION_ATTACHMENT_READ ||
       method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD ||
       method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
       (Array.isArray(params.attachments) && params.attachments.length > 0),

@@ -21,6 +21,7 @@ export const nativeOwnerMethods = new Set([
   'native.session.setModel',
   'native.session.restoreFiles',
   'native.session.rename',
+  'native.session.attachment.read',
   'native.session.attachment.upload',
   'native.session.send',
   'native.session.respond',
