@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   resultDecisionActionReady,
@@ -8,6 +8,8 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { baseStyles, colors, fonts, radii, spacing } from '../lib/theme';
+
+import { VoiceTextInput } from './VoiceTextInput';
 
 /**
  * A run held `needs-decision` (ADR-065 Amendment 7): why it stopped, its findings or
@@ -23,9 +25,11 @@ export function ResultDecisionPanel({
   disabled?: boolean;
   onAction: (actionId: ResultDecisionActionView['id'], reason: string) => void;
 }) {
-  const [reason, setReason] = useState('');
+  // Kept with its decision: another decision starts empty, without an effect that would also
+  // clear what a finished recording has just put in.
+  const [draft, setDraft] = useState({ decisionId: view.decisionId, reason: '' });
+  const reason = draft.decisionId === view.decisionId ? draft.reason : '';
   const [showDetail, setShowDetail] = useState(true);
-  useEffect(() => setReason(''), [view.decisionId]);
   return (
     <View testID="companion-result-decision">
       <Text style={styles.reason}>{view.reason}</Text>
@@ -61,13 +65,13 @@ export function ResultDecisionPanel({
             style={styles.action}
           >
             {action.available && action.requiresReason ? (
-              <TextInput
+              <VoiceTextInput
+                voiceField={`result:${view.decisionId}:reason`}
                 testID="companion-result-accept-reason"
                 accessibilityLabel="Why accept this result"
                 placeholder="Why accept this result"
-                placeholderTextColor={colors.textMuted}
                 value={reason}
-                onChangeText={setReason}
+                onChangeText={(text) => setDraft({ decisionId: view.decisionId, reason: text })}
                 multiline
                 style={styles.input}
               />

@@ -1,9 +1,10 @@
 import { useMemo, useRef } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { LegacyScrollView } from 'react-native-gesture-handler';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useViewToggle } from '../../components/view-state';
+import { VoiceTextInput } from '../../components/VoiceTextInput';
 import { colors } from '../../lib/theme';
 import { visualReviewSurfaceLinks } from '../../lib/visual-review';
 
@@ -183,21 +184,14 @@ function ReadyVisualReview({
         onUpdate={actions.updateAnnotation}
         onMove={actions.moveAnnotation}
         onRemove={actions.removeAnnotation}
+        voiceScope={`visual-review:${state.targetRunId}`}
       />
-      <View style={styles.card}>
-        <Text style={styles.eyebrow}>Overall note for {links.surface.title}</Text>
-        <TextInput
-          testID="visual-review-surface-note"
-          style={styles.input}
-          multiline
-          returnKeyType="done"
-          submitBehavior="blurAndSubmit"
-          placeholder="Feedback that applies to the whole screen…"
-          placeholderTextColor={colors.textMuted}
-          value={draft.surfaceNotes[surfaceId] ?? ''}
-          onChangeText={actions.setSurfaceNote}
-        />
-      </View>
+      <SurfaceNote
+        title={links.surface.title}
+        voiceField={`visual-review:${state.targetRunId}:${surfaceId}`}
+        value={draft.surfaceNotes[surfaceId] ?? ''}
+        onChange={actions.setSurfaceNote}
+      />
       <FeedbackDelivery
         delivery={state.delivery}
         targetRunId={state.targetRunId}
@@ -209,5 +203,34 @@ function ReadyVisualReview({
         commandsReady={commandsReady}
       />
     </LegacyScrollView>
+  );
+}
+
+function SurfaceNote({
+  title,
+  voiceField,
+  value,
+  onChange,
+}: {
+  title: string;
+  voiceField: string;
+  value: string;
+  onChange: (body: string) => void;
+}) {
+  return (
+    <View style={styles.card}>
+      <Text style={styles.eyebrow}>Overall note for {title}</Text>
+      <VoiceTextInput
+        voiceField={voiceField}
+        testID="visual-review-surface-note"
+        style={styles.input}
+        multiline
+        returnKeyType="done"
+        submitBehavior="blurAndSubmit"
+        placeholder="Feedback that applies to the whole screen…"
+        value={value}
+        onChangeText={onChange}
+      />
+    </View>
   );
 }

@@ -1,10 +1,11 @@
-import { Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
 
 import { publicationGateColors } from '@farmslot/theme';
 
 import { fonts, radii, spacing } from '../lib/theme';
 
 import { BottomSheet, BottomSheetScrollView } from './BottomSheet';
+import { ReviewVoiceInput } from './ReviewVoiceInput';
 
 /** A gate action that needs a written reason: title, why, the reason, confirm and cancel. */
 export interface ReasonSheetProps {
@@ -20,6 +21,10 @@ export interface ReasonSheetProps {
   busy?: boolean;
   /** Prefix of the sheet's test ids: `<id>-reason`, `<id>-confirm`, `<id>-cancel`. */
   testID: string;
+  /** Names what the reason is about, so a recording for it is kept while the sheet is closed. */
+  voiceField?: string;
+  /** Or what it is about on the run its screen shows, see `ReviewVoiceInput`. */
+  about?: string;
   onChange: (value: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -50,7 +55,9 @@ export function ReasonSheet(props: ReasonSheetProps) {
         <Text style={[styles.title, { color: palette.text }]}>{props.title}</Text>
         <Text style={{ color: palette.secondary }}>{props.hint}</Text>
         <Text style={[styles.label, { color: palette.text }]}>{props.label}</Text>
-        <TextInput
+        <ReviewVoiceInput
+          about={props.about}
+          voiceField={props.voiceField}
           testID={`${props.testID}-reason`}
           accessibilityLabel={props.label}
           multiline

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { ActiveMic } from './active-mic';
 import type { DictationRecordingConfig } from './device-dictation-config';
 import type { GatewayCompressedRecordingConfig } from './gateway-voice-dictation';
 import {
@@ -84,6 +85,7 @@ function createHarness(overrides?: {
   };
 
   const deps: LocalVoiceDictationSessionDeps = {
+    mic: new ActiveMic(),
     getRecorder: () => recorder,
     getRuntimeState: async () => ({ available: true, message: 'Ready' }),
     resolveSelectedModelId: async (current) => current,

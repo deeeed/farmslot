@@ -3,6 +3,7 @@ import React, { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useViewToggle } from '../../components/view-state';
+import { VoiceTextInput } from '../../components/VoiceTextInput';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 export function PlanningSection({
@@ -46,6 +47,7 @@ export function PlanningField({
   keyboardType,
   editable = true,
   testID,
+  voice,
 }: {
   label: string;
   value: string;
@@ -55,24 +57,28 @@ export function PlanningField({
   keyboardType?: 'default' | 'numeric' | 'url';
   editable?: boolean;
   testID?: string;
+  /** Set for prose, to dictate into it. `field` names it: see `VoiceTextInput`. */
+  voice?: { field: string | undefined };
 }) {
+  const input = {
+    testID,
+    style: [styles.input, multiline && styles.multiline],
+    value,
+    onChangeText,
+    placeholder,
+    placeholderTextColor: colors.textMuted,
+    multiline,
+    textAlignVertical: multiline ? 'top' : 'center',
+    keyboardType,
+    autoCapitalize: 'none',
+    autoCorrect: false,
+    editable,
+    accessibilityLabel: label,
+  } as const;
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
-        testID={testID}
-        style={[styles.input, multiline && styles.multiline]}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
-        multiline={multiline}
-        textAlignVertical={multiline ? 'top' : 'center'}
-        keyboardType={keyboardType}
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={editable}
-      />
+      {voice ? <VoiceTextInput voiceField={voice.field} {...input} /> : <TextInput {...input} />}
     </View>
   );
 }

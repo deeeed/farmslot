@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import type { useNativeSessionSetup } from '../use-native-session-setup';
@@ -65,8 +66,9 @@ export function NativeSessionSetup({
   return (
     <View testID="companion-native-setup" style={styles.card}>
       <Text style={styles.heading}>What would you like to work on?</Text>
-      <TextInput
+      <VoiceTextInput
         testID="companion-native-prompt"
+        accessibilityLabel="First message"
         style={[styles.input, { minHeight: 160, textAlignVertical: 'top' }]}
         multiline
         value={prompt}

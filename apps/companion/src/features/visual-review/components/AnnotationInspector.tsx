@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import type { VisualReviewAnnotation } from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import { VISUAL_REVIEW_PALETTE } from '../../../lib/visual-review';
 import { visualReviewStyles as styles } from '../styles/visual-review.styles';
+
+import { AnnotationComment } from './AnnotationComment';
 
 /** Nudge step in normalized image units; drags cover large moves. */
 const NUDGE = 0.02;
@@ -25,6 +27,7 @@ export function AnnotationInspector({
   onRemove,
   editable = true,
   noteAccessory,
+  voiceScope,
 }: {
   annotations: VisualReviewAnnotation[];
   selectedAnnotationId: string | null;
@@ -36,6 +39,8 @@ export function AnnotationInspector({
   editable?: boolean;
   /** Optional accessory (e.g. voice dictation control) rendered beneath the comment input. */
   noteAccessory?: ReactNode;
+  /** Dictates comments into the input itself. Left out where `noteAccessory` does it. */
+  voiceScope?: string;
 }) {
   const selectedIndex = annotations.findIndex(({ id }) => id === selectedAnnotationId);
   const selected = annotations[selectedIndex];
@@ -67,19 +72,11 @@ export function AnnotationInspector({
             Editing {selected.shape} {selectedIndex + 1} · x {Math.round(selected.x * 100)}% · y{' '}
             {Math.round(selected.y * 100)}%
           </Text>
-          <TextInput
-            testID="visual-review-annotation-body"
-            style={styles.input}
+          <AnnotationComment
+            body={selected.body}
             editable={editable}
-            multiline
-            returnKeyType="done"
-            submitBehavior="blurAndSubmit"
-            placeholder="What should change here?"
-            placeholderTextColor={colors.textMuted}
-            value={selected.body}
-            onChangeText={(body) => {
-              if (editable) onUpdate(selected.id, { body });
-            }}
+            voiceField={voiceScope && `${voiceScope}:${selected.id}`}
+            onChange={(body) => onUpdate(selected.id, { body })}
           />
           {noteAccessory}
           <View style={styles.row}>
