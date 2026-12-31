@@ -78,7 +78,7 @@
     "@shopify/flash-list": "2.3.2",
     "@shopify/react-native-skia": "2.14.0",
     "@siteed/audio-studio": "4.0.1",
-    "@siteed/audio-ui": "1.1.3",
+    "@siteed/audio-ui": "1.2.0",
     "@siteed/sherpa-onnx.rn": "2.0.2",
     "@siteed/tinyasr.rn": "0.1.0",
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights",

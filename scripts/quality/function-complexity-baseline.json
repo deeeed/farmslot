@@ -1038,8 +1038,8 @@
       "complexity": 27
     },
     "apps/companion/src/features/native-conversation/components/NativeVoiceDictationBar.tsx::NativeVoiceDictationBar": {
-      "lines": 224,
-      "complexity": 24
+      "lines": 185,
+      "complexity": 22
     },
     "apps/companion/src/features/native-conversation/local-voice-dictation-session.ts::createLocalVoiceDictationSession": {
       "lines": 634,
