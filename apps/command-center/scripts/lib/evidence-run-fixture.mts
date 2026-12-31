@@ -35,6 +35,8 @@ export interface Shot {
   capture?: { ac: string; role: 'before' | 'after'; sourceCommit: string };
   /** What the step shows. With it, the manifest records the step's HUD facts for the screenshot. */
   intent?: string;
+  /** The criterion this still is evidence for, in its review. */
+  attachedTo?: string;
 }
 
 /** One checked recipe execution on disk, optionally retaining a baseline for comparison. */
@@ -68,7 +70,11 @@ export async function writePackage(
     ...shots.map((shot, index) => ({
       id: `shot-${index + 1}`,
       shot,
-      node: { action: 'screenshot', intent: shot.intent ?? `Capture ${path.basename(shot.file)}` },
+      node: {
+        action: shot.attachedTo ? 'index_artifacts' : 'screenshot',
+        intent: shot.intent ?? `Capture ${path.basename(shot.file)}`,
+        ...(shot.attachedTo ? { proves: [shot.attachedTo] } : {}),
+      },
     })),
     { id: 'done', node: { action: 'end', status } },
   ];
@@ -121,7 +127,9 @@ export async function writePackage(
         declarations,
         nodes: new Map(Object.entries(workflowNodes)),
         trace,
-        artifacts: [],
+        artifacts: steps.flatMap(({ id, shot }) =>
+          shot?.attachedTo ? [{ path: shot.file, type: 'screenshot', nodeId: id }] : [],
+        ),
         segments: [],
         timelines: new Map(),
       }),
@@ -160,6 +168,7 @@ export async function writePackage(
                   path: shot.file,
                   type: 'screenshot',
                   label: path.basename(shot.file, '.png'),
+                  ...(shot.attachedTo ? { nodeId: id } : {}),
                   ...(shot.intent
                     ? {
                         hud: {

@@ -40,6 +40,7 @@ import { createRunRecipeHostEntry, type RecipeHostEntry } from '../recipe/recipe
 import { recipeReplaySlot } from '../recipe/recipe-rerun-model.js';
 import { replayedRecipeRunId, selectedRecipeRun } from '../shared/recipe-run-selection-model.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
+import type { CaptionSource } from '../shared/screenshot-caption.js';
 import { StoredTextFile } from '../shared/stored-text-file.js';
 import { isVisualRecipeArtifact } from '../workspace/recipe-artifact-kind.js';
 import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
@@ -61,6 +62,7 @@ import {
   renderRecipeSummary,
 } from './run-recipe-evidence-renderers.js';
 import { runRecipeEvidenceStyles } from './run-recipe-evidence-styles.js';
+import { attemptScreenshotCaptions } from './run-screenshot-captions.js';
 
 /** One attempt as the address picks it, with the files and recipe it shows. */
 export interface ShownRecipe {
@@ -86,6 +88,8 @@ export class RunRecipeEvidence extends LitElement {
 
   @property({ attribute: false }) run!: Run;
   @property({ attribute: false }) slots: readonly SlotStatus[] = [];
+  /** Titles the run's screenshots, by its own file paths. */
+  @property({ attribute: false }) captions: CaptionSource | null = null;
   @property({ type: Boolean }) actionsBlocked = false;
   /** Throws when the run on screen is not current; read when a replay starts. */
   @property({ attribute: false, hasChanged: () => false }) requireCurrentRun?: () => void;
@@ -306,6 +310,7 @@ export class RunRecipeEvidence extends LitElement {
       this.select({ ...selection, ...patch });
     return html`<media-lightbox
       .items=${items}
+      .captions=${attemptScreenshotCaptions(this.captions, shown.attempt)}
       .pairs=${pairs}
       .open=${selection.viewerOpen && index >= 0}
       .selectedIndex=${Math.max(index, 0)}

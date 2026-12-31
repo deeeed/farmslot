@@ -5,11 +5,14 @@ import { type ScreenshotCaption, withoutAgentPreviews } from '@farmslot/adapter-
 import { gatewayMediaSrc, gatewayVideoSrc } from './gateway-media-src.js';
 import { mediaLightboxFileType, mediaLightboxFileTypeBadge } from './media-lightbox-model.js';
 import type { LightboxItem, LightboxPair } from './media-lightbox-types.js';
-import { captionFor, renderScreenshotBar } from './screenshot-caption.js';
+import { captionFor, type CaptionSource, renderScreenshotBar } from './screenshot-caption.js';
 
-export function lightboxScreenshotCaption(item: LightboxItem): ScreenshotCaption | null {
+export function lightboxScreenshotCaption(
+  item: LightboxItem,
+  captions: CaptionSource | null = null,
+): ScreenshotCaption | null {
   if (mediaLightboxFileType(item) !== 'image') return null;
-  return item.screenshot ?? captionFor(item.path, item.evidenceModel);
+  return captionFor(item.path, item.evidenceModel ?? captions);
 }
 
 /** Every item but the agent copies of screenshots listed here; the open one always shows. */
@@ -19,12 +22,16 @@ export function lightboxShownIndices(items: readonly LightboxItem[], selected: n
 }
 
 /** Both sides of an image comparison, below it. */
-export function renderPairScreenshotBars({ before, after, kind }: LightboxPair) {
-  const captions = [lightboxScreenshotCaption(before), lightboxScreenshotCaption(after)];
-  if (kind !== 'image' || !captions.some(Boolean)) return nothing;
+export function renderPairScreenshotBars(
+  { before, after, kind }: LightboxPair,
+  captions: CaptionSource | null,
+) {
+  if (kind !== 'image') return nothing;
+  const sides = [before, after].map((item) => lightboxScreenshotCaption(item, captions));
+  if (!sides.some(Boolean)) return nothing;
   return html`<div class="shot-bars">
-    ${renderScreenshotBar(captions[0] ?? null, 'Before')}${renderScreenshotBar(
-      captions[1] ?? null,
+    ${renderScreenshotBar(sides[0] ?? null, 'Before')}${renderScreenshotBar(
+      sides[1] ?? null,
       'After',
     )}
   </div>`;
@@ -34,17 +41,18 @@ export function renderLightboxFilmstrip(
   items: readonly LightboxItem[],
   visible: readonly number[],
   selectedIdx: number,
+  captions: CaptionSource | null,
   navigate: (index: number) => void,
 ) {
   return html`
     <div class="ml-filmstrip">
-      ${visible.map((i) => {
+      ${visible.map((i, position) => {
         const candidate = items[i]!;
         return html`
           <button
             class="ml-film-item ${i === selectedIdx ? 'selected' : ''}"
             @click=${() => navigate(i)}
-            title=${lightboxScreenshotCaption(candidate)?.title ?? candidate.path}
+            title=${lightboxScreenshotCaption(candidate, captions)?.title ?? candidate.path}
           >
             ${mediaLightboxFileType(candidate) === 'image'
               ? html`<div class="ml-film-thumb-wrap">
@@ -92,7 +100,7 @@ export function renderLightboxFilmstrip(
                           >${mediaLightboxFileTypeBadge(mediaLightboxFileType(candidate))}</span
                         >
                       </div>`}
-            <span class="ml-film-idx">${i + 1}</span>
+            <span class="ml-film-idx">${position + 1}</span>
           </button>
         `;
       })}

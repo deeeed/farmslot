@@ -125,3 +125,22 @@ test('unlinked media shows as thumbnails, with the rest behind the Unassigned fi
   assert.ok(bound.unassigned.length > 0);
   assert.doesNotMatch(litText(renderComparisonPreview(comparison(bound))), /fallback-media/);
 });
+
+test('stills say which step they show, and an agent copy of a listed still is left out', () => {
+  const shot = 'artifacts/005-fail-see-the-total.png';
+  const model = createEvidenceReviewModel({
+    criteria: [{ id: 'AC-1', text: 'It fits.' }],
+    artifacts: [shot, 'artifacts/agent-previews/005-fail-see-the-total.webp'].map((path) => ({
+      path,
+      purpose: 'screenshot',
+    })),
+  });
+  const loose = litText(renderComparisonPreview(comparison(model)));
+  assert.equal(count(loose, /data-fallback-media=/g), 1);
+  assert.match(loose, /See the total<.*✗ Step 5/s);
+
+  const after = image(shot);
+  const row = { ...model.comparisonView.rows[0]!, after: [after], selectedAfter: after };
+  const bound = litText(renderComparisonRow(comparison(model), row, undefined));
+  assert.match(bound, /See the total<.*✗ Step 5/s);
+});

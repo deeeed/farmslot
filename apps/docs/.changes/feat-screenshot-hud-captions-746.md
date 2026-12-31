@@ -1,0 +1,1 @@
+- Describe the `hud` block that screenshot entries of `artifact-manifest.json` may carry, and the generated filename viewers fall back to.

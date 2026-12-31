@@ -8,6 +8,7 @@ import { pickRecipeEvidence, readRecipeEvidence } from '../../recipe/recipe-evid
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 import { runDetailPanelOpen, toggleRunDetailPanel } from '../run-detail-panels.js';
 import { runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
+import { runScreenshotCaptions } from '../run-screenshot-captions.js';
 import { collectRunEvidenceArtifacts } from '../run-utils.js';
 import { renderRunVisualProof, type RunDetailVisual } from '../run-visual-proof.js';
 
@@ -104,7 +105,7 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
       host.requestUpdate();
     },
     url: urlOf,
-    model: host.evidenceModel,
+    captions: runScreenshotCaptions(host.evidenceModel, host._recordedEvidence),
     open,
     openPair: (pair, visual) => openPair(host, pair, visual, () => open(visual)),
   });

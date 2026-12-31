@@ -44,17 +44,16 @@ export function visualEvidenceFor(
   const key = [...inputs, host._recipeRuns, host._evidenceGroupId, model, chosenPairs(model)];
   const held = selected.get(host);
   if (held && key.every((value, index) => value === held.inputs[index])) return held.evidence;
-  const evidence = selectRunVisualEvidence({
-    runArtifacts: withoutAgentPreviews(artifacts(), ({ path }) => path),
-    recipeRuns: host._recipeRuns.map((group) => ({
-      ...group,
-      artifactManifest:
-        group.artifactManifest && withoutAgentPreviews(group.artifactManifest, ({ path }) => path),
-    })),
+  const all = selectRunVisualEvidence({
+    runArtifacts: artifacts(),
+    recipeRuns: host._recipeRuns,
     selectedRecipeRunId: host._evidenceGroupId,
     model,
     snapshotOnly,
   });
+  // Only after availability is settled: a preview stands in for a screenshot the run lost.
+  const visuals = withoutAgentPreviews(all.visuals, (visual) => visual.key);
+  const evidence = { ...all, visuals, screenshotCount: visuals.length - all.videoCount };
   selected.set(host, { inputs: key, evidence });
   return evidence;
 }

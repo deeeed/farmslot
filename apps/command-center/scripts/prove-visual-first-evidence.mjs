@@ -2,7 +2,7 @@
 // render above cost, metadata and the pipeline although 140+ documents sort before them; a still
 // and a recording open in the lightbox, a pair in its criterion's review; a run without captures
 // says so on one line. Each screenshot is titled by its recorded step, or by its generated name,
-// below the image; its agent preview copy is not shown again.
+// below the image, in Compare by AC and in the criterion's review; its agent preview copy is not shown again.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-visual-first-evidence.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
@@ -26,6 +26,9 @@ const STATE = `const top=e=>e?Math.round(e.getBoundingClientRect().top):null;
       clear:all.filter(i=>shown(i)&&i.closest('.ml-stage,.ml-cmp-stage')&&i.tagName==='IMG')
         .every(i=>i.closest('.ml-stage,.ml-cmp-stage').getBoundingClientRect().bottom<=e.getBoundingClientRect().top+1),
       visible:e.getBoundingClientRect().bottom<=innerHeight&&e.getBoundingClientRect().right<=innerWidth+1})),
+    compared:all.filter(e=>shown(e)&&e.closest('.ws-ac-media')&&e.dataset.testid==='screenshot-caption')
+      .map(e=>({ac:e.closest('[data-ac]')?.dataset.ac,text:e.innerText.replace(/\\s+/g,' ').trim()})),
+    stills:all.filter(e=>shown(e)&&e.matches('.still.captioned')).map(e=>e.innerText.replace(/\\s+/g,' ').trim()),
     film:all.filter(e=>shown(e)&&e.matches('.ml-film-item')).map(e=>e.title),
     review:text(id('evidence-review-criterion'))};`;
 
@@ -41,6 +44,18 @@ function belowImage({ bars, film }) {
     JSON.stringify(bars),
   );
   assert.ok(!film.some((title) => title.includes('agent-previews/')), JSON.stringify(film));
+}
+/** Each side of a pair says which step it shows. */
+function comparedCaptions({ compared }) {
+  for (const ac of [1, 2])
+    for (const side of ['before', 'after'])
+      assert.ok(
+        compared.some(
+          (row) =>
+            row.ac === `AC-${ac}` && row.text.startsWith(`Show criterion ${ac} ${side} the fix ✓`),
+        ),
+        JSON.stringify(compared),
+      );
 }
 const tile = (match) => `ids('run-visual').find(e=>${match})`;
 
@@ -65,6 +80,10 @@ async function prove({ page, drive, runs }) {
   assert.match(label('011-fail-'), /Show the swap quote ✗ Step 11/);
   assert.equal(label('screen-2.png'), 'screen-2.png');
   await shot('visual-first-1440');
+  const compare = await reach((s) => s.compared.length >= 4, 'the captions in Compare by AC');
+  comparedCaptions(compare);
+  await drive.read(`all.find(e=>e.dataset?.ac==='AC-1').scrollIntoView({block:'center'});`);
+  await shot('compare-by-ac-1440');
   log('1440x900');
 
   await click(tile(`e.dataset.path.endsWith('screen-1.png')`));
@@ -95,6 +114,10 @@ async function prove({ page, drive, runs }) {
     'the pair in its review',
   );
   await shot('pair-review');
+  await open({ page }, `${address}?review=AC-2`);
+  const reviewed = await reach((s) => s.stills.length > 0, 'the titled stills of the criterion');
+  assert.match(reviewed.stills[0], /^Enter a valid amount ✓ Step 8\/12 · 1\.2 s · shot-5$/);
+  await shot('criterion-stills');
   log('viewers');
 
   await resize(page, 390, 844, true);
@@ -104,6 +127,9 @@ async function prove({ page, drive, runs }) {
   assert.ok(narrow.tiles.every(({ inside }) => inside));
   await drive.read(`id('run-visual-proof').scrollIntoView({block:'start'});`);
   await shot('visual-first-390');
+  comparedCaptions(await reach((s) => s.compared.length >= 4, 'the captions at 390'));
+  await drive.read(`all.find(e=>e.dataset?.ac==='AC-1').scrollIntoView({block:'start'});`);
+  await shot('compare-by-ac-390');
 
   await click(tile(`e.dataset.path.endsWith('screen-1.png')`));
   belowImage(

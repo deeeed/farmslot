@@ -89,7 +89,7 @@ export function renderReadySelectedRecipeRunArtifacts(ctx: ReadySelectedRecipeRu
             </div>
             ${renderWorkspaceEvidencePreview({
               title: sectionLabel,
-              model: ctx.evidenceModel,
+              captions: ctx.evidenceModel,
               hideHeader: true,
               subtitle: 'Local screenshot/video artifacts exactly as the gate will use them.',
               totalCount: displayArtifacts.length,

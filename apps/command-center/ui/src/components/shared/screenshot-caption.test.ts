@@ -4,7 +4,12 @@ import test from 'node:test';
 import { litText } from '../../testing/lit-text.js';
 import { dedupeWorkspaceEvidenceArtifacts } from '../workspace/workspace-evidence-preview.js';
 
-import { lightboxScreenshotCaption, lightboxShownIndices } from './media-lightbox-filmstrip.js';
+import { renderReviewerStill } from './evidence-reviewer-stills.js';
+import {
+  lightboxScreenshotCaption,
+  lightboxShownIndices,
+  renderLightboxFilmstrip,
+} from './media-lightbox-filmstrip.js';
 import type { LightboxItem } from './media-lightbox-types.js';
 import { captionStatusText, renderScreenshotBar } from './screenshot-caption.js';
 
@@ -17,9 +22,8 @@ const item = (path: string, more: Partial<LightboxItem> = {}): LightboxItem => (
 
 test('recorded facts title a screenshot; a generated name is the fallback; other names have none', () => {
   const recorded = { title: 'See the total', ok: false, stepIndex: 5, stepTotal: 12, nodeId: 'ac' };
-  const bar = litText(
-    renderScreenshotBar(lightboxScreenshotCaption(item('mine.png', { screenshot: recorded }))),
-  );
+  const captions = { screenshotCaption: () => recorded };
+  const bar = litText(renderScreenshotBar(lightboxScreenshotCaption(item('mine.png'), captions)));
   assert.match(bar, /Fail.*See the total.*Step 5\/12 · ac/s);
   const named = lightboxScreenshotCaption(item('005-pass-see-the-total.png'));
   assert.ok(named);
@@ -44,4 +48,23 @@ test('the strip hides an agent copy of a listed screenshot unless it is the open
     dedupeWorkspaceEvidenceArtifacts(items).map(({ path }) => path),
     ['s/a.png', 's/agent-previews/alone.webp'],
   );
+});
+
+test('an agent copy stays listed when the run no longer has its screenshot', () => {
+  const lost = { path: 's/a.png', purpose: 'screenshot', availability: 'pruned' as const };
+  const copy = { path: 's/agent-previews/a.webp', purpose: 'screenshot' };
+  assert.deepEqual(dedupeWorkspaceEvidenceArtifacts([lost, copy]), [lost, copy]);
+});
+
+test('thumbnails are numbered by their place in the strip, and a criterion still shows its step', () => {
+  const recorded = { title: 'See the total', ok: true, stepIndex: 5, stepTotal: 12, nodeId: 'ac' };
+  const captions = { screenshotCaption: () => recorded };
+  const items = ['s/a.png', 's/agent-previews/a.webp', 's/b.png'].map((path) => item(path));
+  const strip = litText(
+    renderLightboxFilmstrip(items, lightboxShownIndices(items, 0), 0, captions, () => {}),
+  );
+  assert.match(strip, /film-idx">1<.*film-idx">2</s);
+  assert.doesNotMatch(strip, /film-idx">3</);
+  const still = litText(renderReviewerStill(item('mine.png'), captions, false, () => {}));
+  assert.match(still, /still-title">See the total<.*Step 5\/12 · ac/s);
 });

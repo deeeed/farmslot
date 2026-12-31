@@ -9,28 +9,17 @@ import {
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
+/** Reads captions by file path: an evidence model, or a view of one. */
+export type CaptionSource = Pick<EvidenceReviewModel, 'screenshotCaption'>;
+
 /** What the open evidence package recorded for this screenshot, else what its filename says. */
-export function captionFor(
-  path: string,
-  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null,
-): ScreenshotCaption | null {
+export function captionFor(path: string, model?: CaptionSource | null): ScreenshotCaption | null {
   return model ? model.screenshotCaption(path) : screenshotCaption(path);
 }
 
 /** A file's short name: a captioned screenshot's title, else its filename. */
-export function evidenceLabel(
-  path: string,
-  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null,
-): string {
+export function evidenceLabel(path: string, model?: CaptionSource | null): string {
   return captionFor(path, model)?.title ?? (path.split('/').pop() || path);
-}
-
-/** The viewer fields that describe a screenshot. */
-export function screenshotItem(
-  path: string,
-  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null,
-) {
-  return { path, purpose: 'screenshot', screenshot: captionFor(path, model) };
 }
 
 /** `✓ Step 5/12 · 1.2 s`; empty when the capture has neither an outcome nor a detail. */
@@ -51,6 +40,19 @@ export function renderScreenshotBar(caption: ScreenshotCaption | null, side = ''
       : html`<span class=${`shot-outcome ${ok ? 'pass' : 'fail'}`}>${ok ? 'Pass' : 'Fail'}</span>`}
     <span class="shot-title">${title}</span>
     ${detail ? html`<span class="shot-detail">${detail}</span>` : nothing}
+  </div>`;
+}
+
+/** One line under a thumbnail: the title, then the step facts. */
+export function renderCaptionLines(caption: ScreenshotCaption | null) {
+  if (!caption) return nothing;
+  const tone = caption.ok === false ? colors.statusFail : colors.textSecondary;
+  return html`<div
+    data-testid="screenshot-caption"
+    style="font-size:${fonts.sizeXs};color:${tone};overflow-wrap:anywhere;"
+  >
+    <strong style="color:${colors.textPrimary};">${caption.title}</strong>
+    ${captionStatusText(caption)}
   </div>`;
 }
 

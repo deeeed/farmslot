@@ -32,17 +32,16 @@ import {
   evidenceReviewerTimeline,
   INSPECTION_CONTEXT_CAPTION,
 } from './evidence-reviewer-recording.js';
+import { renderReviewerStill, reviewerStillStyles } from './evidence-reviewer-stills.js';
 import {
   buildEvidenceReviewerStrip,
   shouldIgnoreReviewerKeyEvent,
   stepAdjacentClaimId,
 } from './evidence-reviewer-strip-model.js';
 import type { EvidenceReviewerView } from './evidence-reviewer-url-state.js';
-import { gatewayMediaSrc } from './gateway-media-src.js';
 import type { MediaLightbox } from './media-lightbox.js';
 import { isVideoLightboxItem } from './media-lightbox-model.js';
 import type { LightboxItem } from './media-lightbox-types.js';
-import { evidenceLabel, screenshotItem } from './screenshot-caption.js';
 
 /** What the review opens on: a criterion, its run's evidence, and the file the user chose. */
 export interface EvidenceReviewerSelection {
@@ -403,53 +402,7 @@ export class EvidenceReviewer extends LitElement {
       justify-content: center;
       color: ${unsafeCSS(colors.textMuted)};
     }
-    .stills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      padding: 0 ${unsafeCSS(spacing.md)} ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.lg)};
-    }
-    .still {
-      width: 72px;
-      height: 54px;
-      padding: 0;
-      overflow: hidden;
-      background: #000;
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: 3px;
-      cursor: pointer;
-    }
-    .still.inspection {
-      width: 110px;
-      height: 88px;
-    }
-    .still.inspection img {
-      height: 54px;
-    }
-    .still.inspection span {
-      display: block;
-      font-size: 10px;
-      line-height: 13px;
-      padding: 2px;
-    }
-    .still-video {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: ${unsafeCSS(colors.textSecondary)};
-      font: inherit;
-    }
-    .still[aria-pressed='true'] {
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .still img:not([src]) {
-      color: transparent;
-    }
-    .still img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
+    ${reviewerStillStyles}
     @media (pointer: coarse) {
       .btn,
       .step,
@@ -550,7 +503,8 @@ export class EvidenceReviewer extends LitElement {
     if (!resolve) return [];
     return (this.model?.claimMedia(claim.id).screenshots ?? []).map(({ artifact, inspection }) => ({
       url: resolve(artifact.artifactPath),
-      ...screenshotItem(artifact.artifactPath, this.model),
+      path: artifact.artifactPath,
+      purpose: 'screenshot',
       ...(inspection ? { caption: INSPECTION_CONTEXT_CAPTION } : {}),
     }));
   }
@@ -1114,6 +1068,15 @@ export class EvidenceReviewer extends LitElement {
     `;
   }
 
+  private renderUnavailable() {
+    return html`<header>
+      <p role="status">The recording in this link is unavailable.</p>
+      <button class="btn" data-testid="evidence-review-close" @click=${() => this.close()}>
+        Close
+      </button>
+    </header>`;
+  }
+
   /** The recording and the criterion's screenshots, one tap each into the main view. */
   private renderMedia(claim: EvidenceReviewClaim) {
     const stills = this.stills(claim);
@@ -1132,17 +1095,10 @@ export class EvidenceReviewer extends LitElement {
             Video
           </button>`
         : nothing}
-      ${stills.map(
-        (item) =>
-          html`<button
-            class=${item.caption ? 'still inspection' : 'still'}
-            aria-pressed=${this.still?.path === item.path}
-            title=${item.caption ? `${item.caption}: ${item.path}` : item.path}
-            @click=${() => this.showStill(item)}
-          >
-            <img src=${gatewayMediaSrc(item.url)} alt=${evidenceLabel(item.path, this.model)} />
-            ${item.caption ? html`<span class="muted">Inspection · not AC-bound</span>` : nothing}
-          </button>`,
+      ${stills.map((item) =>
+        renderReviewerStill(item, this.model ?? null, this.still?.path === item.path, () =>
+          this.showStill(item),
+        ),
       )}
     </div>`;
   }
@@ -1151,12 +1107,7 @@ export class EvidenceReviewer extends LitElement {
     const model = this.model;
     if (!model || !this.selection) return nothing;
     if (this.selection.recordingRevision && this.selection.linkedRecordingUnavailable)
-      return html`<header>
-        <p role="status">The recording in this link is unavailable.</p>
-        <button class="btn" data-testid="evidence-review-close" @click=${() => this.close()}>
-          Close
-        </button>
-      </header>`;
+      return this.renderUnavailable();
     const current = this.claim();
     const row = current ? this.row(current) : undefined;
     const ordered = this.orderedClaims();
@@ -1299,6 +1250,7 @@ export class EvidenceReviewer extends LitElement {
               .confine=${false}
               .autoplay=${this.selection.atMs === undefined}
               .items=${items}
+              .captions=${this.model}
               .selectedIndex=${0}
               .expandLabel=${current?.evidence.length ? 'All files' : ''}
               @lightbox-expand=${() => this.showFiles()}

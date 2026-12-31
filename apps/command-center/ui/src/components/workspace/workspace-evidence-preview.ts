@@ -1,17 +1,14 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import {
-  type EvidenceReviewModel,
-  type ScreenshotCaption,
-  withoutAgentPreviews,
-} from '@farmslot/adapter-sdk/evidence';
+import { type ScreenshotCaption, withoutAgentPreviews } from '@farmslot/adapter-sdk/evidence';
 import { type ArtifactRef, isRunArtifactImagePath } from '@farmslot/protocol';
 
 import '../shared/hydrating-placeholder.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { recipeFileKept } from '../recipe/recipe-evidence-view.js';
 import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
-import { captionFor, captionStatusText } from '../shared/screenshot-caption.js';
+import { captionFor, type CaptionSource, captionStatusText } from '../shared/screenshot-caption.js';
 
 import {
   VIDEO_EXTS,
@@ -51,7 +48,11 @@ function evidenceArtifactLabel(artifact: ArtifactRef): string {
 export function dedupeWorkspaceEvidenceArtifacts(artifacts: readonly ArtifactRef[]): ArtifactRef[] {
   const seen = new Set<string>();
   const deduped: ArtifactRef[] = [];
-  for (const artifact of withoutAgentPreviews(artifacts, ({ path }) => path)) {
+  const kept = artifacts.filter(recipeFileKept);
+  const shown = new Set(withoutAgentPreviews(kept, ({ path }) => path));
+  for (const artifact of artifacts) {
+    // A preview stays when the run no longer has its full screenshot.
+    if (recipeFileKept(artifact) && !shown.has(artifact)) continue;
     // Collapse mirrored copies of the same media by content hash while preserving
     // semantic before/after pairs that happen to be byte-identical.
     const key = artifact.sha256
@@ -107,8 +108,8 @@ export function renderWorkspaceEvidencePreview(input: {
   subtitle?: string;
   hideHeader?: boolean;
   items: WorkspaceEvidencePreviewItem[];
-  /** The open evidence package, which knows a screenshot's step and intent. */
-  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null;
+  /** Titles the screenshots, by the paths these items use. */
+  captions?: CaptionSource | null;
   totalCount?: number;
   overflowHint?: string;
   compact?: boolean;
@@ -153,7 +154,7 @@ export function renderWorkspaceEvidencePreview(input: {
       >
         ${input.items.map(({ artifact, url, open, openLabel = 'Open in lightbox', selected }) => {
           const isVideo = VIDEO_EXTS.test(artifact.path);
-          const caption = isVideo ? null : captionFor(artifact.path, input.model);
+          const caption = isVideo ? null : captionFor(artifact.path, input.captions);
           const label = caption?.title ?? evidenceArtifactLabel(artifact);
           const clickable = Boolean(open) && !isVideo;
           return html`

@@ -7,6 +7,7 @@ import type { MdFetchEntry } from '../../utils/markdown.js';
 import type { HtmlPreviewMode } from './media-lightbox-html.js';
 import type { ImageCompareBlinkSide, ImageCompareLayout } from './media-lightbox-model.js';
 import type { LightboxItem, LightboxPair } from './media-lightbox-types.js';
+import type { CaptionSource } from './screenshot-caption.js';
 
 export const MD_CACHE_LIMIT = 50;
 
@@ -32,6 +33,8 @@ export abstract class MediaLightboxState extends LitElement {
   @property() scopeLabel = '';
   @property({ type: Number }) totalItems = 0;
 
+  /** Titles screenshots by path for items without a model of their own. */
+  @property({ attribute: false }) captions: CaptionSource | null = null;
   @state() protected _zoom = 1;
   @state() protected _maximized = false;
   @state() protected _panX = 0;

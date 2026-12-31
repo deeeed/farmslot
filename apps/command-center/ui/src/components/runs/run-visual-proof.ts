@@ -1,6 +1,5 @@
 import { html, nothing } from 'lit';
 
-import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import type { FamilyObservabilityArtifact } from '@farmslot/protocol';
 import {
   previewRunVisuals,
@@ -12,7 +11,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
-import { captionFor, captionStatusText } from '../shared/screenshot-caption.js';
+import { captionFor, type CaptionSource, captionStatusText } from '../shared/screenshot-caption.js';
 
 export type RunDetailVisual = RunVisual<FamilyObservabilityArtifact>;
 
@@ -28,8 +27,8 @@ export interface RunVisualProofContext {
   onToggleExpanded: () => void;
   url: (visual: RunDetailVisual) => string;
   open: (visual: RunDetailVisual) => void;
-  /** The open evidence package, which knows a screenshot's step and intent. */
-  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null;
+  /** Titles the screenshots, by the run's own file paths. */
+  captions?: CaptionSource | null;
   /** Opens a pair in its criterion's review, on the side that was chosen. */
   openPair: (pair: RunVisualPair<FamilyObservabilityArtifact>, visual: RunDetailVisual) => void;
 }
@@ -42,7 +41,7 @@ function renderTile(
 ) {
   const url = ctx.url(visual);
   const video = visual.kind === 'video';
-  const caption = video ? null : captionFor(visual.key, ctx.model);
+  const caption = video ? null : captionFor(visual.key, ctx.captions);
   const label = caption?.title ?? visual.label;
   return html`<button
     type="button"

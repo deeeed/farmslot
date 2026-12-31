@@ -1327,7 +1327,7 @@ export class MediaLightbox extends MediaLightboxState {
                         @pointercancel=${(e: PointerEvent) => this._onPointerUp(e)}
                       />
                     </div>
-                    ${renderScreenshotBar(lightboxScreenshotCaption(item))}
+                    ${renderScreenshotBar(lightboxScreenshotCaption(item, this.captions))}
                   </div>`
                 : fileType === 'video'
                   ? html`
@@ -1405,7 +1405,7 @@ export class MediaLightbox extends MediaLightboxState {
                               </div>`}
           </div>
           ${hasMultiple
-            ? renderLightboxFilmstrip(this.items, visible, selectedIdx, (index) =>
+            ? renderLightboxFilmstrip(this.items, visible, selectedIdx, this.captions, (index) =>
                 this.dispatchEvent(new CustomEvent('lightbox-navigate', { detail: { index } })),
               )
             : nothing}
@@ -1497,7 +1497,7 @@ export class MediaLightbox extends MediaLightboxState {
           <div class="ml-body ml-cmp-body">
             ${pair.kind === 'image' ? this._renderImagePair(pair) : this._renderVideoPair(pair)}
           </div>
-          ${renderPairScreenshotBars(pair)}
+          ${renderPairScreenshotBars(pair, this.captions)}
           ${hasMultiple
             ? renderLightboxPairFilmstrip(this.pairs, this.pairIndex, (index) => {
                 this.pairIndex = index;

@@ -46,6 +46,7 @@ import type {
   RunRecipeEvidence,
   ShownRecipe,
 } from './run-recipe-evidence.js';
+import { attemptScreenshotCaptions } from './run-screenshot-captions.js';
 
 /** Thumbnails above the file list; the list has the rest. */
 const MAX_THUMBNAILS = 8;
@@ -184,7 +185,7 @@ function renderIncludedRecipes(view: RunRecipeEvidence, { host, included }: Show
   );
 }
 
-function renderThumbnails(view: RunRecipeEvidence, { evidence, artifact }: ShownRecipe) {
+function renderThumbnails(view: RunRecipeEvidence, { attempt, evidence, artifact }: ShownRecipe) {
   const visual = dedupeWorkspaceEvidenceArtifacts(
     evidence.effectiveArtifacts.filter(
       (file) => isVisualRecipeArtifact(file) && recipeFileKept(file),
@@ -194,6 +195,7 @@ function renderThumbnails(view: RunRecipeEvidence, { evidence, artifact }: Shown
     return html`<p class="note">No screenshots or videos in this selection. Logs are below.</p>`;
   return renderWorkspaceEvidencePreview({
     title: 'Screenshots and videos',
+    captions: attemptScreenshotCaptions(view.captions, attempt),
     totalCount: visual.length,
     overflowHint: `+${visual.length - MAX_THUMBNAILS} more in the file list below.`,
     items: visual.slice(0, MAX_THUMBNAILS).map((file) => ({

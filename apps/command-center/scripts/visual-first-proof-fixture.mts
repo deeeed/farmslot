@@ -77,6 +77,7 @@ async function captureRun(ticketOrPr: string): Promise<string> {
       file: `screenshots/${index === 5 ? '011-fail-show-the-swap-quote' : `screen-${index + 1}`}.png`,
       bytes: png([20, 60 + 20 * index, 140], index / 6),
       ...(index === 0 ? { intent: 'Wait for USDC token details' } : {}),
+      ...(index === 2 ? { intent: 'Enter a valid amount', attachedTo: 'AC-2' } : {}),
     }),
   );
   await writePackage(

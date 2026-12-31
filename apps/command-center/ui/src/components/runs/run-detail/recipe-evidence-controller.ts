@@ -11,6 +11,7 @@ import { renderCollapsiblePanel } from '../../shared/collapsible-panel.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 import { runDetailPanelOpen, toggleRunDetailPanel } from '../run-detail-panels.js';
 import { isRunDetailHashForRun, runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
+import { runScreenshotCaptions } from '../run-screenshot-captions.js';
 
 import { pinsCurrentEvidence } from './bundle-digest.js';
 import { evaluatePinnedSnapshot } from './pinned-snapshot.js';
@@ -56,6 +57,7 @@ export function renderRunDetailRecipePanel(host: RunDetailHost, run: Run) {
       body: () =>
         html`<run-recipe-evidence
           .run=${run}
+          .captions=${runScreenshotCaptions(host.evidenceModel, host._recordedEvidence)}
           @recipe-evidence-settled=${() => host.requestUpdate()}
           .slots=${host._fleetSlots}
           .actionsBlocked=${host._actionsBlocked()}
