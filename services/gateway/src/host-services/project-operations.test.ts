@@ -158,6 +158,40 @@ test('a process group that took the id of an ended child is left alone', async (
   assert.equal(stranger.signalCode, null);
 });
 
+test('a group whose first process ended keeps its operation active and is never stopped', async (t) => {
+  const leader = spawn('bash', ['-c', 'sleep 1.2 & sleep 0.1'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  await new Promise((done) => leader.once('exit', done));
+  const { manager } = operations(t, 'orphans');
+  const at = new Date(Date.now() - 1_000).toISOString();
+  const operation = { operationId: id(6), kind: 'import', state: 'applying', source, steps: [] };
+  const dir = path.join(home, 'orphans', id(6));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), '');
+  const child = { pgid: leader.pid, startedAt: at, deadline: at };
+  const record = { operation: { ...operation, startedAt: at, updatedAt: at }, child };
+  fs.writeFileSync(path.join(dir, 'record.json'), JSON.stringify(record));
+  manager.start();
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(manager.active?.operationId, id(6));
+  assert.equal(process.kill(-leader.pid!, 0), true, 'the worker still runs');
+  await until(() => !manager.active, 'the worker to end');
+});
+
+test('a child nobody can follow is stopped before another may start', async (t) => {
+  const { manager } = operations(t, 'lost');
+  const record = path.join(home, 'lost', id(5), 'record.json');
+  fs.mkdirSync(record, { recursive: true });
+  nextChild('sleep 20');
+  manager.plan({ operationId: id(5), kind: 'import', source }, request);
+  assert.equal(manager.active?.operationId, id(5), 'it holds its place while it stops');
+  await until(() => !manager.active, 'the stop');
+  assert.equal(manager.find(id(5))?.state, 'failed');
+  assert.match(manager.find(id(5))?.error?.message ?? '', /stopped: /);
+});
+
 test('a child that cannot start leaves nothing running', async (t) => {
   const { manager } = operations(t, 'launch');
   const blocked = path.join(home, 'launch', id(8), 'request.json');

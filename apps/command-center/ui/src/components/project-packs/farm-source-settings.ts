@@ -33,6 +33,8 @@ export class FarmSourceSettings extends LitElement {
   @state() private error = '';
   @state() private exporting = false;
   @state() private archive?: ProjectExportResult;
+  /** Counts project changes: an answer to an earlier visit is dropped, also after coming back. */
+  private visit = 0;
   private readonly sources = new ProjectSources(this);
 
   static styles = [
@@ -89,6 +91,7 @@ export class FarmSourceSettings extends LitElement {
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (!changed.has('project')) return;
+    this.visit++;
     this.busy = '';
     this.error = '';
     this.exporting = false;
@@ -102,10 +105,10 @@ export class FarmSourceSettings extends LitElement {
     finish: (answer: T) => unknown,
   ): Promise<void> {
     if (this.busy) return;
-    const { project } = this;
+    const { visit } = this;
     const workspace = getResourceWorkspaceKey();
     const current = () =>
-      this.isConnected && this.project === project && workspace === getResourceWorkspaceKey();
+      this.isConnected && visit === this.visit && workspace === getResourceWorkspaceKey();
     this.busy = busy;
     this.error = '';
     try {

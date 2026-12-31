@@ -73,6 +73,8 @@ export class ProjectImportPanel extends LitElement {
   @state() private slots = '';
   @state() private operation?: ProjectOperation;
   @state() private choices: ReviewChoices = FRESH_CHOICES;
+  /** Counts the links opened here: two of them can differ in nothing but the form. */
+  private links = 0;
   /** The place a request was sent from; its answer counts only there. */
   @state() private sentFrom?: string;
   @state() private error?: PanelError;
@@ -94,7 +96,10 @@ export class ProjectImportPanel extends LitElement {
     viewBinding(
       REF_FIELD,
       () => this.ref,
-      (value) => (this.ref = value),
+      (value) => {
+        this.links++;
+        this.ref = value;
+      },
     ),
   ]);
   private readonly step = new ViewStateBindings(this, [
@@ -143,6 +148,7 @@ export class ProjectImportPanel extends LitElement {
 
   /** A refused address is dropped, never shown: it may hold a token. */
   private openLink(value: string): void {
+    this.links++;
     const url = value ? packUrlFromInput(value) : '';
     this.linkRefused = url === undefined;
     this.pack = url ?? '';
@@ -165,12 +171,8 @@ export class ProjectImportPanel extends LitElement {
   };
 
   private get place(): string {
-    return JSON.stringify([
-      getResourceWorkspaceKey(),
-      this.isConnected,
-      this.project,
-      this.operationId,
-    ]);
+    const { isConnected, links, project, operationId } = this;
+    return [getResourceWorkspaceKey(), isConnected, links, project, operationId].join('\n');
   }
 
   private get busy(): boolean {

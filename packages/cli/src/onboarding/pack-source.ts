@@ -29,9 +29,9 @@ export function withoutUrlCredentials(source: string): string {
   return `${url[1]}://${user}${url[3]}`;
 }
 
-/** Any text that may quote a URL, such as Git's own messages. */
+/** Any text that may quote a URL, such as Git's own messages. A password may hold a quote itself. */
 export const withoutCredentialsIn = (text: string): string =>
-  text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, withoutUrlCredentials);
+  text.replace(/[a-z][a-z0-9+.-]*:\/\/(?:[^\s/?#]*@)?[^\s'"]*/gi, withoutUrlCredentials);
 
 /**
  * The source an older install recorded, without the credentials it may carry. Other forms the

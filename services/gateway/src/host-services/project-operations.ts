@@ -102,7 +102,10 @@ export class ProjectOperations {
   }
 
   find(operationId: string): ProjectOperation | undefined {
-    return this.records.get(operationId)?.operation;
+    const record = this.records.get(operationId);
+    const expired =
+      record && !record.child && Date.now() - Date.parse(record.operation.updatedAt) >= KEEP_MS;
+    return expired ? undefined : record?.operation;
   }
 
   get active(): ProjectOperation | undefined {
@@ -179,36 +182,28 @@ export class ProjectOperations {
     state: 'planning' | 'applying',
     request: ChildRequest,
   ): ProjectOperation {
-    const before = record.operation;
-    const { operationId } = before;
-    let launched = true;
+    const { operationId } = record.operation;
+    let lost: string | undefined;
     const guard = startProjectChild(
       this.dir(operationId),
       request,
       TIMEOUT_MS[state],
-      (exit) => {
-        if (launched) this.settle(record, exit);
-      },
+      (exit) => this.settle(record, exit, lost),
       this.options.timing,
     );
+    const deadline = new Date(Date.now() + TIMEOUT_MS[state]).toISOString();
+    record.child = { pgid: guard.pgid, deadline };
+    const { error: _error, activity: _activity, ...operation } = record.operation;
+    record.operation = { ...operation, state, steps: [] };
     try {
-      const startedAt = processStartedAt(guard.pgid);
-      record.child = {
-        pgid: guard.pgid,
-        ...(startedAt ? { startedAt } : {}),
-        deadline: new Date(Date.now() + TIMEOUT_MS[state]).toISOString(),
-      };
-      const { error: _error, activity: _activity, ...operation } = before;
-      record.operation = { ...operation, state, steps: [] };
-      this.save(record);
+      record.child.startedAt = processStartedAt(guard.pgid);
       this.watch(record, guard);
+      this.save(record);
     } catch (error) {
-      // A child no record names could not be followed after a restart, so it may not run.
-      launched = false;
+      // A child nobody can follow may not go on. The operation stays active until it has ended.
+      lost = error instanceof Error ? error.message : String(error);
+      console.error(`[project-operations] stopping ${operationId}:`, error);
       guard.terminate();
-      delete record.child;
-      record.operation = before;
-      throw error;
     }
     this.broadcast(record);
     return record.operation;
@@ -226,7 +221,7 @@ export class ProjectOperations {
     this.watches.set(operationId, { guard, files });
   }
 
-  private settle(record: OperationRecord, exit: GroupExit): void {
+  private settle(record: OperationRecord, exit: GroupExit, lost?: string): void {
     const { operationId } = record.operation;
     this.watches.get(operationId)?.files.close();
     this.watches.delete(operationId);
@@ -234,8 +229,19 @@ export class ProjectOperations {
     const { steps, outcome } = readChildProgress(this.dir(operationId));
     const { activity: _activity, ...operation } = record.operation;
     delete record.child;
-    record.operation = { ...operation, steps, ...outcomeOf(operation, outcome, exit) };
-    this.save(record);
+    record.operation = {
+      ...operation,
+      steps,
+      ...(lost
+        ? { state: 'failed', error: { code: 'OPERATION_FAILED', message: `stopped: ${lost}` } }
+        : outcomeOf(operation, outcome, exit)),
+    };
+    try {
+      this.save(record);
+    } catch (error) {
+      // The answer stands in memory, and a restart reads the same outcome from the events file.
+      console.error(`[project-operations] could not record ${operationId}:`, error);
+    }
     this.broadcast(record);
     // Also after a failure: an apply that stopped halfway has already changed files.
     if (applying) this.options.onFarmChanged?.();

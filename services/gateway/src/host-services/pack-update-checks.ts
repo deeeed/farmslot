@@ -61,12 +61,19 @@ export class PackUpdateChecks {
   }
 
   private async checkDue(): Promise<void> {
-    const due = projectsDueForCheck(installedPacks(), readPackChecks(), Date.now(), this.everyMs);
+    const asked = new Set<string>();
+    // Read again each time: checks of a slow pack take minutes, and a switch may turn off meanwhile.
+    const next = () =>
+      projectsDueForCheck(installedPacks(), readPackChecks(), Date.now(), this.everyMs).find(
+        (project) => !asked.has(project),
+      );
     // One child per pack: a slow pack costs its own answer, not those of the others.
-    for (const project of due)
+    for (let project = next(); project; project = next()) {
+      asked.add(project);
       await this.check(project).catch((error: unknown) =>
         console.error(`[pack-update-checks] check of ${project} failed:`, error),
       );
+    }
   }
 
   /** Ask now. A check of the same project already on its way answers both callers. */

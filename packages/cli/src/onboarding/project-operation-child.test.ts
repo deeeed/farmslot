@@ -72,7 +72,7 @@ test('the child plans, applies, checks and exports, and reports each through its
 
   // A slot somebody pointed at another repository, with a token in its URL.
   const [slot] = farm.pool().slots;
-  git(slot.repo, 'remote', 'set-url', 'origin', 'https://bot:hunter2@example.test/acme/other.git');
+  git(slot.repo, 'remote', 'set-url', 'origin', "https://bot:hun'ter2@example.test/acme/other.git");
   const again = await operate(t, farm, {
     kind: 'plan',
     operationId,
@@ -85,7 +85,7 @@ test('the child plans, applies, checks and exports, and reports each through its
   const failed = partial.events.at(-1);
   assert.ok(failed?.type === 'applied' && failed.result.failures.length === 1, partial.log);
   assert.match(failed.result.failures[0], /example\.test\/acme\/other/);
-  assert.doesNotMatch(JSON.stringify(partial.events), /hunter2/);
+  assert.doesNotMatch(JSON.stringify(partial.events), /ter2/);
 
   const next = pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
   await operate(t, farm, { kind: 'check', projects: ['app-farm'] });
