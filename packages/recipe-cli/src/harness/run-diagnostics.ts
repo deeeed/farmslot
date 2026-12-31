@@ -92,7 +92,7 @@ export interface RunDiagnosticsDocument {
     bytesRead: number;
     truncated: boolean;
     inAppBuffer: 'collected' | 'unavailable' | 'n/a';
-    rawArtifact: string;
+    rawArtifact?: string;
     redacted: true;
   };
   counts: {

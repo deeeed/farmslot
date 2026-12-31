@@ -5,7 +5,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { HealBoundViolation } from '@farmslot/adapter-sdk';
+
+import { writeContainedArtifact } from './artifact-files.js';
 import { type CallTimingRecorder, type CallTimings, writeCallTimings } from './call-timings.js';
+import { redactEmbeddedCredentials } from './command-journal.js';
 import { isRecord } from './parse-args.js';
 import {
   readRunDiagnosticsDocument,
@@ -16,9 +20,9 @@ import {
 /** Where a call's files go, printed under every `call --help`. */
 export const CALL_ARTIFACTS_HELP =
   'Artifacts: omit --artifacts-dir for exploratory calls. Each call then writes to its own\n' +
-  'calls/<action>-<uuid> directory, which publication leaves out. A directory you pass is\n' +
-  'published with the task and counts toward its file cap; pass one only for evidence to\n' +
-  'publish, or to rerun a call with --approve-plan.';
+  'calls/<action>-<uuid> directory, which publication leaves out. Any other directory under\n' +
+  "the task's artifacts/ is published and counts toward the file cap: pass one only for\n" +
+  'evidence to publish, or to rerun a call with --approve-plan.';
 
 /** Engine files about a recipe's plan, claims and provenance; stdout reports what a call needs of them. */
 const RECIPE_PROOF_FILES: ReadonlySet<string> = new Set([
@@ -33,7 +37,6 @@ const RECIPE_PROOF_FILES: ReadonlySet<string> = new Set([
   'diagnostics-app-log.txt',
 ]);
 const DIAGNOSTICS_FILE = 'diagnostics.json';
-/** Directories the engine creates for every run, removed when the call left them empty. */
 const ENGINE_DIRS = ['stills', 'network'] as const;
 
 /** What a call keeps about itself in summary.json. */
@@ -44,38 +47,56 @@ interface CallSummary {
   timings: CallTimings;
 }
 
-interface SettledCall {
+interface CallExecution {
   result: RecipeRunEvidence;
+  violation: HealBoundViolation | null;
+}
+
+interface SettledCall extends CallExecution {
   callTimings: CallTimings;
   /** Read before the trim, which keeps the file only when it has something to review. */
   diagnosticsDocument: RunDiagnosticsDocument | null;
 }
 
+/** The directories only this call can create, read before it runs. */
+export function engineDirsToCreate(artifactsDir: string): string[] {
+  return ENGINE_DIRS.map((name) => path.join(artifactsDir, name)).filter(
+    (dir) => fs.lstatSync(dir, { throwIfNoEntry: false }) === undefined,
+  );
+}
+
 /** Leave a completed call's files: a recorded call, and one that runs another recipe, keep all. */
-export function settleCallArtifacts(
-  result: RecipeRunEvidence,
+export async function settleCallArtifacts(
+  { result, violation }: CallExecution,
   recorder: CallTimingRecorder,
   call: Omit<CallSummary, 'timings'>,
-  recorded: boolean,
-): SettledCall {
+  { recorded, createdDirs }: { recorded: boolean; createdDirs: readonly string[] },
+): Promise<SettledCall> {
   recorder.phase('report');
   const callTimings = recorder.snapshot(readCallNodeMs(result.tracePath));
   const diagnosticsDocument = readRunDiagnosticsDocument(result.diagnosticsPath);
   if (recorded || call.action === 'call') {
     writeCallTimings(path.dirname(result.artifactManifestPath), callTimings);
-    return { result, callTimings, diagnosticsDocument };
+    return { result, violation, callTimings, diagnosticsDocument };
   }
-  const compact = compactCallArtifacts(result, { ...call, timings: callTimings });
-  return { result: compact, callTimings, diagnosticsDocument };
+  const summary = { ...call, timings: callTimings };
+  const compact = await compactCallArtifacts(result, summary, diagnosticsDocument, createdDirs);
+  return { result: compact, violation, callTimings, diagnosticsDocument };
 }
 
 /**
  * Trim a completed call's package to trace.json, summary.json, artifact-manifest.json, the
  * action's own artifacts, and diagnostics.json when the call failed or has findings to review.
- * Only files this call's manifest indexes are removed, so nothing else in the directory is
- * touched. Returns the result without a diagnostics path that no longer exists.
+ * Only files this call's manifest indexes and directories it created are removed, so nothing
+ * else in the directory is touched. Returns the result without a diagnostics path that no
+ * longer exists.
  */
-function compactCallArtifacts(result: RecipeRunEvidence, call: CallSummary): RecipeRunEvidence {
+async function compactCallArtifacts(
+  result: RecipeRunEvidence,
+  call: CallSummary,
+  diagnostics: RunDiagnosticsDocument | null,
+  createdDirs: readonly string[],
+): Promise<RecipeRunEvidence> {
   const artifactsDir = path.dirname(result.artifactManifestPath);
   const manifest = readDocument(result.artifactManifestPath);
   const summary = readDocument(result.summaryPath);
@@ -97,21 +118,20 @@ function compactCallArtifacts(result: RecipeRunEvidence, call: CallSummary): Rec
     if (!keepDiagnostics) delete sideFindings.diagnosticsPath;
     summary.sideFindings = sideFindings;
   }
-  summary.call = call;
+  summary.call = { ...call, args: redactEmbeddedCredentials(call.args) };
 
-  // The index goes first: an interruption leaves unindexed files, never dangling entries.
-  replaceDocument(result.artifactManifestPath, manifest);
-  replaceDocument(result.summaryPath, summary);
-  if (keepDiagnostics && result.diagnosticsPath) {
-    const diagnostics = readDocument(result.diagnosticsPath);
-    if (isRecord(diagnostics.source)) delete diagnostics.source.rawArtifact;
-    replaceDocument(result.diagnosticsPath, diagnostics);
-  }
+  // The manifest closes a package: without it a live evidence page reads the call as still
+  // running, so it goes first and comes back last.
+  fs.rmSync(result.artifactManifestPath);
   for (const entry of dropped) fs.rmSync(path.join(artifactsDir, entry.path), { force: true });
-  for (const name of ENGINE_DIRS) {
-    const dir = path.join(artifactsDir, name);
+  for (const dir of createdDirs)
     if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+  await writeDocument(artifactsDir, 'summary.json', summary);
+  if (keepDiagnostics && diagnostics) {
+    const { rawArtifact: _rawArtifact, ...source } = diagnostics.source;
+    await writeDocument(artifactsDir, DIAGNOSTICS_FILE, { ...diagnostics, source });
   }
+  await writeDocument(artifactsDir, 'artifact-manifest.json', manifest);
 
   if (keepDiagnostics) return result;
   const { diagnosticsPath: _diagnosticsPath, ...compact } = result;
@@ -124,10 +144,13 @@ function readDocument(file: string): Record<string, unknown> {
   return document;
 }
 
-function replaceDocument(file: string, document: Record<string, unknown>): void {
-  const partial = `${file}.partial`;
-  fs.writeFileSync(partial, `${JSON.stringify(document, null, 2)}\n`);
-  fs.renameSync(partial, file);
+function writeDocument(artifactsDir: string, name: string, document: object): Promise<void> {
+  return writeContainedArtifact(
+    artifactsDir,
+    name,
+    `${JSON.stringify(document, null, 2)}\n`,
+    `Call ${name}`,
+  );
 }
 
 export function readCallOutput(tracePath: string): unknown {

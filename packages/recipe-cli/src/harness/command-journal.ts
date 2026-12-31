@@ -427,6 +427,16 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);
 }
 
+/** Every string in `value` with the credentials a journaled command line redacts removed. */
+export function redactEmbeddedCredentials(value: unknown): unknown {
+  if (typeof value === 'string') return redactAssignment(redactUrl(value));
+  if (Array.isArray(value)) return value.map(redactEmbeddedCredentials);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, redactEmbeddedCredentials(entry)]),
+  );
+}
+
 export function redactStructuredValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactStructuredValue);
   if (!value || typeof value !== 'object') return value;

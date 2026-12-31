@@ -15,6 +15,7 @@ import { harnessAdapter } from '../adapters.js';
 import {
   CALL_ARTIFACTS_HELP,
   callScreenshots,
+  engineDirsToCreate,
   readCallOutput,
   settleCallArtifacts,
 } from '../call-artifacts.js';
@@ -592,6 +593,7 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       }
 
       timings.phase('observers');
+      const createdDirs = engineDirsToCreate(artifactsDir);
       const started = await startRunObservers(adapter, target, artifactsDir);
       observers = started;
       let executionResult;
@@ -652,13 +654,12 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
         }
         throw error;
       }
-      const { violation } = executionResult;
       const safeArgs = safeCallArgs(args, describedAction);
-      const { result, callTimings, diagnosticsDocument } = settleCallArtifacts(
-        executionResult.result,
+      const { result, violation, callTimings, diagnosticsDocument } = await settleCallArtifacts(
+        executionResult,
         timings,
         { action: resolvedAction, args: safeArgs },
-        requestedRuntimeOptions.recordVideo === 'full-run',
+        { recorded: requestedRuntimeOptions.recordVideo === 'full-run', createdDirs },
       );
       if (violation !== null) {
         const conciseFailure = violation.originalError

@@ -77,6 +77,7 @@ import {
   type RecipeConformanceOptions,
   writeRecipeConformanceReport,
 } from '../src/harness/conformance.js';
+import { readRunEvidenceView } from '../src/harness/evidence-view.js';
 import {
   activateRecipeRuntimeEnvironment,
   booleanOption,
@@ -5189,10 +5190,64 @@ describe('call artifacts', () => {
     ]);
     assert.deepEqual(envelope.screenshots, [path.join(dir, 'shot.png')]);
     const validation = await validateRecipeArtifactDirectory(dir, {});
-    assert.deepEqual(
-      validation.checks.filter((check) => check.status === 'fail'),
-      [],
+    assert.deepEqual(validation.recipe.findings, []);
+    assert.equal(validation.status, 'pass');
+    const view = await readRunEvidenceView(dir);
+    assert.equal(view.run?.status, 'pass');
+    assert.deepEqual(view.errors, []);
+    assert.ok(view.steps.some((step) => step.nodeId === 'call'));
+  });
+
+  test('a run stripped of its recipe and claims does not pass as a call', async () => {
+    const target = checkout();
+    const artifacts = tempRoot('recipe-cli-stripped-run-');
+    const recipe = recipeFile(target, {
+      ping: { action: 'shop.ping', mode: 'fast', intent: 'Ping the shop.', next: 'again' },
+      again: { action: 'shop.ping', mode: 'slow', intent: 'Ping the shop.', next: 'done' },
+      done: { action: 'end', status: 'pass' },
+    });
+    const run = await capture(() =>
+      handleRun(
+        [
+          recipe,
+          ...['--adapter', 'web', '--target', target, '--heal', 'off', '--json'],
+          ...['--artifacts-dir', artifacts],
+        ],
+        runOptions,
+      ),
     );
+    assert.equal(run.value, 0, run.stderr.join('\n'));
+    const claimFiles = ['recipe.json', 'recipe-invocation.json', 'acceptance-status.json'];
+    const manifest = read(artifacts, 'artifact-manifest.json');
+    assert.ok(Array.isArray(manifest.artifacts));
+    manifest.artifacts = manifest.artifacts.filter(
+      (entry: { path: string }) => !claimFiles.includes(entry.path),
+    );
+    for (const file of claimFiles) fs.rmSync(path.join(artifacts, file));
+    const summary = read(artifacts, 'summary.json');
+    delete summary.recipeSelection;
+    for (const call of [{}, { action: 'shop.ping' }]) {
+      fs.writeFileSync(path.join(artifacts, 'summary.json'), JSON.stringify({ ...summary, call }));
+      fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
+      const validation = await validateRecipeArtifactDirectory(artifacts, {});
+      assert.ok(
+        validation.recipe.findings.some(
+          (finding) =>
+            finding.severity === 'error' && /retained claim package/u.test(finding.message),
+        ),
+        JSON.stringify(call),
+      );
+    }
+  });
+
+  test('keeps credentials embedded in an input out of the files', async () => {
+    const { call, dir } = await loggedCall('command', [
+      'cmd=true https://user:hunter2@example.test/ token=hunter3',
+    ]);
+    assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+    const summary = fs.readFileSync(path.join(dir, 'summary.json'), 'utf8');
+    assert.match(summary, /<redacted>@example\.test/u);
+    assert.doesNotMatch(summary, /hunter/u);
   });
 
   test('a failing call also keeps its diagnostics, without naming the dropped log', async () => {
@@ -5214,7 +5269,9 @@ describe('call artifacts', () => {
     const artifacts = tempRoot('recipe-cli-call-shared-');
     fs.mkdirSync(path.join(artifacts, 'network'));
     fs.writeFileSync(path.join(artifacts, 'network', 'mine.json'), '{}');
+    fs.mkdirSync(path.join(artifacts, 'stills'));
     fs.writeFileSync(path.join(artifacts, 'notes.md'), 'mine');
+    fs.writeFileSync(path.join(artifacts, 'summary.json.partial'), 'mine');
     const { call } = await loggedCall('shop.ping', ['mode=fast'], artifacts);
     assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
     assert.deepEqual(files(artifacts), [
@@ -5222,9 +5279,12 @@ describe('call artifacts', () => {
       'network/',
       'network/mine.json',
       'notes.md',
+      'stills/',
       'summary.json',
+      'summary.json.partial',
       'trace.json',
     ]);
+    assert.equal(fs.readFileSync(path.join(artifacts, 'summary.json.partial'), 'utf8'), 'mine');
   });
 });
 

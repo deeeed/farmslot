@@ -6,6 +6,7 @@ import {
   type RecipeClaimDeclaration,
   type RecipeClaimEvidence,
   type RecipeResolutionDocument,
+  recipeTraceEntries,
   type RecipeValidationFinding,
   type RecipeVisualJudgment,
   type RecordedEvidencePackageInput,
@@ -135,9 +136,22 @@ export function compareStoredClaims(
   }
 }
 
-/** A completed `call` keeps its trace and media but no recipe, so it states no claims to verify. */
+/**
+ * A completed `call` keeps its trace and media but no recipe, so it states no claims to verify.
+ * Its trace has to agree: the one node `call`, which ran the action the summary names, with
+ * nothing beside it but the end and HUD steps. A run stripped of its claims does not qualify.
+ */
 function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
-  return isRecord(input.summary) && isRecord(input.summary.call) && !input.recipe && !input.claims;
+  if (!isRecord(input.summary) || !isRecord(input.summary.call)) return false;
+  if (input.recipe || input.claims || input.invocation || input.summary.recipeSelection)
+    return false;
+  const { action } = input.summary.call;
+  const steps = (recipeTraceEntries(input.trace) ?? [])
+    .filter(isRecord)
+    .filter(
+      (entry) => entry.nodeId === 'call' || !['end', 'app.hud'].includes(String(entry.action)),
+    );
+  return steps.length > 0 && steps.every((e) => e.nodeId === 'call' && e.action === action);
 }
 
 /** Whether a capture's `ac` is a claim of its package; a single-action call has none to check. */
