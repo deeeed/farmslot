@@ -40,6 +40,7 @@ import { createRunRecipeHostEntry, type RecipeHostEntry } from '../recipe/recipe
 import { recipeReplaySlot } from '../recipe/recipe-rerun-model.js';
 import { replayedRecipeRunId, selectedRecipeRun } from '../shared/recipe-run-selection-model.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
+import type { CaptionSource } from '../shared/screenshot-caption.js';
 import { StoredTextFile } from '../shared/stored-text-file.js';
 import { isVisualRecipeArtifact } from '../workspace/recipe-artifact-kind.js';
 import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
@@ -61,6 +62,7 @@ import {
   renderRecipeSummary,
 } from './run-recipe-evidence-renderers.js';
 import { runRecipeEvidenceStyles } from './run-recipe-evidence-styles.js';
+import { attemptScreenshotCaptions } from './run-screenshot-captions.js';
 
 /** One attempt as the address picks it, with the files and recipe it shows. */
 export interface ShownRecipe {
@@ -109,7 +111,11 @@ export class RunRecipeEvidence extends LitElement {
   private retryFiles = false;
   readonly includedFile = new StoredTextFile(this);
   readonly manifestFile = new StoredTextFile(this);
+  private readonly attemptFile = new StoredTextFile(this);
   readonly artifactFile = new StoredTextFile(this);
+  /** Titles the screenshots of the attempt on show, from its own manifest. */
+  captions: CaptionSource | null = null;
+  private captionedText = '';
   selection: RecipeEvidenceSelection = readRecipeEvidence(new URLSearchParams());
   shown: ShownRecipe | null = null;
   /** The panel has its content, and so its height. */
@@ -204,11 +210,20 @@ export class RunRecipeEvidence extends LitElement {
     const host = source?.host ?? createRunRecipeHostEntry(this.run, this.replaySlotId, attempt);
     if (!host) return null;
     const files = host.artifactManifest ?? [];
-    const read = (file: StoredTextFile, artifact: ArtifactRef | null | undefined) =>
+    const read = (file: StoredTextFile, artifact: Pick<ArtifactRef, 'path'> | null | undefined) =>
       file.show(artifact ? this.artifactUrl(artifact, attempt) : '', this.retryFiles);
 
     const included = selectedIncludedRecipe(host, selection.recipe);
     read(this.includedFile, included);
+    // The list holds what this manifest names, not the manifest.
+    read(
+      this.attemptFile,
+      attempt?.usedTypedArtifactManifest ? { path: 'artifacts/artifact-manifest.json' } : null,
+    );
+    if (this.captionedText !== this.attemptFile.text) {
+      this.captionedText = this.attemptFile.text;
+      this.captions = attemptScreenshotCaptions(this.captionedText);
+    }
     const manifest = files.find((file) => file.path.endsWith('evidence-manifest.json'));
     const trace = files.find((file) => file.path.split(/[\\/]/).pop() === 'trace.json');
     read(this.manifestFile, manifest ?? trace);
@@ -306,6 +321,7 @@ export class RunRecipeEvidence extends LitElement {
       this.select({ ...selection, ...patch });
     return html`<media-lightbox
       .items=${items}
+      .captions=${this.captions}
       .pairs=${pairs}
       .open=${selection.viewerOpen && index >= 0}
       .selectedIndex=${Math.max(index, 0)}

@@ -302,8 +302,8 @@
       "complexity": 34
     },
     "apps/command-center/ui/src/components/progress-tracker/acceptance-panel.ts::renderAcceptancePanel": {
-      "lines": 416,
-      "complexity": 35
+      "lines": 400,
+      "complexity": 34
     },
     "apps/command-center/ui/src/components/progress-tracker/acceptance-panel.ts::renderAcceptancePanel.inlineProof": {
       "lines": 98,
@@ -525,10 +525,6 @@
       "lines": 59,
       "complexity": 36
     },
-    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderCompare": {
-      "lines": 136,
-      "complexity": 20
-    },
     "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderImagePair": {
       "lines": 167,
       "complexity": 13
@@ -668,14 +664,6 @@
     "apps/command-center/ui/src/components/workspace/review-workspace.ts::ReviewWorkspace.render": {
       "lines": 173,
       "complexity": 32
-    },
-    "apps/command-center/ui/src/components/workspace/workspace-evidence-preview.ts::renderComparisonPreview": {
-      "lines": 379,
-      "complexity": 12
-    },
-    "apps/command-center/ui/src/components/workspace/workspace-evidence-preview.ts::renderWorkspaceEvidencePreview": {
-      "lines": 136,
-      "complexity": 13
     },
     "apps/command-center/ui/src/gateway-client.ts::GatewayClient.authenticate": {
       "lines": 142,

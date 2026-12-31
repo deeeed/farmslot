@@ -16,6 +16,7 @@ import { acceptanceClaimLabel, acceptanceClaimRows } from '@farmslot/review-disp
 import { colors, radii } from '../../styles/theme-tokens.js';
 import { isPlainClick } from '../progress-tracker/acceptance-panel.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
+import { renderCaptionLines } from '../shared/screenshot-caption.js';
 
 import { renderVisualClaimJudgment } from './visual-claim-judgment.js';
 import { renderInlineEvidenceClip } from './workspace-evidence-inline-clip.js';
@@ -90,6 +91,9 @@ export function renderComparisonMedia(
           />`
         : html`<span>Open video fullscreen</span>`}
     </button>
+    ${media.mediaType === 'image'
+      ? renderCaptionLines(input.model.screenshotCaption(media.artifactPath))
+      : nothing}
     <div style="color:${colors.textMuted};font-size:11px;overflow-wrap:anywhere;">
       ${media.capture?.role ?? origin} ·
       ${media.capture?.sourceCommit?.slice(0, 8) ?? 'source unknown'} · ${media.originalPath}

@@ -92,9 +92,14 @@ export const runVisualProofStyles = css`
     color: ${token(colors.bgBase)};
     font-size: 18px;
   }
-  .visual-label {
+  .visual-label,
+  .visual-step {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .visual-step {
+    font-size: 11px;
+    opacity: 0.75;
   }
 `;

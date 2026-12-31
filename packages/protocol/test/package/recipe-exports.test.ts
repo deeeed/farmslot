@@ -97,6 +97,7 @@ test('recipe module exposes only the public recipe protocol surface', async () =
     'parseProjectVisualClaimReviewPolicy',
     'parseRecipeTemplate',
     'projectClaimUntestableOverride',
+    'readScreenshotHud',
     'recipeProtocolSchemaUrlForVersion',
     'recipeRepairId',
     'recipeRepairScopeDigest',

@@ -4,6 +4,7 @@ export {
   validateArtifactManifestDocument,
   validateRecipeArtifactPackage,
 } from './artifact.js';
+export { readScreenshotHud } from './artifact-media-fields.js';
 export * from './claim-overrides.js';
 export * from './claim-reviews.js';
 export {

@@ -13,6 +13,7 @@ import {
   type RunEvidenceRenderContext,
 } from '../run-detail-renderers.js';
 import { runDetailRequestsDiffTab } from '../run-detail-url-state.js';
+import { runScreenshotCaptions } from '../run-screenshot-captions.js';
 import { collectRunInteractivePacketArtifacts } from '../run-utils.js';
 
 import {
@@ -45,6 +46,7 @@ export function buildRunEvidenceContext(host: RunDetailHost, run: Run): RunEvide
     selectedSharedEvidence: hashParams().get('panel') === 'evidence',
     taskProgress: host.taskProgress,
     evidenceLightboxItems: host._evidenceLightboxItems,
+    screenshotCaptions: runScreenshotCaptions(host.evidenceModel, host._recordedEvidence),
     evidenceLightboxOpen: host._evidenceLightboxOpen,
     evidenceLightboxIndex: host._evidenceLightboxIndex,
     evidenceLightboxScope: host._evidenceLightboxScope,

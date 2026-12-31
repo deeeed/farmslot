@@ -5,6 +5,8 @@
 
 import { isRunArtifactMediaPath } from '../runs/artifact-media.js';
 
+import type { RecipeScreenshotHud } from './screenshot-hud.js';
+
 // ─── Shared Foundation Types ───
 
 export interface SubStepRecord {
@@ -78,6 +80,8 @@ export interface RecipeComparisonDependency {
 
 export interface RecipeArtifactManifestEntry {
   capture?: RecipeEvidenceCaptureBinding;
+  /** Screenshots only: the step it shows, for titles and captions. */
+  hud?: RecipeScreenshotHud;
   /** Provider capture facts retained with this artifact, including live HUD observations. */
   metadata?: Record<string, unknown>;
   path: string;

@@ -449,6 +449,12 @@ nonnegative `mediaTimeMs`, and a nonempty `cause`. A provider that cannot measur
 retained frame count uses `frames: 0`; that value means unavailable, so reports omit
 frame counts and media time rather than presenting zero as a measurement.
 
+A screenshot artifact may carry `hud`, the step it shows (`RecipeScreenshotHud`): `traceIndex`,
+`stepIndex` of `stepTotal`, `nodeId`, `intent`, `ok`, `durationMs`, `criteria`, and the
+`previewPath` of its smaller `agent-previews/*.webp` copy. Viewers print these facts below the
+image. Without them they read a generated filename, `<NNN>-<pass|fail>-<intent>.png`; any other
+name gets no caption. A preview is hidden when its full screenshot is in the same list.
+
 ### Optional recording timelines
 
 A video artifact may name `timelinePath`, a package-relative JSON file implementing

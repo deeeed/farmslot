@@ -1,5 +1,5 @@
 // A run's recipe evidence, end to end: a private gateway, a slot, a project whose recipe hook really
-// runs, real clicks and reloads. Addresses of the former Slot View recipe drawer open the same
+// runs, real clicks and reloads. Each attempt's screenshots carry the titles its own manifest records. Addresses of the former Slot View recipe drawer open the same
 // evidence in the run, and a replay started there shows its own new attempt.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-run-recipe-evidence.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -43,6 +43,7 @@ const STATE = `const recipe=all.find(e=>e.tagName==='RUN-RECIPE-EVIDENCE'&&shown
     file:id('run-recipe-preview')?.dataset.path??'',preview:Boolean(id('run-recipe-preview')&&loaded(id('run-recipe-preview'))),
     note:text(id('run-recipe-preview')),
     viewer:viewer?.open?viewer.items[viewer.selectedIndex]?.path??'?':'',viewerShown:Boolean(viewer?.open&&loaded(viewer)),
+    titles:recipe?walk(recipe.shadowRoot).filter(e=>shown(e)&&e.matches('.ws-evidence-card')).map(e=>e.innerText.replace(/\\s+/g,' ')):[],
     missing:Boolean(id('run-recipe-attempt-missing')),fileMissing:Boolean(id('run-recipe-artifact-missing')),
     replay:Boolean(id('run-recipe-replay')),blocked:text(id('run-recipe-replay-blocked')),
     definition:text(id('run-recipe-definition')),graph:all.some(e=>e.tagName==='RECIPE-GRAPH'&&shown(e)),
@@ -111,8 +112,16 @@ async function proveLinks({ page, drive, runs }) {
   assert.deepEqual([gone.attempt, gone.file], ['', ''], 'shows no other attempt instead');
   await open({ page }, `${run}&recipeRun=${encodeURIComponent(FIRST)}&recipeArtifact=gone.png`);
   assert.equal((await reach((s) => s.fileMissing, 'an unknown file')).file, '');
+  await open({ page }, `${run}&recipeRun=${encodeURIComponent(FIRST)}`);
+  const titled = (name) => (s) =>
+    s.titles.length === 2 &&
+    ['open', 'check'].every((step, index) =>
+      s.titles.some((title) => title.startsWith(`${step} in ${name} ✓ Step ${index + 1}/2`)),
+    );
+  await reach(titled('first'), "an attempt's screenshots titled by its own steps");
   await click(attemptButton('current-artifacts'));
   await reach((s) => s.attempt === 'current-artifacts' && s.preview, 'another attempt');
+  await reach(titled('package'), "the other attempt's own titles");
   log('unknown attempt and file');
 }
 

@@ -5,10 +5,12 @@ import {
   evidenceFallbackMedia,
   type EvidenceReviewComparisonFilter,
   type EvidenceReviewModel,
+  withoutAgentPreviews,
 } from '@farmslot/adapter-sdk/evidence';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
+import { evidenceLabel, renderCaptionLines } from '../shared/screenshot-caption.js';
 
 import {
   renderComparisonMedia,
@@ -175,7 +177,7 @@ function renderToolbar(input: WorkspaceEvidenceComparison): TemplateResult {
 /** Retained media no criterion owns, in view while no criterion has a capture of its own. */
 function renderFallbackMedia(input: WorkspaceEvidenceComparison) {
   const { model } = input;
-  const media = evidenceFallbackMedia(model);
+  const media = withoutAgentPreviews(evidenceFallbackMedia(model), (entry) => entry.artifactPath);
   if (media.length === 0) return nothing;
   const hidden = media.length - FALLBACK_THUMBNAILS;
   return html`<div
@@ -190,23 +192,27 @@ function renderFallbackMedia(input: WorkspaceEvidenceComparison) {
         .slice(0, FALLBACK_THUMBNAILS)
         .map(
           (entry) =>
-            html`<button
-              type="button"
-              data-fallback-media=${entry.artifactPath}
-              aria-label=${`Open ${entry.name}`}
-              title=${entry.name}
-              style="width:132px;height:92px;padding:0;overflow:hidden;cursor:zoom-in;"
-              @click=${() => input.openMedia(entry)}
-            >
-              ${entry.mediaType === 'image'
-                ? html`<img
-                    src=${gatewayMediaSrc(input.artifactUrl(entry.artifactPath))}
-                    alt=${entry.name}
-                    loading="lazy"
-                    style="width:100%;height:100%;object-fit:contain;display:block;"
-                  />`
-                : html`<span>▶ ${entry.name}</span>`}
-            </button>`,
+            html`<div style="width:132px;align-self:flex-start;">
+              <button
+                type="button"
+                data-fallback-media=${entry.artifactPath}
+                aria-label=${`Open ${entry.mediaType === 'image' ? evidenceLabel(entry.artifactPath, model) : entry.name}`}
+                title=${entry.name}
+                style="width:132px;height:92px;padding:0;overflow:hidden;cursor:zoom-in;"
+                @click=${() => input.openMedia(entry)}
+              >
+                ${entry.mediaType === 'image'
+                  ? html`<img
+                      src=${gatewayMediaSrc(input.artifactUrl(entry.artifactPath))}
+                      alt=${entry.name}
+                      loading="lazy"
+                      style="width:100%;height:100%;object-fit:contain;display:block;"
+                    />`
+                  : html`<span>▶ ${entry.name}</span>`}</button
+              >${entry.mediaType === 'image'
+                ? renderCaptionLines(model.screenshotCaption(entry.artifactPath))
+                : nothing}
+            </div>`,
         )}
       ${hidden > 0
         ? html`<button

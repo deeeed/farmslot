@@ -12,6 +12,10 @@ export interface LightboxItem {
   url: string;
   path: string;
   purpose: string;
+  /** The run that owns the file, when a gallery spans several. */
+  runId?: string;
+  /** The run lists the file but no longer has it. */
+  missing?: boolean;
   caption?: string;
   /** Exact report bytes verified against the retained output snapshot before opening. */
   verifiedText?: string;

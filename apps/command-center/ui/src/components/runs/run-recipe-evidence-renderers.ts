@@ -194,6 +194,7 @@ function renderThumbnails(view: RunRecipeEvidence, { evidence, artifact }: Shown
     return html`<p class="note">No screenshots or videos in this selection. Logs are below.</p>`;
   return renderWorkspaceEvidencePreview({
     title: 'Screenshots and videos',
+    captions: view.captions,
     totalCount: visual.length,
     overflowHint: `+${visual.length - MAX_THUMBNAILS} more in the file list below.`,
     items: visual.slice(0, MAX_THUMBNAILS).map((file) => ({
