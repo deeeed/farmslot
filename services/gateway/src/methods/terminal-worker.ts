@@ -337,7 +337,7 @@ export async function terminalWorkerScroll(
     const linked = usesNodeLink(nodeId);
     // A node without a pool file has no setting that turns its link off.
     const pool = resolveMachinePoolConfig(await loadPoolConfigs(), nodeId);
-    const local = !linked && pool !== undefined && isLocal(pool.host, pool.machine);
+    const local = !linked && pool !== null && isLocal(pool.host, pool.machine);
     if (pool) requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;
     if (getNode(nodeId)) {
