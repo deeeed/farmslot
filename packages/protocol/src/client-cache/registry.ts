@@ -886,7 +886,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.PROJECT_SOURCE_STATUS]: configurationDefinition,
   [Methods.PROJECT_OPERATION]: {
     ...configurationDefinition,
-    // A plan carries the pack's scripts and diffs, and lives a day at most.
+    // A plan carries diffs of the operator's files, and lives a day at most.
     persisted: false,
     maxBytes: 16 * mb,
     retention: { maxEntries: 2, maxBytes: 16 * mb },

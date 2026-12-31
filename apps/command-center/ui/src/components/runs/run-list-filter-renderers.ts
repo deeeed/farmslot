@@ -2,8 +2,6 @@ import { html, nothing } from 'lit';
 
 import { type RunsTab, shortFamilyId } from '@farmslot/protocol';
 
-import '../project-packs/farm-entry.js';
-
 interface Option<T extends string> {
   label: string;
   value: T;
