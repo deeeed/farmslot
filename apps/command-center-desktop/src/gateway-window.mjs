@@ -7,7 +7,6 @@ import { BrowserWindow, Menu, screen, session, shell } from 'electron';
 import { attachHistoryNavigation } from './navigation-history.mjs';
 import { restoreBounds, savedRoute, validateAttention } from './preferences.mjs';
 import {
-  allowsPermission,
   assertTrustedSender,
   contentSecurityPolicyForConnection,
   gatewayViewRoute,
@@ -17,6 +16,7 @@ import {
   shouldReloadUiForCspChange,
 } from './security.mjs';
 import { startUiServer } from './server.mjs';
+import { guardSession } from './session-guard.mjs';
 import { uiUrl } from './ui-source.mjs';
 import { UiUpdates } from './ui-updates.mjs';
 import { desktopViewLinkFromUrl, resolveCopyCurrentViewLink } from './view-links.mjs';
@@ -67,7 +67,15 @@ export class GatewayWindow {
   static async create(app, options) {
     const created = new GatewayWindow(app, options);
     await created.#openStorage();
-    created.#guardSession();
+    guardSession(created.#clientSession, {
+      origin: created.#server.origin,
+      developmentUrl: app.developmentUrl,
+      microphone: app.microphone,
+      reportError: app.reportError,
+      getWindow: () => created.getBrowserWindow(),
+      getConnection: () => created.#connection,
+      contentSecurityPolicy: () => created.#uiSecurityPolicy(),
+    });
     await created.updates.restoreCached();
     return created;
   }
@@ -82,9 +90,9 @@ export class GatewayWindow {
       join(this.#root, 'settings'),
       directory,
       (requestPath) => {
-        const csp = contentSecurityPolicyForConnection(this.#connection);
-        if (requestPath === '/cc/' || requestPath === '/cc/index.html') this.#lastServedUiCsp = csp;
-        return csp;
+        if (requestPath === '/cc/' || requestPath === '/cc/index.html')
+          return this.#uiSecurityPolicy();
+        return contentSecurityPolicyForConnection(this.#connection);
       },
     );
     this.updates = new UiUpdates({
@@ -98,6 +106,12 @@ export class GatewayWindow {
       notifyReady: () => this.#app.notifyUiUpdate(this),
       onStateChange: this.#app.refresh,
     });
+  }
+
+  /** The policy the UI document is served with, remembered to see when it no longer fits. */
+  #uiSecurityPolicy() {
+    this.#lastServedUiCsp = contentSecurityPolicyForConnection(this.#connection);
+    return this.#lastServedUiCsp;
   }
 
   #contents() {
@@ -443,56 +457,6 @@ export class GatewayWindow {
     this.#window.once('ready-to-show', () => this.#window?.show());
     if (this.#connection) await this.#loadUi(this.#pendingRoute ?? this.#view.route);
     else await this.#window.loadURL(`${this.#server.origin}/settings`);
-  }
-
-  #guardSession() {
-    this.#clientSession.webRequest.onHeadersReceived((details, callback) => {
-      if (
-        details.resourceType !== 'mainFrame' ||
-        !this.#developmentUrl() ||
-        !this.#isOwnUi(details.url)
-      ) {
-        callback({});
-        return;
-      }
-      const headers = { ...details.responseHeaders };
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'content-security-policy') delete headers[key];
-      }
-      this.#lastServedUiCsp = contentSecurityPolicyForConnection(this.#connection);
-      headers['Content-Security-Policy'] = [this.#lastServedUiCsp];
-      callback({ responseHeaders: headers });
-    });
-    this.#app.microphone.guard(this.#clientSession, (page, permission, details) =>
-      allowsPermission(
-        this.#window,
-        page,
-        permission,
-        details,
-        this.#server.origin,
-        this.#developmentUrl(),
-      ),
-    );
-    this.#clientSession.on('will-download', (event, item, page) => {
-      const action = linkAction(
-        item.getURL(),
-        this.#server.origin,
-        this.#connection,
-        this.#developmentUrl(),
-      );
-      if (!this.#contents() || page !== this.#contents() || action !== 'download') {
-        event.preventDefault();
-        return;
-      }
-      item.once('done', (_event, state) => {
-        if (state === 'interrupted')
-          this.#reportError(
-            'Download failed',
-            new Error('The download was interrupted. Try again.'),
-          );
-      });
-      // Electron's native Save dialog lets the user choose the destination.
-    });
   }
 
   /** Closes everything the window owned. Saved storage stays for the slot's next window. */
