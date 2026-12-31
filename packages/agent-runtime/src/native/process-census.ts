@@ -63,6 +63,17 @@ function warn(message: string): void {
   );
 }
 
+/** Backs off from a census that was slow, and back to normal after a quick one. */
+function paced(elapsedMs: number): void {
+  const next = nextCensusInterval(intervalMs, { answered: true, elapsedMs });
+  if (misses) warn(`recovered after ${misses} missed`);
+  else if (next > observerCensusIntervalMs && intervalMs === observerCensusIntervalMs)
+    warn(`degraded: ps took ${Math.round(elapsedMs)} ms, so censuses run less often`);
+  else if (next < intervalMs) warn('recovered: ps answers quickly again');
+  misses = 0;
+  intervalMs = next;
+}
+
 /** No answer: every owner keeps its last observation, and its own stop still reads afresh. */
 function missed(reason: string): void {
   misses++;
@@ -70,8 +81,6 @@ function missed(reason: string): void {
 }
 
 function answered(participants: CensusObserver[], snapshot: Map<number, ProcessIdentity>): void {
-  if (misses) warn(`recovered after ${misses} missed`);
-  misses = 0;
   for (const observer of participants) {
     // A scan started before registration or disposal cannot update that tree.
     if (!observers.has(observer)) continue;
@@ -88,6 +97,7 @@ function answered(participants: CensusObserver[], snapshot: Map<number, ProcessI
 function runCensus(): void {
   scanning = true;
   const participants = [...observers];
+  const owned = () => participants.some((observer) => observers.has(observer));
   const startedAt = performance.now();
   let expired = false;
   const child = execFile(
@@ -102,17 +112,18 @@ function runCensus(): void {
     (error, output) => {
       clearTimeout(deadline);
       scanning = false;
-      const killed = error !== null && censusKilled(error);
-      if (expired || killed || !error)
-        intervalMs = nextCensusInterval(intervalMs, {
-          answered: !expired && !error,
-          elapsedMs: performance.now() - startedAt,
-        });
-      // A late callback cannot rehabilitate the snapshot that missed its deadline.
-      if (!expired) {
-        if (!error) answered(participants, parseProcesses(output));
-        else if (killed) missed('ps was killed before it answered');
-        else
+      // A scan whose owners all left says nothing to the ones that joined since.
+      if (owned()) {
+        const elapsedMs = performance.now() - startedAt;
+        const killed = !expired && error !== null && censusKilled(error);
+        if (killed) missed('ps was killed before it answered');
+        // A late callback cannot rehabilitate the snapshot that missed its deadline.
+        if (expired || killed)
+          intervalMs = nextCensusInterval(intervalMs, { answered: false, elapsedMs });
+        else if (!error) {
+          paced(elapsedMs);
+          answered(participants, parseProcesses(output));
+        } else
           for (const observer of participants) if (observers.has(observer)) observer.failed(error);
       }
       scheduleCensus();
@@ -123,9 +134,9 @@ function runCensus(): void {
   // not be joined by more of them. Observation resumes once it closes.
   const expire = () => {
     child.kill('SIGKILL');
-    missed(
-      expired ? 'ps has not exited after SIGKILL' : `ps exceeded ${observerCensusDeadlineMs} ms`,
-    );
+    // One that outlives its kill holds up whoever is waiting now, not only its own owners.
+    if (expired) missed('ps has not exited after SIGKILL');
+    else if (owned()) missed(`ps exceeded ${observerCensusDeadlineMs} ms`);
     expired = true;
     deadline = setTimeout(expire, observerCensusDeadlineMs);
     deadline.unref();

@@ -12,13 +12,9 @@ import type { NativeEventInput } from '../types.js';
 import { admit } from './admission.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
-import {
-  ownedRecord,
-  reconcileMissingProcess,
-  RESUMABLE_STOPPED_RECOVERY,
-  STOPPED_RECOVERY,
-} from './process-liveness.js';
+import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { createSession } from './startup.js';
+import { STOPPED_MID_TURN, STOPPED_RECOVERY, updateStoppedRecovery } from './stop-recovery.js';
 import {
   isEndedState,
   type ManagerState,
@@ -32,8 +28,6 @@ const CRASHED_IDLE_RECOVERY =
   'Native host stopped while this session was idle. Resume to continue this session.';
 const CRASHED_IDLE_UNCONFIRMED =
   'Native host stopped while this session was idle. Verify its old process group is stopped, then resume to continue this session.';
-/** Its process may only be confirmed stopped after this event, so the event claims neither. */
-const STOPPED_MID_TURN = 'Native host stopped mid-turn.';
 
 /** The host a client retired on purpose, from the marker it leaves; read once. */
 export function readGracefulRetireHostPid(state: Pick<ManagerState, 'root'>): number | undefined {
@@ -84,13 +78,11 @@ function settle(
       if (command.state === 'pending' && !command.queued) command.state = 'unknown';
   if (idle) markClosed(record.info);
   else markFailed(record.info);
-  if (idle) record.info.recovery = clean ? IDLE_RECOVERY : CRASHED_IDLE_RECOVERY;
-  else
-    record.info.recovery =
-      resumes && record.info.processStopped ? RESUMABLE_STOPPED_RECOVERY : STOPPED_RECOVERY;
+  record.info.recovery = idle ? (clean ? IDLE_RECOVERY : CRASHED_IDLE_RECOVERY) : STOPPED_RECOVERY;
   // A host that also ends before the resume succeeds does not extend the time to resume.
   record.info.hostStoppedAt ??= new Date().toISOString();
   if (resumes) record.info.resumesOnInput = true;
+  updateStoppedRecovery(record.info);
   const event: NativeEventInput = {
     type: 'session.closed',
     text: !idle && resumes ? STOPPED_MID_TURN : record.info.recovery,
@@ -220,8 +212,7 @@ export class HostStoppedSessions {
     if (recovery?.unsettled) settle(this.state, record, { idle: recovery.idle, resumes: false });
     else if (record.info.resumesOnInput) {
       delete record.info.resumesOnInput;
-      if (record.info.recovery === RESUMABLE_STOPPED_RECOVERY)
-        record.info.recovery = STOPPED_RECOVERY;
+      updateStoppedRecovery(record.info);
       persistRecord(this.state, record);
     }
   }

@@ -137,6 +137,62 @@ test('the census interval backs off while ps is slow or missed and resets on a q
   assert.equal(nextCensusInterval(30_000, quick), 1_000);
 });
 
+test('a slow answer warns and backs off, and a retired scan does not slow the next owner', (t) => {
+  const tree = new NativeProcessTree(process.pid);
+  const census = tree
+    .snapshot()
+    .map((entry) => `${entry.pid} ${entry.parent} ${entry.group} ${entry.identity}`)
+    .join('\n');
+  type ExecFile = typeof childProcess.execFile;
+  let complete!: (error: Error | null, stdout: string, stderr: string) => void;
+  let scans = 0;
+  t.mock.method(childProcess, 'execFile', (...args: Parameters<ExecFile>) => {
+    scans++;
+    complete = args.at(-1) as typeof complete;
+    return new childProcess.ChildProcess();
+  });
+  syncBuiltinESMExports();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const warnings: string[] = [];
+  t.mock.method(process.stderr, 'write', (line: string) => {
+    warnings.push(line);
+    return true;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fail = (error: Error) => {
+    throw error;
+  };
+  let stop = tree.observe(fail);
+  t.after(() => {
+    stop();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const answer = (elapsedMs: number) => {
+    now += elapsedMs;
+    complete(null, census, '');
+  };
+  t.mock.timers.tick(1000);
+  answer(5000);
+  assert.match(warnings[0]!, /degraded: ps took 5000 ms/);
+  t.mock.timers.tick(4999);
+  assert.equal(scans, 1);
+  t.mock.timers.tick(1);
+  answer(200);
+  assert.match(warnings[1]!, /recovered: ps answers quickly again/);
+  t.mock.timers.tick(1000);
+  assert.equal(scans, 3);
+  // Its only owner leaves during the scan, whose kill is then nobody's miss.
+  stop();
+  stop = tree.observe(fail);
+  complete(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+  t.mock.timers.tick(1000);
+  assert.equal(scans, 4, 'the next owner waited out the retired scan');
+  answer(200);
+  assert.equal(warnings.length, 2);
+});
+
 test('periodic scans are shared and an in-flight failure does not reach replaced subscribers', async (t) => {
   const tree = new NativeProcessTree(process.pid);
   const second = new NativeProcessTree(process.pid);

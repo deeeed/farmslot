@@ -9,13 +9,8 @@ import {
 
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
+import { updateStoppedRecovery } from './stop-recovery.js';
 import type { ManagerState, SessionRecord } from './types.js';
-
-export const STOPPED_RECOVERY =
-  'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
-/** Only for a session with `resumesOnInput` whose process is confirmed stopped. */
-export const RESUMABLE_STOPPED_RECOVERY =
-  'Native host stopped mid-turn. The old process is confirmed stopped. Send a message to resume the saved session in place.';
 
 export function recordedLeaderAlive(
   record: SessionRecord,
@@ -127,8 +122,7 @@ export function reconcileMissingProcess(
   // authoritative, so recheck every identity without observations first.
   if (processRemains(state, record)) return;
   record.info.processStopped = true;
-  if (record.info.resumesOnInput && record.info.recovery === STOPPED_RECOVERY)
-    record.info.recovery = RESUMABLE_STOPPED_RECOVERY;
+  updateStoppedRecovery(record.info);
   delete record.adapter;
   delete record.startup;
   delete record.detachedGroupsAlive;

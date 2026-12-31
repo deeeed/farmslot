@@ -14,7 +14,7 @@ import { closeSession } from './close.js';
 import { compactEventDiagnostics } from './diagnostics.js';
 import { HostStoppedSessions } from './host-stop.js';
 import { loadPersistedSessions, persistRecord } from './journal.js';
-import { replayJournal } from './journal-replay.js';
+import { hydrateRecord, replayJournal } from './journal-replay.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { type JournalEntry, NativeCommandReceipts, type SessionRecord } from './types.js';
@@ -218,6 +218,44 @@ function exitedPid(): number {
   });
   return Number(child.stdout.trim());
 }
+
+test('a session an older host stopped loses its manual-verification text, on load and on read', () => {
+  const strict =
+    'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
+  const state = makeState();
+  try {
+    const lost = { state: 'failed', processPid: exitedPid(), processStopped: true } as const;
+    const saved: Array<[string, Partial<NativeSessionInfo>]> = [
+      ['resumable', { resumesOnInput: true, error: strict }],
+      ['otherError', { resumesOnInput: true, error: 'Out of credits' }],
+      ['unconfirmed', { resumesOnInput: true, error: strict, processStopped: undefined }],
+      ['worker', { workerManaged: true, workerLeaseId: 'lease', error: strict }],
+    ];
+    for (const [id, info] of saved) {
+      const record = makeRecord(makeInfo(id, { ...lost, recovery: strict, ...info }));
+      state.sessions.set(id, record);
+      persistRecord(state, record);
+    }
+    const next = makeState(state.root);
+    loadPersistedSessions(next, () => assert.fail('every session had ended'));
+    const check = () => {
+      const copy = (id: string) => {
+        const { recovery, error } = next.sessions.get(id)!.info;
+        return [recovery, error];
+      };
+      assert.match(copy('resumable')[0]!, /confirmed stopped\. Send a message to resume/);
+      assert.equal(copy('resumable')[1], 'Native host stopped mid-turn.');
+      assert.match(copy('otherError')[0]!, /confirmed stopped\. Send a message to resume/);
+      assert.equal(copy('otherError')[1], 'Out of credits');
+      for (const id of ['unconfirmed', 'worker']) assert.deepEqual(copy(id), [strict, strict], id);
+    };
+    check();
+    for (const record of next.sessions.values()) hydrateRecord(next, record);
+    check();
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
 
 test('a host crash closes cleanly idle standalone sessions and fails interrupted ones and workers', () => {
   const state = makeState();

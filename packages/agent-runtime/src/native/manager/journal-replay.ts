@@ -18,6 +18,7 @@ import { hydrateReplayedConversation } from './conversation-view.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { dueFold, restoreJournalInfo, saveFold } from './journal-checkpoint.js';
 import { hydratedOf } from './session-hydration.js';
+import { updateStoppedRecovery } from './stop-recovery.js';
 import { dormantWindows, keepTurnIndex, TurnIndex } from './turn-window.js';
 import {
   type FileRestoreState,
@@ -129,6 +130,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
+  updateStoppedRecovery(info);
   if (checkpoint) saveFold(state, path, checkpoint, from);
   keepTurnIndex(retained.events, index);
   const processes = journalProcesses(processEntries);
