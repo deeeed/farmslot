@@ -280,7 +280,13 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `principal.retire`                      | admin                |                                                                                    |
 | `principal.reuseRetiredId`              | admin                |                                                                                    |
 | `principal.revokeRole`                  | admin                |                                                                                    |
+| `project.checkUpdates`                  | admin                |                                                                                    |
+| `project.export`                        | admin                |                                                                                    |
+| `project.import`                        | admin                |                                                                                    |
 | `project.integrationStatus`             | admin                |                                                                                    |
+| `project.operation`                     | admin                |                                                                                    |
+| `project.sourceStatus`                  | admin                |                                                                                    |
+| `project.update`                        | admin                |                                                                                    |
 | `providerAccounts.resetOptions`         | admin                |                                                                                    |
 | `providerAccounts.snapshot`             | admin                |                                                                                    |
 | `providerAccounts.useReset`             | admin                |                                                                                    |

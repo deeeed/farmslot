@@ -303,6 +303,12 @@ export const Methods = {
   CONFIG_PROJECT_AUTO_RECOVERY_UPDATE: 'config.project.autoRecovery.update',
   CONFIG_PROJECT_BACKLOG_UPDATE: 'config.project.backlog.update',
   PROJECT_INTEGRATION_STATUS: 'project.integrationStatus',
+  PROJECT_IMPORT: 'project.import',
+  PROJECT_UPDATE: 'project.update',
+  PROJECT_EXPORT: 'project.export',
+  PROJECT_OPERATION: 'project.operation',
+  PROJECT_SOURCE_STATUS: 'project.sourceStatus',
+  PROJECT_CHECK_UPDATES: 'project.checkUpdates',
   // Filesystem, then Git reads and working-tree actions
   FS_LIST: 'fs.list',
   FS_INDEX: 'fs.index',

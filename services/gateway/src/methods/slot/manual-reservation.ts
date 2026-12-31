@@ -24,7 +24,7 @@ import {
 import { GatewayMethodError } from '../../core/method-error.js';
 import { manualReservationFromRow } from '../../fleet/manual-reservation.js';
 import { loadFleetStatus, loadProjectConfig, statusRowLifecycle } from '../../fleet/state.js';
-import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { assertFarmAdmissionOpen } from '../../host-services/farm-packs.js';
 import { noteClosedChatSession } from '../../native-control/session-links-route.js';
 import { nativeSessionRoute } from '../native-session.js';
 
@@ -309,7 +309,7 @@ export async function slotClaimManual(
 ): Promise<SlotClaimManualResult> {
   const slotId = typeof params?.slotId === 'string' ? params.slotId.trim() : '';
   if (!slotId) throw new GatewayMethodError('INVALID_PARAMS', 'slotId is required');
-  assertPackAutoUpdateAdmissionOpen();
+  assertFarmAdmissionOpen({ slotId });
 
   const deps: SlotManualReservationDeps = { ...defaultDeps(), ...overrides };
   let vars: SlotVars;
@@ -344,7 +344,7 @@ export async function slotClaimManual(
   const { claimed, epoch } = await deps.claimSlotStatusIf(
     slotId,
     (row) => {
-      assertPackAutoUpdateAdmissionOpen();
+      assertFarmAdmissionOpen({ slotId });
       return canClaimSlotRowManually(row);
     },
     {

@@ -9,7 +9,9 @@ export {
   resolveMachinePool,
   resolveMachinePoolEntry,
 } from './machine-pool.js';
+export { acquireLock, GUARD_WAIT_MS, WorkspaceLockedError } from './onboarding-lock.js';
 export * from './owned-paths.js';
+export * from './pack-checks.js';
 export * from './pack-requires.js';
 export {
   readStaticPiLiteLlmConfig,
@@ -17,6 +19,7 @@ export {
   resolveLiteLlmEndpoint,
   type StaticPiLiteLlmConfig,
 } from './pi-static-endpoint.mjs';
+export * from './pool-lock.js';
 export {
   farmslotRoot,
   readWorkspaceState,

@@ -9,16 +9,18 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
-import type { PackOrigin } from '@farmslot/protocol';
+import type { PackOrigin, PackPreferences } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import {
+  acquireLock,
+  GUARD_WAIT_MS,
   readWorkspaceState,
   resolveWorkspaceRoot,
   WORKSPACE_STATE_FILE,
+  WorkspaceLockedError,
 } from '@farmslot/slot-config';
 
-import { acquireLock, GUARD_WAIT_MS, WorkspaceLockedError } from './onboarding-lock.js';
 import { generatePool, poolFileName, writeJsonAtomic, writePool } from './pool-config.js';
 import { commandPath } from './prereqs.js';
 import { repoRoot } from './repo-root.js';
@@ -34,6 +36,7 @@ export interface PackState {
   slots: string[];
   /** The installed version; absent on installs older than ADR-089. */
   origin?: PackOrigin;
+  preferences?: PackPreferences;
 }
 
 export interface WorkspaceState {

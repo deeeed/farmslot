@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { resolveSharedViewLink } from '@farmslot/protocol/surfaces/view-links';
 
-import { routeFromDeepLink } from '../src/deep-links.mjs';
+import { routeFromDeepLink, routeFromProfileLink } from '../src/deep-links.mjs';
 import { attentionBadge } from '../src/preferences.mjs';
 import { viewLinkFromRoute } from '../src/view-links.mjs';
 
@@ -46,6 +46,22 @@ test('external links cannot supply authority, credentials, actions or arbitrary 
     'farmslot://run/' + 'x'.repeat(513),
   ])
     assert.equal(routeFromDeepLink(value), null, String(value));
+});
+
+test('an import link opens the prefilled form and nothing else', () => {
+  const pack = 'https://github.com/acme/farm';
+  const route = `#import?pack=${encodeURIComponent(pack)}`;
+  assert.equal(routeFromDeepLink(`farmslot://import?pack=${pack}`), route);
+  assert.equal(routeFromDeepLink(`farmslot://import?pack=${pack}&ref=main`), `${route}&ref=main`);
+  assert.equal(routeFromProfileLink(`farmslot-dev://import?pack=${pack}`, 'farmslot-dev'), route);
+  for (const value of [
+    'farmslot://import',
+    'farmslot://import?pack=/etc/passwd',
+    'farmslot://import?pack=https://user:token@github.com/acme/farm',
+    `farmslot://import?pack=${pack}&step=apply`,
+    `farmslot://import?pack=${pack}&ref=-x`,
+  ])
+    assert.equal(routeFromDeepLink(value), null, value);
 });
 
 test('full-view copy links reopen through the incoming OS link handler', () => {

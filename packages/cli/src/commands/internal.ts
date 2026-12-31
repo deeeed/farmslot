@@ -132,10 +132,23 @@ function parseExtraVars(extras: string[]): Record<string, string> {
   return out;
 }
 
-export function registerInternalCommand(program: Command): void {
+function internalCommandGroup(program: Command): Command {
   const internal = program
     .command('internal')
     .description('Gateway-free plumbing for lifecycle scripts (stable output contracts)');
+  internal
+    .command('project-operation <request-file>')
+    .description('Run one project import, update, check or export for the gateway')
+    .action(async (requestFile: string) => {
+      // Loaded here: the pack engine is large, and lifecycle scripts call this command group often.
+      const { runProjectOperation } = await import('../onboarding/project-operation-child.js');
+      if (!(await runProjectOperation(requestFile))) process.exitCode = 1;
+    });
+  return internal;
+}
+
+export function registerInternalCommand(program: Command): void {
+  const internal = internalCommandGroup(program);
 
   internal
     .command('task-init <input-file>')

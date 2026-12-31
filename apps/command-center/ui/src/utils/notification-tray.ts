@@ -75,6 +75,7 @@ const labels: Record<string, string> = {
   'gateway.status': 'Farmslot updates',
   'node.list': 'Nodes',
   'config.projects': 'Projects',
+  'project.sourceStatus': 'Farm source',
   'sources.status': 'Sources',
   'dispatch.queue.list': 'Dispatch queue',
 };

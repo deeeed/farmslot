@@ -254,8 +254,8 @@ export async function exportProjectPack(
   if (rulesDir) entries.push(...packLevelEntries(rulesDir, options.wholePack ?? false));
   const single = !options.wholePack;
   if (single && manifest?.hooks)
-    notes.push('left out the pack-level hooks; --whole-pack keeps them');
-  if (!options.includeLearnings) notes.push('left out learnings/; --include-learnings adds them');
+    notes.push('the pack-level hooks are left out; an export of the whole pack keeps them');
+  if (!options.includeLearnings) notes.push('learnings/ is left out unless you include it');
   const exported = exportManifest(project, manifest, projects, !single);
   entries.push({
     path: 'pack.json',

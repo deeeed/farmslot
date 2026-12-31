@@ -42,7 +42,7 @@ import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmu
 import { releaseIdleSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { assertSlotMounted } from '../../fleet/slot-storage.js';
-import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { assertFarmAdmissionOpen } from '../../host-services/farm-packs.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import {
   assertSkillsOverrideDisjointFromSlot,
@@ -223,7 +223,7 @@ export async function slotPrepare(
   signal?: AbortSignal,
   opts?: SlotPrepareInternalOptions,
 ): Promise<SlotPrepareResult> {
-  assertPackAutoUpdateAdmissionOpen();
+  assertFarmAdmissionOpen({ slotId: params.slotId });
   await assertWorkspaceRecoverySettled(params.slotId, opts?.duringRelease);
   // A prepare for a run takes that run's context: the first of runId / bindRunId naming a live run.
   const run = [params.runId, params.bindRunId]

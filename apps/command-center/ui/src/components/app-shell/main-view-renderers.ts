@@ -129,6 +129,12 @@ const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) =
     analytics: () =>
       renderLazyView(shellLazyPanels, 'analytics', () => html`<analytics-panel></analytics-panel>`),
     config: renderSettingsRoute,
+    import: () =>
+      renderLazyView(
+        shellLazyPanels,
+        'import',
+        () => html`<project-import-panel></project-import-panel>`,
+      ),
     doctor: renderSettingsRoute,
     slot: (host) =>
       renderLazyView(

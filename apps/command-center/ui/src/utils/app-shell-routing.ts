@@ -45,6 +45,7 @@ export const VALID_SHELL_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
   'intelligence',
   'analytics',
   'config',
+  'import',
   'doctor',
 ]);
 

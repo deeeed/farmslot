@@ -133,10 +133,10 @@ test('a recorded ref is followed by later adds and updates, and a rewritten tag 
   const pack = farm.remote('team-pack', packFiles(product.url));
   git(pack.src, 'tag', '-a', 'v1', '-m', 'v1');
   const tagged = pack.push({ 'projects/app-farm/templates/worker.md': 'main\n' });
-  const shown = await plan(farm, { kind: 'import', source: pack.url, ref: 'v1', noSetup: true });
+  const shown = await plan(farm, { kind: 'import', source: pack.url, ref: 'v1' });
   assert.equal(shown.files.length > 0 && shown.files.every(({ change }) => change === 'add'), true);
   assert.equal(existsSync(farm.project()), false, 'planning installs nothing');
-  await applyPackOperation(shown, farm.ws, farm.progress);
+  await applyPackOperation({ ...shown, noSetup: true }, farm.ws, farm.progress);
   assert.equal(readFileSync(template(farm), 'utf-8'), 'v1\n');
   assert.equal(farm.pack().origin?.ref, 'v1');
   await projectAdd(pack.url, farm.ws, farm.progress, { noSetup: true });

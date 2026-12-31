@@ -1,9 +1,7 @@
 // onboarding/pack-source.ts: which pack sources are accepted, and how they are printed.
-import { existsSync, readFileSync } from 'node:fs';
-
-import { canonicalSourceRepo, isRecord } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { canonicalSourceRepo, isPackRef } from '@farmslot/protocol';
 import { isGitPackSource } from '@farmslot/protocol/node/farmslot-home';
+import { sourceBoundProjects } from '@farmslot/slot-config';
 
 import { PackOperationError } from './pack-error.js';
 
@@ -48,7 +46,7 @@ export function recordedPackSource(source: string): string {
 
 /** A branch, tag or commit name safe to hand to Git. */
 export function assertPackRef(ref: string): string {
-  if (!ref || ref.startsWith('-') || /[\s\x00-\x1f\x7f:?*[\\^~]|\.\./.test(ref))
+  if (!isPackRef(ref))
     throw new PackOperationError(
       'REF_MISSING',
       `not a branch, tag or commit: ${JSON.stringify(ref)}`,
@@ -57,14 +55,6 @@ export function assertPackRef(ref: string): string {
 }
 
 export const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-/** Projects ADR-069 sources supply. Their updates belong to `farmslot sources sync`. */
-export function sourceBoundProjects(): Set<string> {
-  const file = currentFarmPaths('gateway').configFiles.sources;
-  if (!existsSync(file)) return new Set();
-  const config: unknown = JSON.parse(readFileSync(file, 'utf-8'));
-  return new Set(isRecord(config) && isRecord(config.packs) ? Object.keys(config.packs) : []);
-}
 
 export function assertNotSourceBound(projects: readonly string[]): void {
   const bound = sourceBoundProjects();

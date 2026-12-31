@@ -460,9 +460,15 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## project.\*
 
-| Method                      | Surface       | CLI command                 | TUI | Note |
-| --------------------------- | ------------- | --------------------------- | --- | ---- |
-| `project.integrationStatus` | typed-command | `farmslot project maturity` |     |      |
+| Method                      | Surface       | CLI command                       | TUI | Note                                                                                              |
+| --------------------------- | ------------- | --------------------------------- | --- | ------------------------------------------------------------------------------------------------- |
+| `project.integrationStatus` | typed-command | `farmslot project maturity`       |     |                                                                                                   |
+| `project.import`            | typed-command | `farmslot project import`         |     |                                                                                                   |
+| `project.update`            | typed-command | `farmslot project update`         |     |                                                                                                   |
+| `project.export`            | typed-command | `farmslot project export`         |     |                                                                                                   |
+| `project.operation`         | na            |                                   |     | Progress of an import or update started in Command Center; the CLI runs the same engine in place. |
+| `project.sourceStatus`      | typed-command | `farmslot project status`         |     |                                                                                                   |
+| `project.checkUpdates`      | typed-command | `farmslot project status --check` |     |                                                                                                   |
 
 ## providerAccounts.\*
 

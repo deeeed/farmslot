@@ -193,7 +193,6 @@ export async function stagePackArchive(
       kind: 'archive',
       archiveSha256: sha256,
       installedAt: new Date().toISOString(),
-      autoCheckUpdates: false,
     },
   };
 }

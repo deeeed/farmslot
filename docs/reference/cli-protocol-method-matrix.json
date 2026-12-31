@@ -1142,9 +1142,33 @@
       "surface": "typed-command",
       "command": "farmslot principal revokeRole"
     },
+    "project.checkUpdates": {
+      "surface": "typed-command",
+      "command": "farmslot project status --check"
+    },
+    "project.export": {
+      "surface": "typed-command",
+      "command": "farmslot project export"
+    },
+    "project.import": {
+      "surface": "typed-command",
+      "command": "farmslot project import"
+    },
     "project.integrationStatus": {
       "surface": "typed-command",
       "command": "farmslot project maturity"
+    },
+    "project.operation": {
+      "surface": "na",
+      "note": "Progress of an import or update started in Command Center; the CLI runs the same engine in place."
+    },
+    "project.sourceStatus": {
+      "surface": "typed-command",
+      "command": "farmslot project status"
+    },
+    "project.update": {
+      "surface": "typed-command",
+      "command": "farmslot project update"
     },
     "providerAccounts.resetOptions": {
       "surface": "na",

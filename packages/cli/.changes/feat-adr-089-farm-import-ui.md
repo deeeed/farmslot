@@ -1,0 +1,2 @@
+- `farmslot project import` leaves a new pack's `hooks.auto_update` off. `--allow-auto-update-hook` switches it on.
+- Background update checks are on for imported packs. `--no-auto-check` switches them off.

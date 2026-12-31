@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { PACK_SYNC_BACKUPS, projectAdd } from './add.js';
-import { applyPackOperation, discardPlan } from './pack-operation.js';
+import { applyPackOperation, discardPlan, savePackPreferences } from './pack-operation.js';
 import {
   failsWith,
   git,
@@ -28,7 +28,8 @@ test('project add records the commit, and a re-add keeps the settings Command Ce
   assert.equal(farm.pack().origin?.installedSha, first);
   assert.equal(farm.pack().origin?.kind, 'git');
   assert.equal(farm.pack().origin?.ref, undefined);
-  assert.equal(farm.pack().origin?.autoCheckUpdates, false);
+  // `project add` predates the choices: the pack keeps running its own updater.
+  assert.equal(farm.pack().preferences, undefined);
 
   // Exactly what config.project.autoRecovery.update and config.project.backlog.update write.
   const file = join(farm.project(), 'project.json');
@@ -156,8 +157,9 @@ test('import refuses a directory nobody registered until it is claimed, and a cl
     'project.json': { ...PROJECT_JSON, repo_url: product.url },
     'local.md': 'mine\n',
   });
-  const taken = await plan(farm, { kind: 'import', source: pack.url, noSetup: true });
-  assert.match(taken.blockers.join(), /--claim app-farm/);
+  const taken = await plan(farm, { kind: 'import', source: pack.url });
+  assert.match(taken.blockers.join(), /projects\/app-farm exists and no pack owns it/);
+  assert.deepEqual(taken.claimable, ['app-farm']);
   await assert.rejects(applyPackOperation(taken, farm.ws, farm.progress), failsWith('NAME_TAKEN'));
   discardPlan(taken.operationId);
   assert.equal(projectSourceStatus(farm.ws)[0].kind, 'unmanaged');
@@ -171,6 +173,45 @@ test('import refuses a directory nobody registered until it is claimed, and a cl
   await applyPackOperation({ ...claim, overwriteLocal: 'all' }, farm.ws, farm.progress);
   assert.equal(projectSourceStatus(farm.ws)[0].kind, 'installed');
   assert.deepEqual(farm.pool().slots, []);
+  assert.deepEqual(farm.pack().preferences, { allowAutoUpdateHook: false });
+});
+
+test("a new import keeps the pack's own updater off until it is allowed", async (t) => {
+  const farm = await packFarm(t);
+  const product = farm.remote('product', { 'README.md': 'product\n' });
+  const files = packFiles(product.url);
+  const manifest = { ...(files['pack.json'] as object), hooks: { auto_update: 'echo updated' } };
+  const pack = farm.remote('team-pack', { ...files, 'pack.json': manifest });
+  const request = { kind: 'import', source: pack.url } as const;
+  const shown = await plan(farm, request);
+  assert.equal(shown.autoUpdateHook, true);
+  await applyPackOperation({ ...shown, noSetup: true }, farm.ws, farm.progress);
+  assert.deepEqual(farm.pack().preferences, { allowAutoUpdateHook: false });
+
+  await savePackPreferences('app-farm', { allowAutoUpdateHook: true }, farm.ws);
+  await savePackPreferences('app-farm', { autoCheckUpdates: false }, farm.ws);
+  const chosen = { allowAutoUpdateHook: true, autoCheckUpdates: false };
+  assert.deepEqual(farm.pack().preferences, chosen);
+  // Neither an update nor importing the same source again resets a choice.
+  pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
+  await update(farm);
+  assert.deepEqual(farm.pack().preferences, chosen);
+  const again = await plan(farm, request);
+  await applyPackOperation(
+    { ...again, noSetup: true, preferences: { autoCheckUpdates: true } },
+    farm.ws,
+    farm.progress,
+  );
+  assert.deepEqual(farm.pack().preferences, { ...chosen, autoCheckUpdates: true });
+  assert.deepEqual(projectSourceStatus(farm.ws)[0].preferences, farm.pack().preferences);
+});
+
+test('a pack installed before the choice existed keeps its updater through an import', async (t) => {
+  const { farm, pack } = await installed(t);
+  pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
+  const again = await plan(farm, { kind: 'import', source: pack.url });
+  await applyPackOperation({ ...again, noSetup: true }, farm.ws, farm.progress);
+  assert.notEqual(farm.pack().preferences?.allowAutoUpdateHook, false);
 });
 
 test('files a plan never showed are not installed, and those in the way are stashed', async (t) => {

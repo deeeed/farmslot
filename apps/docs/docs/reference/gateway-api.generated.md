@@ -359,7 +359,13 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `principal.retire`                      | principal        | bounded-write | —                                  | —                                  | Principal Retire gateway method.                      |
 | `principal.reuseRetiredId`              | principal        | bounded-write | —                                  | —                                  | Principal ReuseRetiredId gateway method.              |
 | `principal.revokeRole`                  | principal        | bounded-write | —                                  | —                                  | Principal RevokeRole gateway method.                  |
+| `project.checkUpdates`                  | project          | bounded-write | —                                  | —                                  | Project CheckUpdates gateway method.                  |
+| `project.export`                        | project          | bounded-write | —                                  | —                                  | Project Export gateway method.                        |
+| `project.import`                        | project          | high-impact   | —                                  | —                                  | Project Import gateway method.                        |
 | `project.integrationStatus`             | project          | read-only     | `ProjectIntegrationMaturityParams` | `ProjectIntegrationMaturityResult` | Project IntegrationStatus gateway method.             |
+| `project.operation`                     | project          | read-only     | —                                  | —                                  | Project Operation gateway method.                     |
+| `project.sourceStatus`                  | project          | read-only     | —                                  | —                                  | Project SourceStatus gateway method.                  |
+| `project.update`                        | project          | high-impact   | —                                  | —                                  | Project Update gateway method.                        |
 | `providerAccounts.resetOptions`         | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts ResetOptions gateway method.         |
 | `providerAccounts.snapshot`             | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts Snapshot gateway method.             |
 | `providerAccounts.useReset`             | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts UseReset gateway method.             |
@@ -675,6 +681,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `prReview.held.updated`               | prReview  | PrReview Held Updated gateway event.               |
 | `prWatch.policy.updated`              | prWatch   | PrWatch Policy Updated gateway event.              |
 | `prWatch.updated`                     | prWatch   | PrWatch Updated gateway event.                     |
+| `project.operation.step`              | project   | Project Operation Step gateway event.              |
 | `queue.updated`                       | queue     | Queue Updated gateway event.                       |
 | `resource.changed`                    | resource  | Resource Changed gateway event.                    |
 | `resource.relaunched`                 | resource  | Resource Relaunched gateway event.                 |

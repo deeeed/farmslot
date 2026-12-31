@@ -40,6 +40,7 @@ export type ShellLazyPanelKey =
   | 'native'
   | 'member'
   | 'config'
+  | 'import'
   | 'drops'
   | 'doctor'
   | 'settings-interface'
@@ -168,6 +169,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Settings',
     tagName: 'config-panel',
     load: () => import('../config/config-panel.js'),
+  },
+  import: {
+    label: 'Import',
+    tagName: 'project-import-panel',
+    load: () => import('../project-packs/project-import-panel.js'),
   },
   drops: {
     label: 'Drops',
@@ -304,6 +310,7 @@ const STATIC_ROUTE_LAZY_KEYS: Partial<Record<ShellRoute, ShellLazyPanelKey>> = {
   intelligence: 'intelligence',
   analytics: 'analytics',
   config: 'config',
+  import: 'import',
   doctor: 'doctor',
   slot: 'slot',
 };

@@ -1,6 +1,6 @@
 # ADR-089: Farm import, export and stale-config detection
 
-**Status:** Accepted for PR 1 (2026-12-31); [PR 1 notes](#pr-1-implementation-notes) records what it shipped. PR 2 and PR 3 are Proposed, and so are the [open decisions](#open-decisions)
+**Status:** Accepted for PR 1 and PR 2 (2026-12-31); [PR 1 notes](#pr-1-implementation-notes) and [PR 2 notes](#pr-2-implementation-notes) record what they shipped. PR 3 is Proposed, and so are the [open decisions](#open-decisions) marked open
 **Date:** 2026-12-31
 **Owner:** Arthur / Farmslot
 **Extends:** ADR-069 (declared pinned sources), ADR-084 (gateway roles), ADR-088 (interactive lead-driven runs)
@@ -88,7 +88,7 @@ The CLI commands call the same engine directly, so they work before any gateway 
 # Import. Without --yes it prints the plan and asks.
 farmslot project import <git-url | dir | file.zip | file.tar.gz> \
   [--ref <branch|tag|sha>] [--project <name>]... [--slots <spec>] \
-  [--reference <dir>] [--no-setup] [--auto-check] [--claim <project>] \
+  [--reference <dir>] [--no-setup] [--no-auto-check] [--claim <project>] \
   [--allow-auto-update-hook] [--yes] [--json]
 
 # A Git repo with no pack.json. Uses the default templates.
@@ -430,10 +430,10 @@ Unit tests cover only pure logic: archive entry rules, URL and link parsing, and
 
 ## Open decisions
 
-1. **Should new Git imports be plain installs or ADR-069 sources?** I recommend plain installs with a manual update. ADR-069 gives stronger guarantees, but it follows branches by itself, blocks runs when stale, and does not accept submodule packs.
-2. **What happens to a local repo when someone adopts it?** I recommend cloning a slot from it with `--reference` and leaving the original alone. `--take-over` makes it the slot, and slots get reset and cleaned. One click should not do that to someone's working copy.
-3. **Should `hooks.auto_update` be off for newly imported packs?** I recommend yes, with a checkbox in the review. Today it is on by default, which means an imported repo can run its own code on a schedule.
-4. **When does interactive become the default for adopted farms?** ADR-088 is accepted, and its open question asked for two weeks of explicit use. I recommend holding `lead_run_mode` until ADR-088 PR 1 ships, then setting it for newly adopted repos only.
+1. **Should new Git imports be plain installs or ADR-069 sources?** Decided for PR 2: plain installs. I recommended plain installs with a manual update. ADR-069 gives stronger guarantees, but it follows branches by itself, blocks runs when stale, and does not accept submodule packs.
+2. Open, PR 3. **What happens to a local repo when someone adopts it?** I recommend cloning a slot from it with `--reference` and leaving the original alone. `--take-over` makes it the slot, and slots get reset and cleaned. One click should not do that to someone's working copy.
+3. **Should `hooks.auto_update` be off for newly imported packs?** Decided for PR 2: yes, with a switch in the review and in Settings. Packs installed before keep running theirs. Background checks for updates are the opposite: on by default, because they only look.
+4. Open, PR 3. **When does interactive become the default for adopted farms?** ADR-088 is accepted, and its open question asked for two weeks of explicit use. I recommend holding `lead_run_mode` until ADR-088 PR 1 ships, then setting it for newly adopted repos only.
 
 ## PR 1 implementation notes
 
@@ -451,3 +451,18 @@ What shipped, and where it differs from the text above.
 - **`PROJECT_BUSY` reads the run records and does not hold admission.** A run created during the few seconds of an apply is not blocked. Admission belongs to the gateway, so PR 2 adds the hold.
 - **The pool is re-read under a short lock beside the file.** The gateway's own pool writers take that lock in PR 2.
 - **`scripts/e2e-project-import.mts` covers the CLI rows of the canary table.** The browser rows come with PR 2.
+
+## PR 2 implementation notes
+
+What shipped, and where it differs from the text above.
+
+- **The contract is `packages/protocol/src/rpc/project-packs.ts`.** `project.export`, `project.checkUpdates` and `project.sourceStatus` answer with their result. Only import and update are operations with steps. An archive travels as base64 in both directions, 10 MiB at most.
+- **One operation covers plan and apply.** Its state is `planning`, `planned`, `applying`, then `done`, `partial` or `failed`. An apply that was refused goes back to `planned` with the error, so it can be tried again. `PLAN_STALE` ends it. Operations are kept for 24 hours under `$FARMSLOT_HOME/state/project-operations/`.
+- **Choices are stored in `state.json` as `preferences`:** `autoCheckUpdates` and `allowAutoUpdateHook`. Absent means yes for both. `project import` writes `allowAutoUpdateHook: false` for a new pack before its first hook runs, unless the operator allows it. `project add` writes nothing, so packs added that way keep the old behaviour.
+- **Background checks run about every six hours**, one pack at a time, and only for packs with a Git origin and checks switched on. The first starts a few minutes after the gateway does.
+- **An apply holds its projects.** Run creation, slot prepare and manual reservation are refused with `FARM_UPDATING` until it ends. An apply is refused while one of its slots is being prepared, and a pack's own updater and an import never run together.
+- **Gateway pool writers take the pool file lock.** `config.slot.update` and `config.pool.update` wait for an import that is adding a slot.
+- **`localEdits` is CLI only.** It compares every file of a pack, which is too much for a status read that three screens make.
+- **A farm without machines has an empty fleet.** The gateway used to report it as unreadable, because nothing wrote the fleet status file until the first pool existed.
+- **A link that does not name a usable repository opens an empty form.** Its value is dropped from the address and not shown, because it may hold a token.
+- **`scripts/e2e-project-import-ui.mts` covers the browser rows of the canary table.** It runs the example pack's real setup, so it takes about a minute, not 15 s.

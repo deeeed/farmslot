@@ -64,6 +64,7 @@ import { runLoggedProbeBatch } from '../fleet/probe-failure-log.js';
 import { activeSlotPhaseForRun, slotOwnershipFieldsForRun } from '../fleet/slot-ownership.js';
 import { slotStorageError } from '../fleet/slot-storage.js';
 import {
+  getCachedFleet,
   loadFleetStatus,
   loadPoolConfigs,
   overlaySlotEntity,
@@ -593,6 +594,11 @@ async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
   // 1. Load all pool JSONs
   const { pools, unread } = await loadAllPools();
   if (pools.length === 0 && unread.errors.length === 0) {
+    const fleet = await loadFleetStatus(true);
+    if (getCachedFleet()) return { fleet };
+    // A farm without machines has an empty fleet, not an unreadable one.
+    const checked_at = new Date().toISOString();
+    await rewriteStatusFile((current) => current ?? { checked_at, slots: [] });
     return { fleet: await loadFleetStatus(true) };
   }
 

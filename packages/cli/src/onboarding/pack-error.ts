@@ -8,6 +8,8 @@ export class PackOperationError extends AddError {
   constructor(
     readonly code: ProjectOperationErrorCode,
     message: string,
+    /** `PROJECT_BUSY`: the active runs. */
+    readonly runs?: string[],
   ) {
     super(message);
   }

@@ -38,6 +38,7 @@ import {
   readSourceRuntimeSettings,
   slotOverridesProblems,
   usesRuntimeSettings,
+  withPoolFileLock,
   writeSourceRuntimeSettings,
 } from '@farmslot/slot-config';
 
@@ -393,6 +394,12 @@ function canonicalStringMap(map: unknown): string {
   return JSON.stringify(Object.fromEntries(entries));
 }
 
+/** Back up and replace a pool file. An import adds slots to it from another process, under one lock. */
+const savePoolFile = (file: string, content: () => Promise<string>): Promise<string> =>
+  saveWithConfigBackup('pool', path.basename(file), file, () =>
+    withPoolFileLock(file, async () => atomicWriteTextFile(file, await content())),
+  );
+
 // ─── Slot enable/disable (Phase 3) ───
 
 export async function configSlotUpdate(
@@ -471,15 +478,10 @@ export async function configSlotUpdate(
   // Re-read and merged inside the per-file save queue: a concurrent edit to another slot of
   // this pool is kept instead of being overwritten by a snapshot read before it landed.
   // A temp file renamed over the pool: a refresh never reads it half-written (F306).
-  const backupPath = await saveWithConfigBackup(
-    'pool',
-    path.basename(poolFilePath),
-    poolFilePath,
-    async () => {
-      written = await patchedPool();
-      await atomicWriteTextFile(poolFilePath, JSON.stringify(written.raw, null, 2) + '\n');
-    },
-  );
+  const backupPath = await savePoolFile(poolFilePath, async () => {
+    written = await patchedPool();
+    return JSON.stringify(written.raw, null, 2) + '\n';
+  });
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));
 
@@ -546,11 +548,8 @@ export async function configPoolUpdate(
   const poolFilePath = await loadMachinePoolFile(machine);
 
   // Backup + write
-  const backupPath = await saveWithConfigBackup(
-    'pool',
-    path.basename(poolFilePath),
-    poolFilePath,
-    () => atomicWriteTextFile(poolFilePath, content.endsWith('\n') ? content : content + '\n'),
+  const backupPath = await savePoolFile(poolFilePath, async () =>
+    content.endsWith('\n') ? content : content + '\n',
   );
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));

@@ -1,87 +1,36 @@
 #!/usr/bin/env tsx
 // Real `farmslot project import | status | update | export` against Git packs on a local HTTPS
-// server, in a throwaway workspace. No gateway, no network, no model calls. ADR-089, PR 1.
+// server, in a throwaway workspace. No gateway, no network, no model calls (ADR-089).
+// `e2e-project-import-ui.mts` does the same through a gateway and Command Center.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
-  cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import { startGitPackServer } from './lib/git-pack-server.mjs';
+import {
+  checkout,
+  type Json,
+  readJson,
+  startImportFixture,
+  stepLog,
+  writeJson,
+} from './lib/project-import-fixture.mts';
 
-const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'project-import-')));
-const workspace = path.join(root, 'ws');
-const farmslotDir = path.join(workspace, 'farmslot');
-const served = path.join(root, 'served');
-const project = path.join(farmslotDir, 'projects/example-app-farm');
-const started = Date.now();
-
-type Json = Record<string, unknown>;
-const readJson = (file: string): Json => JSON.parse(readFileSync(file, 'utf-8')) as Json;
-const writeJson = (file: string, value: unknown) =>
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-
-function git(cwd: string, ...args: string[]): string {
-  const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
-  return execFileSync('git', [...identity, '-c', 'commit.gpgsign=false', ...args], {
-    cwd,
-    encoding: 'utf-8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
-}
-
-function repository(name: string): { src: string; push: (message: string) => string } {
-  const src = path.join(root, 'src', name);
-  const bare = path.join(served, 'acme', `${name}.git`);
-  mkdirSync(src, { recursive: true });
-  git(src, 'init', '-q', '-b', 'main');
-  git(root, 'init', '-q', '--bare', '-b', 'main', bare);
-  git(bare, 'config', 'uploadpack.allowFilter', 'true');
-  return {
-    src,
-    push(message) {
-      git(src, 'add', '-A');
-      git(src, 'commit', '-q', '-m', message);
-      git(src, 'push', '-q', '--tags', bare, 'main');
-      return git(src, 'rev-parse', 'HEAD');
-    },
-  };
-}
-
-function step(label: string): void {
-  console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${label}`);
-}
-
-mkdirSync(served);
-mkdirSync(path.join(root, 'tmp'));
-const server = await startGitPackServer(served, root);
+const step = stepLog();
+const fixture = await startImportFixture('project-import', () => {});
+const { root, workspace, farmslotDir, project, server, pack, first, url } = fixture;
 try {
-  // An install.sh workspace, with this checkout's lifecycle scripts.
-  mkdirSync(path.join(farmslotDir, 'pool'), { recursive: true });
-  mkdirSync(path.join(farmslotDir, 'projects'));
-  for (const dir of ['scripts', 'packages', 'schemas', 'node_modules'])
-    symlinkSync(path.join(checkout, dir), path.join(farmslotDir, dir));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ...server.env,
-    FARMSLOT_WORKSPACE: workspace,
-    FARMSLOT_HOME: path.join(root, 'home'),
-    // tsx caches here; a crowded shared temp dir makes every start slow.
-    TMPDIR: path.join(root, 'tmp'),
-    NODE_COMPILE_CACHE: path.join(root, 'tmp/compile-cache'),
+    ...fixture.env,
     TSX_TSCONFIG_PATH: path.join(checkout, 'packages/cli/tsconfig.json'),
   };
   delete env.FARMSLOT_POOL_DIR;
@@ -114,21 +63,7 @@ try {
   const status = (...flags: string[]) =>
     (JSON.parse(cli(['status', '--json', ...flags]).stdout) as { projects: Json[] }).projects[0];
 
-  const product = repository('example-app');
-  writeFileSync(path.join(product.src, 'README.md'), 'product\n');
-  product.push('init');
-  const pack = repository('example-pack');
-  cpSync(path.join(checkout, 'packs/example-app'), pack.src, { recursive: true });
-  const manifest = readJson(path.join(pack.src, 'pack.json')) as {
-    projects: Array<{ repo_url: string }>;
-    hooks: Record<string, string>;
-  };
-  manifest.projects[0].repo_url = `${server.url}/acme/example-app.git`;
-  delete manifest.hooks.pre_add;
-  writeJson(path.join(pack.src, 'pack.json'), manifest);
   const template = 'projects/example-app-farm/fixtures/app.env.template';
-  const first = pack.push('init');
-  const url = `${server.url}/acme/example-pack.git`;
   step('packs served over HTTPS');
 
   // Without --yes nothing is installed; the scripts are listed with their content.
