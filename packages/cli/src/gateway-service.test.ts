@@ -96,6 +96,25 @@ test('reinstall keeps values an operator added, but not a removed certificate', 
   assert.equal(env.FARMSLOT_GATEWAY_TLS_CERT, undefined);
 });
 
+test('reinstall ignores commented-out settings and refuses ones it cannot read', async (t) => {
+  const { checkout, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  const edit = (added: string) =>
+    writeFileSync(
+      service.plist,
+      readFileSync(service.plist, 'utf8').replace(
+        '<key>FARMSLOT_HOME</key>',
+        `${added}<key>FARMSLOT_HOME</key>`,
+      ),
+    );
+  edit('<!-- <key>OFF</key><string>1</string> --><key>ON</key><!-- why --><string>1</string>');
+  assert.deepEqual((await service.install(config(checkout.root, home))).keptEnv, ['ON']);
+  edit('<key>NUMBER</key><integer>1</integer>');
+  const before = readFileSync(service.plist, 'utf8');
+  await assert.rejects(service.install(config(checkout.root, home)), /not a plain <string>/);
+  assert.equal(readFileSync(service.plist, 'utf8'), before);
+});
+
 test('install refuses a missing or stale compiled gateway and a port another process holds', async (t) => {
   const checkout = fixtureCheckout(t);
   const launchd = fakeLaunchd(t);

@@ -21,13 +21,14 @@ export function plistString(text: string, key: string): string | undefined {
 
 /** The job's EnvironmentVariables; launchd accepts only string values there. */
 export function plistEnvironment(text: string): Record<string, string> {
-  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(text)?.[1] ?? '';
-  return Object.fromEntries(
-    [...dict.matchAll(/<key>([^<]*)<\/key>\s*<string>([^<]*)<\/string>/g)].map(([, key, value]) => [
-      unxml(key),
-      unxml(value),
-    ]),
-  );
+  const live = text.replace(/<!--[\s\S]*?-->/g, '');
+  const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(live)?.[1] ?? '';
+  const entries = [...dict.matchAll(/<key>([^<]*)<\/key>\s*<string>([^<]*)<\/string>/g)];
+  if (entries.length !== (dict.match(/<key>/g) ?? []).length)
+    throw new Error(
+      'the installed plist has an EnvironmentVariables entry that is not a plain <string>; fix it (plutil -p shows it) or remove it, then install again',
+    );
+  return Object.fromEntries(entries.map(([, key, value]) => [unxml(key), unxml(value)]));
 }
 
 /**

@@ -2,7 +2,7 @@
 // opens 127.0.0.1 first, so the CLI, the local node and local proxies work even while that
 // interface has no address yet, as when the gateway starts before Tailscale.
 import type { Server as HttpServer } from 'node:http';
-import { type AddressInfo, createServer as createNetServer, type Server } from 'node:net';
+import { type AddressInfo, createServer as createNetServer, isIP, type Server } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { GatewayListener } from '@farmslot/protocol';
@@ -42,20 +42,23 @@ async function listen(server: Server, port: number, host: string | undefined) {
   return server.address() as AddressInfo;
 }
 
+const isMissingAddress = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException).code === 'EADDRNOTAVAIL';
+
 /**
- * Whether this machine has `host` now. Asked of a throwaway socket, because the WebSocket server
- * attached to the real one logs every failed listen.
+ * The address `host` names, or null while this machine does not have it. Asked of a throwaway
+ * socket, because the WebSocket server attached to the real one logs every failed listen.
  */
-async function hasAddress(host: string | undefined): Promise<boolean> {
+async function currentAddress(host: string): Promise<string | null> {
   const probe = createNetServer();
   try {
-    await listen(probe, 0, host);
+    const { address } = await listen(probe, 0, host);
+    probe.close();
+    return isIP(host) ? host : address;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EADDRNOTAVAIL') return false;
+    if (isMissingAddress(error)) return null;
     throw error;
   }
-  probe.close();
-  return true;
 }
 
 /** Opens what it can now; a missing remote address is retried in the background until `signal`. */
@@ -80,15 +83,25 @@ export async function bindListeners(options: BindListenersOptions): Promise<Boun
     return { port: bound.port };
   }
 
+  // Resolved before loopback serves: a host that can never bind fails startup before a health
+  // check could take the gateway for running.
+  const firstAddress = await currentAddress(configuredHost);
   const { port } = await listen(options.createLoopbackServer(), options.port, '127.0.0.1');
   const loopback = describe('127.0.0.1', port, 'listening');
   setGatewayListeners(tls, [loopback, describe(configuredHost, port, 'waiting')]);
   logListening('127.0.0.1', port);
 
   /** False while the address is missing. */
-  const openRemote = async (): Promise<boolean> => {
-    if (!(await hasAddress(host))) return false;
-    const bound = await listen(server, port, host);
+  const openRemote = async (address: string | null): Promise<boolean> => {
+    if (address === null) return false;
+    let bound: AddressInfo;
+    try {
+      bound = await listen(server, port, address);
+    } catch (error) {
+      // The interface went away since the address was read.
+      if (isMissingAddress(error)) return false;
+      throw error;
+    }
     if (signal.aborted) {
       server.close();
       return true;
@@ -99,13 +112,19 @@ export async function bindListeners(options: BindListenersOptions): Promise<Boun
   };
   const retryRemote = async (): Promise<void> => {
     do await delay(RETRY_MS, undefined, { signal });
-    while (!(await openRemote()));
+    while (!(await openRemote(await currentAddress(configuredHost))));
+  };
+
+  // Without wss:// on the remote address the gateway goes on. Without ws:// it stops, and until then
+  // it must still count as configured for remote access.
+  const dropRemote = () => {
+    if (tls) setGatewayListeners(tls, [loopback]);
   };
 
   try {
-    if (await openRemote()) return { port };
+    if (await openRemote(firstAddress)) return { port };
   } catch (error) {
-    setGatewayListeners(tls, [loopback]);
+    dropRemote();
     return { port, remoteError: error as Error };
   }
   console.warn(
@@ -115,7 +134,7 @@ export async function bindListeners(options: BindListenersOptions): Promise<Boun
   void retryRemote().catch((error: unknown) => {
     // An abort during the wait rejects the delay: the gateway is stopping.
     if (signal.aborted) return;
-    setGatewayListeners(tls, [loopback]);
+    dropRemote();
     options.onLateFailure(error);
   });
   return { port };

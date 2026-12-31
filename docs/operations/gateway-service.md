@@ -115,7 +115,8 @@ local CLI, node, browser and Tailscale Serve keep working. If the machine does n
 yet, as before Tailscale starts, the gateway keeps serving `127.0.0.1` and retries every 5 seconds.
 Until then `/health` and `gateway.status` list that listener as `waiting`, `farmslot doctor` warns,
 and pairing offers no direct URL for it. This also means `install --host` with a mistyped address
-starts and waits. Any other failure, such as a port in use, still stops the gateway.
+starts and waits. Any other failure of the plaintext
+port, such as a port in use, still stops the gateway; a TLS failure leaves `ws://` serving.
 
 Everything else has to reach that address: first point each remote node's gateway URL
 at it (`scripts/deploy-node.sh`), then switch. To go back:

@@ -13,7 +13,12 @@ import { clearGatewayListenAddressForTests, getGatewayListenSnapshot } from './l
 
 const requestHandler: RequestListener = (_req, res) => res.end('ok');
 
-async function start(t: TestContext, host: string | undefined, port = 0) {
+async function start(
+  t: TestContext,
+  host: string | undefined,
+  port = 0,
+  httpServer = createServer(requestHandler),
+) {
   const attached: Server[] = [];
   const wait = new AbortController();
   const warnings: string[] = [];
@@ -26,7 +31,6 @@ async function start(t: TestContext, host: string | undefined, port = 0) {
       if (saved !== undefined) process.env[name] = saved;
     });
   }
-  const httpServer = createServer(requestHandler);
   t.after(() => {
     wait.abort();
     httpServer.close();
@@ -104,6 +108,28 @@ test(
     await new Promise<void>((resolve) => taken.listen(0, remoteInterface, resolve));
     const { port } = taken.address() as AddressInfo;
     await assert.rejects(start(t, remoteInterface, port), { code: 'EADDRINUSE' });
+  },
+);
+
+test('a host that cannot resolve fails startup before loopback serves', async (t) => {
+  await assert.rejects(start(t, 'no-such-host.invalid'));
+  assert.equal(getGatewayListenSnapshot()?.listeners, undefined);
+});
+
+test(
+  'an address that vanishes between the check and the bind is waited for',
+  { skip: remoteInterface ? false : 'this host has no network interface' },
+  async (t) => {
+    const httpServer = createServer(requestHandler);
+    const listen = httpServer.listen.bind(httpServer);
+    t.mock.method(httpServer, 'listen', (port: number, _host: string, opened: () => void) =>
+      listen(port, '203.0.113.7', opened),
+    );
+    const { listen: snapshot } = await start(t, remoteInterface, 0, httpServer);
+    assert.deepEqual(
+      snapshot.listeners?.map(({ state }) => state),
+      ['listening', 'waiting'],
+    );
   },
 );
 

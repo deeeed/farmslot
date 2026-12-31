@@ -280,12 +280,12 @@ async function narrowBind() {
   return { bind: remote, closed: others, listeners: expected, pairing: urls };
 }
 
-/** A name whose address appears later, as Tailscale's does when it starts after the gateway. */
-async function lateAddress() {
-  const name = 'late.farmslot-proof.test';
-  const answer = path.join(fixture, 'late-address');
+/** Starts a gateway on a name that resolves to ABSENT until `appear` gives it the real address. */
+async function startLate(log: string) {
+  const name = `${log}.farmslot-proof.test`;
+  const answer = path.join(fixture, `${log}-address`);
   await writeFile(answer, ABSENT);
-  const resolver = path.join(fixture, 'late-resolver.mjs');
+  const resolver = path.join(fixture, `${log}-resolver.mjs`);
   await writeFile(
     resolver,
     `import dns from 'node:dns';
@@ -301,9 +301,15 @@ dns.lookup = (name, options, callback) => {
 };
 `,
   );
-  const gateway = await startGateway('late', name, await freePort(), {
+  const gateway = await startGateway(log, name, await freePort(), {
     NODE_OPTIONS: `--import=${resolver}`,
   });
+  return { name, gateway, appear: () => writeFile(answer, remote) };
+}
+
+/** The address appears after startup, as Tailscale's does when it starts after the gateway. */
+async function lateAddress() {
+  const { name, gateway, appear } = await startLate('late');
   const connection = await connect(gateway);
   const waiting = await health('127.0.0.1', gateway.port);
   assert.deepEqual(states(waiting.listeners), ['ws 127.0.0.1 listening', `ws ${name} waiting`]);
@@ -312,7 +318,7 @@ dns.lookup = (name, options, callback) => {
   const warning = gatewayListenChecks(waiting).find((check) => check.name === 'gateway listener');
   assert(warning?.warn, 'doctor warns while a listener waits');
 
-  await writeFile(answer, remote);
+  await appear();
   const opened = await poll(
     'the late address',
     async () => {
@@ -345,7 +351,26 @@ async function absentAddress() {
   gateway.child.kill('SIGTERM');
   const [code] = (await exited) as [number | null];
   assert.equal(code, 143);
-  return { outlivedRetriesMs: 11_000, stoppedInMs: Date.now() - started };
+  const stoppedInMs = Date.now() - started;
+  assert(stoppedInMs < 5_000, `the wait does not hold up shutdown (${stoppedInMs} ms)`);
+  return { outlivedRetriesMs: 11_000, stoppedInMs };
+}
+
+/** The address appears with its port already taken: the gateway stops instead of retrying. */
+async function lateTakenPort() {
+  const { gateway, appear } = await startLate('late-taken');
+  await connect(gateway);
+  const taken = createServer().listen(gateway.port, remote);
+  await once(taken, 'listening');
+  await appear();
+  const code = await poll(
+    'the gateway to exit',
+    async () => gateway.child.exitCode ?? undefined,
+    30_000,
+  ).finally(() => taken.close());
+  assert.equal(code, 1);
+  assert.match(await readFile(gateway.log, 'utf8'), /Gateway listener failed: .*EADDRINUSE/);
+  return { exitCode: code };
 }
 
 /** Another process on the remote address's port ends startup. */
@@ -366,7 +391,6 @@ async function takenPort() {
 
 /** `gateway install` over a plist with hand-added values, through launchd under PROOF_LABEL. */
 async function reinstall() {
-  if (process.platform !== 'darwin') return 'skipped: launchd is macOS only';
   assert.notEqual(
     spawnSync('launchctl', ['print', proofJob]).status,
     0,
@@ -460,9 +484,11 @@ try {
     narrowBind,
     lateAddress,
     absentAddress,
+    lateTakenPort,
     takenPort,
-    reinstall,
+    ...(process.platform === 'darwin' ? { reinstall } : {}),
   }).filter(([name]) => !only || name === only);
+  if (process.platform !== 'darwin') console.log('SKIP reinstall: launchd is macOS only');
   assert(cases.length > 0, `No case is named ${only}`);
   const started = Date.now();
   const settled = await Promise.allSettled(cases.map(([, run]) => run()));
