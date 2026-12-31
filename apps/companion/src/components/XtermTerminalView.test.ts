@@ -9,6 +9,7 @@ mock.module('react-native', {
 });
 mock.module('react-native-webview', { defaultExport: () => null });
 
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const page = async () => (await import('./XtermTerminalView')).terminalHtml();
 
 test('the terminal page loads no remote script, style or other resource', async () => {
@@ -26,24 +27,24 @@ test('the terminal page loads no remote script, style or other resource', async 
   );
 });
 
-test('the terminal page carries both license notices', async () => {
-  const [, notice] = /<!--([^]*?)-->/.exec(await page()) ?? [];
-  assert.ok(notice);
-  for (const holder of ['2017-2019, The xterm.js', 'SourceLair', 'Jeffrey', '2019, The xterm.js'])
-    assert.ok(notice.includes(holder), holder);
-  assert.equal(notice.match(/Permission is hereby granted/g)?.length, 2);
+test('the terminal page carries the xterm and fit addon license notices', async () => {
+  assert.equal(
+    sha256(XTERM_LICENSES),
+    'b2a9210bd773f7afea7df5fd93f0d1164e09fe54ca872f72858f59230530eb07',
+  );
+  assert.ok((await page()).includes(`<!-- ${XTERM_LICENSES} -->`));
 });
 
 test('the terminal page embeds the published xterm 6.0.0 and fit addon 0.11.0 files', async () => {
   const html = await page();
   // sha256 of each file in the npm package; a wrong or truncated copy fails here.
-  const published: Array<[tag: string, content: string, sha256: string]> = [
+  const published: Array<[tag: string, content: string, hash: string]> = [
     ['script', XTERM_JS, '14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972'],
     ['script', XTERM_FIT_JS, 'ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527'],
     ['style', XTERM_CSS, '854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6'],
   ];
-  for (const [tag, content, sha256] of published) {
-    assert.equal(createHash('sha256').update(content).digest('hex'), sha256);
+  for (const [tag, content, hash] of published) {
+    assert.equal(sha256(content), hash);
     assert.ok(html.includes(`<${tag}>${content}</${tag}>`), `${tag} is not embedded verbatim`);
     // Either would end the inline element early or change how the rest of it parses.
     assert.doesNotMatch(content, /<\/(?:script|style)|<!--/i);
