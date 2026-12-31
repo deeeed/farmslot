@@ -7,6 +7,8 @@ import { after, test } from 'node:test';
 import type {
   NativeSessionInfo,
   Principal,
+  SlotCleanupResult,
+  SlotReleaseManualParams,
   SlotReleaseParams,
   SlotStatus,
 } from '@farmslot/protocol';
@@ -634,6 +636,74 @@ test('slot.releaseManual returns a clean slot to ready, refuses mismatched expec
   assert.equal(afterRelease?.lifecycle, 'ready');
   assert.equal(afterRelease?.phase, null);
   assert.equal(afterRelease?.manual_reservation, null);
+});
+
+test('slot.releaseManual with forceReset stops slot resources before the reset and keeps the slot held when one survives', async () => {
+  await withStatusFixture([
+    {
+      slot: 'local-demo-1',
+      machine: 'localhost',
+      project: 'demo',
+      enabled: true,
+      lifecycle: 'held',
+      phase: null,
+      agent: 'idle',
+      current_run_id: null,
+      manual_reservation: {
+        sessionId: 'sess-owner-1',
+        executionNodeId: 'local',
+        principalId: 'principal-admin',
+        claimedAt: '2026-12-07T09:00:00.000Z',
+      },
+    },
+  ]);
+  const events: string[] = [];
+  let stopped: Partial<SlotCleanupResult> = {};
+  const release = (params: Partial<SlotReleaseManualParams>) => {
+    events.length = 0;
+    return slotReleaseManual(
+      { slotId: 'local-demo-1', expectedSessionId: 'sess-owner-1', ...params },
+      ADMIN_PRINCIPAL,
+      () => {},
+      baseDeps({
+        closeNativeSession: async () => void events.push('close'),
+        cleanupSlot: async ({ slotId }) => {
+          // Dispatch must not be able to take the slot while its resources stop.
+          assert.equal((await readSlotRow(slotId))?.lifecycle, 'held');
+          events.push('cleanup');
+          return { ok: true, cleaned: [], skipped: [], ...stopped };
+        },
+        releaseSlot: async () => {
+          events.push('release');
+          return { released: true };
+        },
+      }),
+    );
+  };
+
+  assert.equal((await release({ forceReset: true })).released, true);
+  assert.deepEqual(events, ['close', 'cleanup', 'release']);
+
+  // Already-stopped resources are skipped too, but nothing is left running.
+  stopped = { skipped: ['ios-sim'], skippedReason: { 'ios-sim': 'already stopped' } };
+  assert.equal((await release({ forceReset: true })).released, true);
+
+  stopped = {
+    skipped: ['dev-server'],
+    skippedReason: { 'dev-server': 'timeout after 15000ms' },
+    notStopped: ['dev-server'],
+  };
+  const refused = await release({ forceReset: true });
+  assert.equal(refused.released, false);
+  assert.match(refused.reason ?? '', /dev-server: timeout after 15000ms/);
+  assert.deepEqual(events, ['close', 'cleanup']);
+  assert.equal((await readSlotRow('local-demo-1'))?.lifecycle, 'held');
+
+  // Parking and a warm reset keep the resources.
+  for (const params of [{ keepWork: true }, { forceReset: true, keepWarm: true }]) {
+    assert.equal((await release(params)).released, true);
+    assert.deepEqual(events, ['close', 'release']);
+  }
 });
 
 test('checkWorkspaceBaselineClean rejects feature branches and unpushed ahead commits using shell-quoted paths', async () => {

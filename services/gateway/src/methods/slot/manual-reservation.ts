@@ -23,6 +23,7 @@ import {
 } from '../../core/index.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { manualReservationFromRow } from '../../fleet/manual-reservation.js';
+import type { slotCleanup } from '../../fleet/slot-cleanup.js';
 import { loadFleetStatus, loadProjectConfig, statusRowLifecycle } from '../../fleet/state.js';
 import { assertFarmAdmissionOpen } from '../../host-services/farm-packs.js';
 import { noteClosedChatSession } from '../../native-control/session-links-route.js';
@@ -32,6 +33,7 @@ import {
   canClaimSlotRowManually,
   checkWorkspaceBaselineClean,
   explainManualClaimRefusal,
+  resourceStopRefusal,
   type WorkingTreeCleanCheckResult,
 } from './manual-reservation-clean.js';
 import { slotRelease } from './release.js';
@@ -62,6 +64,7 @@ export interface SlotManualReservationDeps {
     deps: SlotManualReservationDeps,
   ) => Promise<WorkingTreeCleanCheckResult>;
   releaseSlot: typeof slotRelease;
+  cleanupSlot: typeof slotCleanup;
   now: () => string;
   randomToken: () => string;
 }
@@ -86,6 +89,8 @@ function defaultDeps(): SlotManualReservationDeps {
     checkWorkingTreeClean: (vars, row, deps) =>
       checkWorkspaceBaselineClean(vars, row, { loadProjectConfig: deps.loadProjectConfig }),
     releaseSlot: slotRelease,
+    cleanupSlot: async (params) =>
+      (await import('../../fleet/slot-cleanup.js')).slotCleanup(params),
     now: () => new Date().toISOString(),
     randomToken: () => randomUUID(),
   };
@@ -432,6 +437,12 @@ export async function slotReleaseManual(
   }
 
   if (params.delegateRelease || params.forceReset || params.keepWork) {
+    // slot.release keeps simulators and dev servers warm, so a full reset stops them here, while
+    // the reservation still keeps every dispatch off the slot.
+    if (params.forceReset && !params.keepWork && !params.keepWarm) {
+      const refusal = resourceStopRefusal(await deps.cleanupSlot({ slotId, reason: 'manual' }));
+      if (refusal) return { released: false, slotId, reason: refusal };
+    }
     const delegated = await deps.releaseSlot(
       {
         slotId,

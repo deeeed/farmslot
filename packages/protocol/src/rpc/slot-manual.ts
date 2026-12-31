@@ -31,6 +31,7 @@ export interface SlotReleaseManualParams {
   expectedSessionId?: string;
   /** When true, delegates to `slot.release` to park/reset dirty working trees. */
   delegateRelease?: boolean;
+  /** Also stops the slot's resources (simulator, dev server, browser) before the reset. */
   forceReset?: boolean;
   keepWork?: boolean;
   keepWarm?: boolean;

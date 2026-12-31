@@ -1,0 +1,1 @@
+- `SlotCleanupResult.notStopped` lists the resources that a slot cleanup could not stop.

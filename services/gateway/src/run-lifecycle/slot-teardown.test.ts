@@ -702,6 +702,16 @@ test('slot cleanup frees the simulator first and names a claim that stays', asyn
   assert.deepEqual(deviceClaimReleases, [0]);
   assert.deepEqual(stoppedResources, ['ios-sim', 'browser', 'dev-server']);
   assert.equal(result.skippedReason?.['agent-device'], deviceClaimLeft);
+  assert.equal(result.notStopped, undefined);
+});
+
+test('slot cleanup names only the resources that may still run', async () => {
+  configuredResources = slotRuntimeResources();
+  configuredResources[2]!.definition.hooks = {};
+  shutdownFailure = 'dev-server';
+  const result = await realSlotCleanup.slotCleanup({ slotId: SLOT_ID, reason: 'manual' });
+  assert.deepEqual(result.skipped, ['ios-sim', 'dev-server']);
+  assert.deepEqual(result.notStopped, ['dev-server']);
 });
 
 test('a failed runtime shutdown is recorded and does not publish the slot ready', async () => {

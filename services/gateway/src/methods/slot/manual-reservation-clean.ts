@@ -3,6 +3,7 @@ import {
   isSlotRefreshStaleBranch,
   type ProjectConfig,
   SLOT_LIFECYCLE,
+  type SlotCleanupResult,
 } from '@farmslot/protocol';
 
 import { execOnSlot, SLOT_PHASE_RELEASING, type SlotVars } from '../../core/index.js';
@@ -154,4 +155,14 @@ export async function checkWorkspaceBaselineClean(
     };
   }
   return checkBaselineBranchAndAhead(vars, quotedRepo, row, runCmd, readProject);
+}
+
+/** Why a reset must keep the slot held: a resource that may still run would leak into the next run. */
+export function resourceStopRefusal({
+  notStopped = [],
+  skippedReason,
+}: SlotCleanupResult): string | null {
+  if (notStopped.length === 0) return null;
+  const left = notStopped.map((id) => `${id}: ${skippedReason?.[id] ?? 'still running'}`);
+  return `Slot resources did not stop (${left.join('; ')}); the slot stays held. Retry the reset, or park and release instead.`;
 }
