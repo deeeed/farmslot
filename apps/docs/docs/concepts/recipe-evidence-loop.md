@@ -118,6 +118,9 @@ Open the same page for your own run:
 farmslot recipe view <run-dir>
 ```
 
+The page marks each recorded step on the video's scrubber. Click a mark or use Previous step and Next step to move
+between steps; a subtitle names the running step and its result.
+
 ## What the evidence contains
 
 | Part      | What it tells you                                          |

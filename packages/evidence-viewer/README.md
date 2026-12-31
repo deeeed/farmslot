@@ -55,6 +55,7 @@ stops.
 | `src/s3-store.ts`      | The same contract over any S3 API                                   |
 | `src/sigv4.ts`         | AWS Signature Version 4 for one object request                      |
 | `src/run-page.ts`      | The local run and history pages, their sections and template loader |
+| `src/run-player.ts`    | The run page's player: step bookmarks, step buttons and subtitle    |
 | `src/escape.ts`        | HTML escaping both pages use                                        |
 
 ## Maintenance rules
@@ -69,5 +70,6 @@ stops.
 ```sh
 yarn workspace @farmslot/evidence-viewer quality
 yarn e2e:evidence-review # records, bundles and reads a real run in headless Chrome
+yarn e2e:recipe-view     # clicks through a recorded run's player at desktop and phone size
 yarn e2e:evidence-s3     # publishes one to an S3 API and reads it from the bucket
 ```

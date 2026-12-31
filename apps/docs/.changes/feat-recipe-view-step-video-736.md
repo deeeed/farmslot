@@ -1,0 +1,1 @@
+- The recipe evidence guide describes the step marks and subtitle on the `farmslot recipe view` video.

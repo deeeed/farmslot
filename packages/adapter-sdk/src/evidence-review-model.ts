@@ -96,6 +96,11 @@ import {
   type RunEvidenceFlow,
   type RunEvidenceFlowOccurrence,
 } from './run-evidence-flow.js';
+import {
+  readOnce,
+  type RunEvidenceVideoStep,
+  videoStepsReader,
+} from './run-evidence-video-steps.js';
 import type { RunEvidenceCue } from './run-evidence-view.js';
 
 export type EvidenceReviewContext = 'gate' | 'pr-preview' | 'run-detail' | 'artifact';
@@ -412,6 +417,8 @@ export interface EvidenceReviewModel {
   ): EvidenceReviewPlaybackEffect;
   /** One checked current-execution cue shared by Flow and Story. */
   occurrenceCue(traceIndex: number): RunEvidenceCue | null;
+  /** The steps one measured recording shows, in playback order. */
+  recordingSteps(videoPath: string): readonly RunEvidenceVideoStep[];
   markerSeekMs(
     videoPath: string,
     traceIndex: number,
@@ -1200,9 +1207,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
   };
   const markerSeekMs: EvidenceReviewModel['markerSeekMs'] = (...args) =>
     errors.length ? null : seekRecordingMarker(...args);
-  const occurrenceCues = new Map<number, RunEvidenceCue | null>();
-  const occurrenceCue = (traceIndex: number): RunEvidenceCue | null => {
-    if (occurrenceCues.has(traceIndex)) return occurrenceCues.get(traceIndex)!;
+  const occurrenceCue = readOnce((traceIndex: number): RunEvidenceCue | null => {
     let cue: RunEvidenceCue | null = null;
     if (!replaced && !errors.length) {
       const coverage = coverageFor(traceIndex, segments, headTimelines);
@@ -1216,9 +1221,8 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
           }
         }
     }
-    occurrenceCues.set(traceIndex, cue);
     return cue;
-  };
+  });
   const markerBelongsToClaim = (
     videoPath: string,
     marker: RecipeRecordingMarker,
@@ -1744,6 +1748,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
       return advanceClip(availableEnd);
     },
     occurrenceCue,
+    recordingSteps: videoStepsReader(timelines, markerSeekMs),
     markerSeekMs,
     adjacentFrameMs(videoPath, timeMs, direction) {
       const timeline = errors.length ? undefined : timelines.get(videoPath);

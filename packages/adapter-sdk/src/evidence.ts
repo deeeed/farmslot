@@ -86,6 +86,7 @@ export type {
   RunEvidenceFlowStatus,
   RunEvidenceInvocationTiming,
 } from './run-evidence-flow.js';
+export type { RunEvidenceVideoStep } from './run-evidence-video-steps.js';
 export type {
   RunEvidenceCriterion,
   RunEvidenceCue,

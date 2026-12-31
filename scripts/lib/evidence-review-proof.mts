@@ -115,7 +115,9 @@ export async function startChrome(
   }
 }
 
-async function openPage(port: number): Promise<{ page: CdpWebPage; close(): Promise<void> }> {
+export async function openPage(
+  port: number,
+): Promise<{ page: CdpWebPage; close(): Promise<void> }> {
   const response = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
   const target = (await response.json()) as CdpTargetInfo;
   const page = await CdpWebPage.connectToTarget(target);
@@ -269,7 +271,7 @@ const INSPECT = `(() => {
 type Inspection = Record<'overflow' | 'scripts' | 'forms' | 'images' | 'unloaded', number> &
   Record<'wide' | 'shown', string[]>;
 
-async function click(page: CdpWebPage, selector: string): Promise<void> {
+export async function click(page: CdpWebPage, selector: string): Promise<void> {
   const point = await page.evaluate<{ x: number; y: number }>(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
     el.scrollIntoView({ block: 'center' });
@@ -285,7 +287,7 @@ async function click(page: CdpWebPage, selector: string): Promise<void> {
     });
 }
 
-async function until<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+export async function until<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
   const deadline = Date.now() + 10_000;
   let value = await read();
   while (!done(value) && Date.now() < deadline) {

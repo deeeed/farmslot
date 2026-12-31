@@ -14,6 +14,7 @@ import type {
 } from './evidence-review-model.js';
 import { proofStepGroups } from './evidence-review-toc.js';
 import type { RunEvidenceFlow, RunEvidenceFlowOccurrence } from './run-evidence-flow.js';
+import type { RunEvidenceVideoStep } from './run-evidence-video-steps.js';
 
 /** Bumped only for a breaking change to the shape templates read. */
 export const RUN_EVIDENCE_VIEW_VERSION = 1;
@@ -85,6 +86,8 @@ export interface RunEvidenceVideo {
   path: string;
   measured: boolean;
   durationMs?: number;
+  /** The steps a measured recording shows, in playback order. */
+  steps?: RunEvidenceVideoStep[];
 }
 
 export interface RunEvidenceStepGroup {
@@ -126,6 +129,7 @@ function videos(model: EvidenceReviewModel): RunEvidenceVideo[] {
     path: model.artifactPath(timeline.videoPath),
     measured: true,
     durationMs: timeline.durationMs,
+    steps: structuredClone([...model.recordingSteps(timeline.videoPath)]),
   }));
   const seen = new Set(measured.map((video) => video.path));
   const untimed = model.claims
