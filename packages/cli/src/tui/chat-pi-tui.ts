@@ -30,6 +30,7 @@ import {
   deriveInteractiveCardPhase,
   type EventFrame,
   Events,
+  type GatewayStatusResult,
   type InteractiveCardPhase,
   type InteractiveCardReceipt,
   type InteractiveVisualCard,
@@ -53,6 +54,7 @@ import {
   type NativeConversationSnapshot,
   type ResourceCacheConnection,
 } from '@farmslot/protocol/client-cache';
+import { voiceContextForConversation } from '@farmslot/protocol/voice';
 
 import { createChatSession, fetchCopilotRuntime } from '../commands/chat.js';
 import {
@@ -69,6 +71,9 @@ import {
 import { projectRecentChat } from '../commands/chat-turns.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
+import { insertTranscript, VoiceDictation } from './voice/dictation.js';
+import type { RecorderCommand } from './voice/recorder.js';
+import { gatewayVoiceUpload } from './voice/transcriber.js';
 import {
   composeTuiComposerPromptWithSubagents,
   formatTuiAnalyticsHeaderSegments,
@@ -78,6 +83,7 @@ import {
   resolveTuiComposerPrompt,
   TuiComposerPromptText,
 } from './chat-analytics-view.js';
+import { resolveOpenCardShortcut } from './chat-card-shortcuts.js';
 import {
   canSubmitChoiceCard,
   type ChatCardUiAction,
@@ -148,6 +154,8 @@ export interface ChatPiTuiOptions {
   openExternal?: OpenExternalFn;
   /** Optional directory override for exported visual HTML files. */
   visualCardDir?: string;
+  /** Optional audio recorders for `/voice` (defaults to those of this system). */
+  voiceRecorders?: readonly RecorderCommand[];
   /** Optional wall-clock override for deterministic telemetry/timer tests. */
   now?: () => number;
   /** Optional callback invoked once teardown completes. */
@@ -165,7 +173,7 @@ export interface ChatPiTuiHandle {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /steer-queued · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /steer-queued · /voice (Alt+V) · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
 
 interface TrackedCardRef {
   cardKey: string;
@@ -627,9 +635,23 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
             getMatchingSnapshot(),
           )
         : undefined,
-    () => [headerText, editorSlot],
+    () => [headerText, voice, editorSlot],
     () => (editor.capturesViewportInput ? 0 : 1),
   );
+  const voice = new VoiceDictation({
+    recorders: options.voiceRecorders,
+    upload: gatewayVoiceUpload(gatewayUrl, connection.currentCredentials),
+    capability: async () =>
+      (await connection.call<GatewayStatusResult>(Methods.GATEWAY_STATUS)).voiceStt,
+    context: () => voiceContextForConversation(getLiveSession()),
+    insert: (transcript) => insertTranscript(editor, transcript),
+    notify: (message) => {
+      notice = message;
+      syncUi();
+    },
+    compact: () => terminal.rows < 13, // Where the footer goes.
+    refresh: () => tui.requestRender(),
+  });
   const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
 
   function createSessionEditor(): Editor {
@@ -660,7 +682,10 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     };
     instance.onSubmit = (text) => {
       if (busy) return;
-      void submitComposer(text);
+      const action = parseChatComposerInput(text);
+      if (action.kind !== 'voice') return void submitComposer(text);
+      instance.setText(action.draft);
+      voice.toggle();
     };
     return instance;
   }
@@ -670,6 +695,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
   /** Recreate the editor on session switch so undo history and kill-ring state stay session-scoped. */
   function resetEditor(preserveChatDraft?: string): void {
+    voice.cancel(); // What was said belongs to the conversation that is left.
     editor = createSessionEditor();
     if (preserveChatDraft) {
       editor.setText(preserveChatDraft);
@@ -691,6 +717,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     { component: bannersScrollView, shrink: 1, minSize: 0 },
     { component: loaderContainer, shrink: 0, visible: (vp) => vp.height >= 14 },
     { component: composerPromptText, shrink: 0 },
+    { component: voice, shrink: 0 },
     { component: editorSlot, shrink: 0, minSize: 3 },
     { component: footerText, shrink: 1, minSize: 1, visible: (vp) => vp.height >= 13 },
   ]);
@@ -2484,6 +2511,8 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     // (never while typing into an alternate-screen search box or other focused widget).
     const composerFocused = tui.getFocusedComponent() === editor;
 
+    if (composerFocused && voice.handleKey(data)) return { consume: true };
+
     // Conversation mode routing
     if (composerFocused && matchesKey(data, Key.ctrl('d')) && editor.getText().length === 0) {
       detach();
@@ -2653,55 +2682,11 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           handleCardAction(cardKey, card, { type: 'visual-open' });
           return { consume: true };
         }
-      } else if (card.kind === 'media') {
-        const scope = resolveMediaCardScope(card);
-        if (data === 'o' || data === 'O') {
-          const url = card.openTarget
-            ? resolveCardTargetUrl(gatewayUrl, card.openTarget)
-            : card.items[0]
-              ? resolveMediaItemUrl(gatewayUrl, card.items[0], scope)
-              : undefined;
-          if (url) {
-            handleCardAction(cardKey, card, { type: 'media-open', url, label: card.title });
-            return { consume: true };
-          }
-        }
-        if (/^[1-9]$/.test(data)) {
-          const item = card.items[Number(data) - 1];
-          if (item) {
-            handleCardAction(cardKey, card, {
-              type: 'media-open',
-              url: resolveMediaItemUrl(gatewayUrl, item, scope),
-              label: item.label,
-              itemIndex: Number(data) - 1,
-            });
-            return { consume: true };
-          }
-        }
-      } else if (card.kind === 'navigate') {
-        if (data === 'o' || data === 'O') {
-          const first = card.links[0];
-          if (first) {
-            handleCardAction(cardKey, card, {
-              type: 'navigate-open',
-              url: resolveCardTargetUrl(gatewayUrl, first.target),
-              label: first.label,
-              linkIndex: 0,
-            });
-            return { consume: true };
-          }
-        }
-        if (/^[1-9]$/.test(data)) {
-          const link = card.links[Number(data) - 1];
-          if (link) {
-            handleCardAction(cardKey, card, {
-              type: 'navigate-open',
-              url: resolveCardTargetUrl(gatewayUrl, link.target),
-              label: link.label,
-              linkIndex: Number(data) - 1,
-            });
-            return { consume: true };
-          }
+      } else if (card.kind === 'media' || card.kind === 'navigate') {
+        const action = resolveOpenCardShortcut(gatewayUrl, card, data);
+        if (action) {
+          handleCardAction(cardKey, card, action);
+          return { consume: true };
         }
       }
     }
@@ -2793,7 +2778,8 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     teardownConversationSub();
     tui.stop();
     onDetach?.();
-    resolveDone(exitReason);
+    // The process may exit once this settles, so no recorder may be left by then.
+    void voice.dispose().then(() => resolveDone(exitReason));
   }
 
   process.on('SIGINT', onSigInt);

@@ -1,0 +1,1 @@
+- `farmslot chat` takes dictation: `/voice` or `Alt+V` records with an installed `sox` or `ffmpeg` and shows a live level meter, `Enter` stops, and the gateway's transcript joins your draft for review instead of being sent. `Esc` cancels and keeps the draft. A recording lasts up to 2 minutes, or 65 seconds with the gateway's default 2 MB upload limit.
