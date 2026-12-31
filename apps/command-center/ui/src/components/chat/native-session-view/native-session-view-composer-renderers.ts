@@ -400,11 +400,6 @@ export function renderSessionComposer(
     lastReceipt,
     canResume,
   } = params;
-  const hasPriorUnconfirmed = host.receipts.some(
-    (receipt) =>
-      receipt.generation !== session.generation &&
-      ['pending', 'unknown', 'accepted'].includes(receipt.state),
-  );
   const recoveryNote = session.capabilities.resumeUnavailableReason || session.recovery;
   return html`<div
     class="composer ${host.dragOver ? 'drag-over' : ''}"
@@ -412,11 +407,6 @@ export function renderSessionComposer(
     @dragleave=${(e: DragEvent) => handleComposerDragLeave(host, e)}
     @drop=${(e: DragEvent) => handleComposerDrop(host, e, false)}
   >
-    ${hasPriorUnconfirmed
-      ? html`<p class="meta">
-          An earlier generation has an unconfirmed outcome. It was not replayed on resume.
-        </p>`
-      : nothing}
     <div class="requests" role="region" aria-label="Pending runner requests">
       <span class="sr-only" role="status" aria-live="polite"
         >${host.requests.length

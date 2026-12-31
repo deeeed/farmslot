@@ -1,0 +1,1 @@
+- The chat composer no longer shows the "An earlier generation has an unconfirmed outcome" notice after a resume.
