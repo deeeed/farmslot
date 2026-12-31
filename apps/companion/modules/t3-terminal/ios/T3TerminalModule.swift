@@ -9,6 +9,9 @@ public class T3TerminalModule: Module {
     Constants([
       "hardwareKeyRevision": 4,
       "outputRevision": 1,
+      // Farmslot: JS uses the module only when this matches its own (index.ts).
+      "contractVersion": 1,
+      "supported": true,
     ])
 
     View(T3TerminalView.self) {
@@ -18,6 +21,10 @@ public class T3TerminalModule: Module {
 
       AsyncFunction("resetInput") { (view: T3TerminalView) in
         view.resetInputField()
+      }
+
+      AsyncFunction("readText") { (view: T3TerminalView) -> String in
+        view.readViewportText() ?? ""
       }
 
       Prop("terminalKey") { (view: T3TerminalView, terminalKey: String) in
@@ -42,6 +49,10 @@ public class T3TerminalModule: Module {
 
       Prop("readOnly") { (view: T3TerminalView, readOnly: Bool) in
         view.readOnly = readOnly
+      }
+
+      Prop("directInput") { (view: T3TerminalView, directInput: Bool) in
+        view.directInput = directInput
       }
 
       Prop("autoFocus") { (view: T3TerminalView, autoFocus: Bool) in
@@ -75,7 +86,7 @@ public class T3TerminalModule: Module {
       Prop("sharedGrid") { (view: T3TerminalView, sharedGrid: [Int]) in
         view.sharedGrid = sharedGrid
       }
-      Events("onInput", "onResize", "onCapture", "onPaste")
+      Events("onInput", "onResize", "onCapture", "onPaste", "onRemoteScroll")
 
       OnViewDidUpdateProps { (view: T3TerminalView) in
         view.applyPendingBuffer()

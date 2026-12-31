@@ -1,0 +1,3 @@
+# libghostty-vt binaries. scripts/install-ghostty-prebuilts.mjs fetches them.
+/Vendor/
+/android/src/main/jniLibs/

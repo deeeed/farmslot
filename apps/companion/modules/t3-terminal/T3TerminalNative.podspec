@@ -2,6 +2,11 @@ require 'json'
 
 package = JSON.parse(File.read(File.join(__dir__, 'package.json')))
 
+# Farmslot: the XCFramework is not in Git. Fetch it, checked by SHA-256, or fail `pod install`.
+# realpath: CocoaPods reaches this file through a node_modules symlink.
+installer = File.expand_path('../../scripts/install-ghostty-prebuilts.mjs', File.realpath(__dir__))
+raise 'libghostty-vt prebuilts are missing (see above)' unless system('node', installer, 'ios')
+
 Pod::Spec.new do |s|
   s.name = 'T3TerminalNative'
   s.version = package['version']

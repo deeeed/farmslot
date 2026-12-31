@@ -31,36 +31,20 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
       super.onCreateInputConnection(outAttrs)?.let { connection ->
-        TerminalInputConnection(connection, sentText, { !readOnly }) { count ->
-          if (!readOnly) onInput(mapOf("data" to "\u007F".repeat(count)))
+        TerminalInputConnection(connection, sentText, { acceptsInput }) { count ->
+          if (acceptsInput) onInput(mapOf("data" to "\u007F".repeat(count)))
         }
       }
   }
   private val onInput by EventDispatcher()
   private val onResize by EventDispatcher()
   private val onCapture by EventDispatcher()
+  private val onRemoteScroll by EventDispatcher()
   var captureRequest: Double = 0.0
     set(value) {
       if (field == value || value <= 0) return
       field = value
-      val frame = if (terminalHandle !=
-        0L
-      ) {
-        TerminalFrame.decode(GhosttyBridge.nativeSnapshot(terminalHandle))
-      } else {
-        null
-      }
-      val text = frame?.let { snapshot ->
-        (0 until snapshot.rows).joinToString("\n") { row ->
-          (0 until snapshot.cols).joinToString("") { col ->
-            snapshot.cellText[
-              row * snapshot.cols +
-                col
-            ]
-          }.trimEnd()
-        }
-      } ?: ""
-      onCapture(mapOf("text" to text))
+      onCapture(mapOf("text" to readViewportText()))
     }
   private var terminalHandle = 0L
   private var fedBuffer = ""
@@ -82,7 +66,6 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     set(value) {
       if (field == value) return
       field = value
-      contentDescription = "t3-terminal-$value"
       recreateTerminal()
     }
 
@@ -144,19 +127,33 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   var readOnly: Boolean = false
     set(value) {
       field = value
-      inputView.isEnabled = !value
-      if (value) {
-        inputView.clearFocus()
-        hideKeyboard()
-      }
+      applyInputMode()
     }
 
-  var autoFocus: Boolean = true
+  // Farmslot: off means input comes from the screen's own input line, so a tap opens no keyboard.
+  var directInput: Boolean = false
+    set(value) {
+      field = value
+      applyInputMode()
+    }
+
+  private val acceptsInput get() = directInput && !readOnly
+
+  private fun applyInputMode() {
+    inputView.isEnabled = acceptsInput
+    // hasFocus: hiding unconditionally would close the keyboard of the screen's own input line.
+    if (!acceptsInput && inputView.hasFocus()) {
+      inputView.clearFocus()
+      hideKeyboard()
+    }
+  }
+
+  var autoFocus: Boolean = false
     set(value) {
       field = value
       if (value) {
         requestKeyboardFocus()
-      } else {
+      } else if (inputView.hasFocus()) {
         inputView.clearFocus()
         hideKeyboard()
       }
@@ -185,12 +182,16 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   init {
     terminalCanvas.fontSizeSp = fontSize
     // Hardware keys need input focus even while the soft keyboard stays closed.
-    terminalCanvas.onRequestFocus = { if (!readOnly) inputView.requestFocus() }
+    terminalCanvas.onRequestFocus = { if (acceptsInput) inputView.requestFocus() }
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
-        GhosttyBridge.nativeScroll(terminalHandle, delta)
-        renderSnapshot()
+        // Farmslot: with no local history left that way, the swipe scrolls tmux.
+        if (GhosttyBridge.nativeScroll(terminalHandle, delta)) {
+          renderSnapshot()
+        } else {
+          onRemoteScroll(mapOf("rows" to delta))
+        }
       }
     }
     terminalCanvas.onCellMetricsChanged = { emitResize() }
@@ -275,6 +276,8 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 
   private fun configureInputView() {
+    inputView.isEnabled = acceptsInput
+    inputView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     inputView.setSingleLine(true)
     inputView.setTextColor(Color.TRANSPARENT)
     inputView.setHintTextColor(Color.TRANSPARENT)
@@ -292,14 +295,14 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     inputView.setPadding(0, 0, 0, 0)
     inputView.setOnEditorActionListener(
-      TerminalEnterListener({ readOnly }) {
+      TerminalEnterListener({ !acceptsInput }) {
         // Enter must send CR: raw-mode TUIs treat LF as Ctrl+J (insert newline).
         onInput(mapOf("data" to "\r"))
       },
     )
     val navigationKeys = TerminalNavigationKeyListener { onInput(mapOf("data" to it)) }
     inputView.setOnKeyListener { _, keyCode, event ->
-      if (readOnly) return@setOnKeyListener true
+      if (!acceptsInput) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
       if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
       val ctrlOnly = event.hasModifiers(KeyEvent.META_CTRL_ON)
@@ -332,7 +335,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
 
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-          if (readOnly) return
+          if (!acceptsInput) return
           if (clearingInput || s == null || count <= 0) return
           val end = (start + count).coerceAtMost(s.length)
           if (start < end) {
@@ -390,13 +393,11 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     cols = nextCols
     rows = nextRows
     cellSize = nextCellSize
-    val response = if (terminalHandle == 0L) {
+    if (terminalHandle == 0L) {
       createTerminal()
-      ByteArray(0)
     } else {
       GhosttyBridge.nativeResize(terminalHandle, cols, rows, cellSize.first, cellSize.second)
     }
-    emitResponse(response)
     if (!hasPendingBuffer) feedPendingBuffer()
     renderSnapshot()
   }
@@ -448,7 +449,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     val suffix = initialBuffer.substring(fedBuffer.length)
     if (suffix.isNotEmpty()) {
-      emitResponse(GhosttyBridge.nativeFeed(terminalHandle, suffix.toByteArray(Charsets.UTF_8)))
+      GhosttyBridge.nativeFeed(terminalHandle, suffix.toByteArray(Charsets.UTF_8))
       // New output invalidates an active selection (matches the web drawer);
       // otherwise the copy toolbar drifts out of sync with the grid.
       if (terminalCanvas.hasActiveSelection()) {
@@ -476,7 +477,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun feedOutput(data: ByteArray) {
     if (terminalHandle == 0L || data.isEmpty()) return
-    emitResponse(GhosttyBridge.nativeFeed(terminalHandle, data))
+    GhosttyBridge.nativeFeed(terminalHandle, data)
     if (terminalCanvas.hasActiveSelection()) {
       GhosttyBridge.nativeClearSelection(terminalHandle)
       terminalCanvas.resetSelectionState()
@@ -490,14 +491,13 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     )?.let(terminalCanvas::setFrame)
   }
 
-  private fun emitResponse(response: ByteArray) {
-    if (!readOnly && response.isNotEmpty()) {
-      onInput(mapOf("data" to String(response, Charsets.UTF_8)))
-    }
+  fun readViewportText(): String {
+    if (terminalHandle == 0L) return ""
+    return TerminalFrame.decode(GhosttyBridge.nativeSnapshot(terminalHandle))?.visibleText() ?: ""
   }
 
   private fun requestKeyboardFocus() {
-    if (readOnly) return
+    if (!acceptsInput) return
     inputView.requestFocus()
     val inputMethodManager = context.getSystemService(
       Context.INPUT_METHOD_SERVICE

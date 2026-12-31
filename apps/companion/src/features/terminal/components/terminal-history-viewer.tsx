@@ -13,11 +13,11 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import {
-  type TerminalRemoteScrollEvent,
-  type TerminalSize,
-  XtermTerminalView,
-  type XtermTerminalViewHandle,
+import { LiveTerminalView } from '../../../components/LiveTerminalView';
+import type {
+  TerminalRemoteScrollEvent,
+  TerminalSize,
+  XtermTerminalViewHandle,
 } from '../../../components/XtermTerminalView';
 import { terminalHistoryTextFromText } from '../../../lib/terminal-tail';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -152,7 +152,7 @@ export const TerminalViewSurface = forwardRef<
 ) {
   if (mode === 'history') return <TerminalHistoryPanel rawText={rawHistoryText} />;
   return (
-    <XtermTerminalView
+    <LiveTerminalView
       ref={ref}
       directInput={directInput}
       initialText={initialText}

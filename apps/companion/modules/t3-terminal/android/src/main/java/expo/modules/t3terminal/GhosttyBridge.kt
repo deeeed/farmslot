@@ -1,9 +1,16 @@
 package expo.modules.t3terminal
 
+import android.util.Log
+
 internal object GhosttyBridge {
-  init {
+  // Farmslot: only the ARM ABIs ship. Elsewhere JS reads false and keeps the web terminal.
+  val loaded: Boolean = try {
     System.loadLibrary("ghostty-vt")
     System.loadLibrary("t3terminal")
+    true
+  } catch (error: UnsatisfiedLinkError) {
+    Log.w("T3Terminal", "No native terminal library for this ABI", error)
+    false
   }
 
   @JvmStatic
@@ -21,7 +28,7 @@ internal object GhosttyBridge {
 
   @JvmStatic external fun nativeDestroy(handle: Long)
 
-  @JvmStatic external fun nativeFeed(handle: Long, data: ByteArray): ByteArray
+  @JvmStatic external fun nativeFeed(handle: Long, data: ByteArray)
 
   @JvmStatic
   external fun nativeResize(
@@ -30,9 +37,9 @@ internal object GhosttyBridge {
     rows: Int,
     cellWidth: Int,
     cellHeight: Int
-  ): ByteArray
+  )
 
-  @JvmStatic external fun nativeScroll(handle: Long, rows: Int)
+  @JvmStatic external fun nativeScroll(handle: Long, rows: Int): Boolean
 
   @JvmStatic
   external fun nativeSetTheme(

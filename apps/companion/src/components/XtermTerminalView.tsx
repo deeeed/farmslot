@@ -32,7 +32,7 @@ export type XtermTerminalViewHandle = {
   setStatus: (text: string) => void;
 };
 
-type XtermTerminalViewProps = {
+export type XtermTerminalViewProps = {
   /** Type in the terminal itself and scroll tmux with the wheel; off, input comes from the screen's input line. */
   directInput?: boolean;
   initialText: string;

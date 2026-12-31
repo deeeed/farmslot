@@ -4,37 +4,56 @@ apply plugin: 'org.jetbrains.kotlin.android'
 group = 'com.t3tools.terminal'
 version = '0.0.0'
 
+// Farmslot: libghostty-vt ships for the ARM ABIs only. An x86 build gets no native library and the
+// app keeps its web terminal.
+def requestedArchitectures = project.findProperty('reactNativeArchitectures')
+def terminalAbis = ['arm64-v8a', 'armeabi-v7a']
+if (requestedArchitectures) {
+  terminalAbis = terminalAbis.intersect(requestedArchitectures.split(',')*.trim())
+}
+
 android {
   namespace 'expo.modules.t3terminal'
   ndkVersion rootProject.ext.ndkVersion
   compileSdk rootProject.ext.compileSdkVersion
 
-  testOptions {
-    unitTests.includeAndroidResources = true
-  }
-
   defaultConfig {
     minSdkVersion rootProject.ext.minSdkVersion
     targetSdkVersion rootProject.ext.targetSdkVersion
 
-    def requestedArchitectures = project.findProperty('reactNativeArchitectures')
-    if (requestedArchitectures) {
+    if (terminalAbis) {
       ndk {
-        abiFilters(*requestedArchitectures.split(','))
+        abiFilters(*terminalAbis)
       }
-    }
 
-    externalNativeBuild {
-      cmake {
-        cppFlags '-std=c++17 -Wall -Wextra -Werror'
+      externalNativeBuild {
+        cmake {
+          cppFlags '-std=c++17 -Wall -Wextra -Werror'
+        }
       }
     }
   }
 
-  externalNativeBuild {
-    cmake {
-      path 'src/main/cpp/CMakeLists.txt'
-      version '3.22.1'
+  if (terminalAbis) {
+    externalNativeBuild {
+      cmake {
+        path 'src/main/cpp/CMakeLists.txt'
+        version '3.22.1'
+      }
+    }
+  }
+}
+
+// Farmslot: the libraries are not in Git. Fetch them, checked by SHA-256, or fail the build.
+if (terminalAbis) {
+  def installPrebuilts = tasks.register('installGhosttyPrebuilts', Exec) {
+    // canonicalFile: this project is reached through a node_modules symlink.
+    def script = new File(projectDir.canonicalFile, '../../../scripts/install-ghostty-prebuilts.mjs')
+    commandLine 'node', script.path, 'android'
+  }
+  tasks.configureEach { task ->
+    if (task.name == 'preBuild' || task.name.startsWith('configureCMake')) {
+      task.dependsOn(installPrebuilts)
     }
   }
 }
@@ -42,12 +61,4 @@ android {
 dependencies {
   implementation project(':expo-modules-core')
   implementation 'com.facebook.react:react-android'
-  testImplementation 'junit:junit:4.13.2'
-  testImplementation 'org.robolectric:robolectric:4.16.1'
-}
-
-tasks.withType(Test).configureEach {
-  javaLauncher = javaToolchains.launcherFor {
-    languageVersion = JavaLanguageVersion.of(21)
-  }
 }

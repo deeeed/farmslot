@@ -32,7 +32,6 @@ struct Session {
   GhosttyRenderState render_state = nullptr;
   GhosttyRenderStateRowIterator row_iterator = nullptr;
   GhosttyRenderStateRowCells row_cells = nullptr;
-  std::vector<uint8_t> responses;
   std::mutex mutex;
 };
 
@@ -120,12 +119,6 @@ void AppendUtf8(std::vector<uint8_t>* output, uint32_t codepoint) {
   }
 }
 
-void OnWritePty(GhosttyTerminal, void* userdata, const uint8_t* data, size_t len) {
-  auto* session = static_cast<Session*>(userdata);
-  if (session == nullptr || data == nullptr || len == 0) return;
-  session->responses.insert(session->responses.end(), data, data + len);
-}
-
 void ApplyTheme(Session* session, jint foreground, jint background, jint cursor,
                 JNIEnv* env, jintArray palette_array) {
   auto foreground_rgb = RgbFromArgb(foreground);
@@ -164,12 +157,6 @@ void FreeSession(Session* session) {
   ghostty_render_state_free(session->render_state);
   ghostty_terminal_free(session->terminal);
   delete session;
-}
-
-std::vector<uint8_t> DrainResponses(Session* session) {
-  std::vector<uint8_t> responses;
-  responses.swap(session->responses);
-  return responses;
 }
 
 bool ViewportGridRef(Session* session, jint x, jint y, GhosttyGridRef* out) {
@@ -216,9 +203,7 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeCreate(
     return 0;
   }
 
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, session);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
-                       reinterpret_cast<const void*>(OnWritePty));
+  // Farmslot: WRITE_PTY stays unset, so libghostty drops every query without a reply.
   ApplyTheme(session, foreground, background, cursor, env, palette);
   ghostty_terminal_resize(session->terminal, terminal_cols, terminal_rows,
                           static_cast<uint32_t>(std::max(cell_width, 1)),
@@ -231,11 +216,11 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeDestroy(JNIEnv*, jclass, jlong 
   FreeSession(FromHandle(handle));
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
+extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeFeed(JNIEnv* env, jclass, jlong handle,
                                                        jbyteArray data) {
   auto* session = FromHandle(handle);
-  if (session == nullptr || data == nullptr) return env->NewByteArray(0);
+  if (session == nullptr || data == nullptr) return;
   std::lock_guard<std::mutex> lock(session->mutex);
   const auto length = env->GetArrayLength(data);
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
@@ -243,34 +228,41 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeFeed(JNIEnv* env, jclass, jlong
     env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
     ghostty_terminal_vt_write(session->terminal, bytes.data(), bytes.size());
   }
-  return ToJavaBytes(env, DrainResponses(session));
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
+extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeResize(
-    JNIEnv* env, jclass, jlong handle, jint cols, jint rows, jint cell_width, jint cell_height) {
+    JNIEnv*, jclass, jlong handle, jint cols, jint rows, jint cell_width, jint cell_height) {
   auto* session = FromHandle(handle);
-  if (session == nullptr) return env->NewByteArray(0);
+  if (session == nullptr) return;
   std::lock_guard<std::mutex> lock(session->mutex);
   ghostty_terminal_resize(session->terminal,
                           static_cast<uint16_t>(std::clamp(cols, 1, 65535)),
                           static_cast<uint16_t>(std::clamp(rows, 1, 65535)),
                           static_cast<uint32_t>(std::max(cell_width, 1)),
                           static_cast<uint32_t>(std::max(cell_height, 1)));
-  return ToJavaBytes(env, DrainResponses(session));
 }
 
-extern "C" JNIEXPORT void JNICALL
+// Farmslot: returns false when the local history has no rows left that way, as on the alternate
+// screen; the caller then scrolls tmux instead.
+extern "C" JNIEXPORT jboolean JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass, jlong handle,
                                                          jint rows) {
   auto* session = FromHandle(handle);
-  if (session == nullptr || rows == 0) return;
+  if (session == nullptr || rows == 0) return JNI_FALSE;
   std::lock_guard<std::mutex> lock(session->mutex);
+  GhosttyTerminalScrollbar bar{};
+  if (ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) !=
+          GHOSTTY_SUCCESS ||
+      (rows < 0 ? bar.offset == 0 : bar.offset + bar.len >= bar.total)) {
+    return JNI_FALSE;
+  }
   GhosttyTerminalScrollViewport scroll = {
       .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
       .value = {.delta = rows},
   };
   ghostty_terminal_scroll_viewport(session->terminal, scroll);
+  return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL

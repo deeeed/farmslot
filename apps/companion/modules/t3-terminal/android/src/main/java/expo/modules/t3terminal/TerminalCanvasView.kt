@@ -15,6 +15,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
 import com.facebook.react.common.assets.ReactFontManager
 import kotlin.math.ceil
@@ -177,6 +178,13 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   }
 
   fun hasActiveSelection(): Boolean = selectionActive
+
+  // Farmslot: TalkBack reads the visible text.
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.className = "android.widget.TextView"
+    info.text = "Terminal\n" + (frame?.visibleText() ?: "")
+  }
 
   fun usableWidth(): Float = max(width - contentPadding * 2f, 1f)
 

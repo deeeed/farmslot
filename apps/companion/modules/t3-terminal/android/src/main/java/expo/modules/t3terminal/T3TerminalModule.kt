@@ -12,6 +12,9 @@ class T3TerminalModule : Module() {
     Constants(
       "hardwareKeyRevision" to 2,
       "outputRevision" to 1,
+      // Farmslot: JS uses the module only when this matches its own (index.ts).
+      "contractVersion" to 1,
+      "supported" to GhosttyBridge.loaded,
     )
 
     View(T3TerminalView::class) {
@@ -21,6 +24,8 @@ class T3TerminalModule : Module() {
 
       // The Android input field already clears after every change.
       AsyncFunction("resetInput") { _: T3TerminalView -> }
+
+      AsyncFunction("readText") { view: T3TerminalView -> view.readViewportText() }
 
       Prop("terminalKey") { view: T3TerminalView, terminalKey: String ->
         view.terminalKey = terminalKey
@@ -44,6 +49,10 @@ class T3TerminalModule : Module() {
 
       Prop("readOnly") { view: T3TerminalView, readOnly: Boolean ->
         view.readOnly = readOnly
+      }
+
+      Prop("directInput") { view: T3TerminalView, directInput: Boolean ->
+        view.directInput = directInput
       }
 
       Prop("autoFocus") { view: T3TerminalView, autoFocus: Boolean ->
@@ -77,7 +86,7 @@ class T3TerminalModule : Module() {
       Prop("sharedGrid") { view: T3TerminalView, sharedGrid: List<Int> ->
         view.sharedGrid = sharedGrid
       }
-      Events("onInput", "onResize", "onCapture")
+      Events("onInput", "onResize", "onCapture", "onRemoteScroll")
 
       OnViewDidUpdateProps { view: T3TerminalView ->
         view.applyPendingBuffer()

@@ -1,0 +1,1 @@
+- Added an experimental native terminal, off by default, in Settings → Features. It draws live terminals with Ghostty's engine instead of a web view. It needs a native build that includes it; other builds keep the web terminal.

@@ -2,6 +2,8 @@
   "name": "@t3tools/mobile-terminal-native",
   "version": "0.0.0",
   "private": true,
+  "main": "index.ts",
+  "types": "index.ts",
   "expo-module": {
     "ios": {
       "modules": [

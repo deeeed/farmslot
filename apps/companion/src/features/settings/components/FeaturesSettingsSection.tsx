@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { terminalSurfaceAvailable } from '@t3tools/mobile-terminal-native';
 import React from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 
@@ -13,6 +14,7 @@ import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useFeatureFlagsStore } from '../../../store/feature-flags';
 import { hasLocalFeatureFlagOverrides } from '../../../store/feature-flags-model';
+import { useTerminalPrefsStore } from '../../../store/terminal-prefs';
 import { SettingsRowGroup } from '../SettingsRowGroup';
 
 const COMPANION_FLAGS = listFeatureFlagsForSurface('companion');
@@ -39,7 +41,10 @@ export function FeaturesSettingsSection() {
   const setFlag = useFeatureFlagsStore((s) => s.setFlag);
   const resetFlags = useFeatureFlagsStore((s) => s.resetFlags);
 
-  const canReset = hasLocalFeatureFlagOverrides(localOverrides);
+  const nativeTerminal = useTerminalPrefsStore((s) => s.nativeTerminal);
+  const setNativeTerminal = useTerminalPrefsStore((s) => s.setNativeTerminal);
+
+  const canReset = hasLocalFeatureFlagOverrides(localOverrides) || nativeTerminal;
 
   return (
     <SettingsRowGroup
@@ -88,6 +93,35 @@ export function FeaturesSettingsSection() {
         );
       })}
 
+      {/* Kept on this phone, not in the shared flags: it depends on what this build contains. */}
+      <View
+        testID="companion-feature-flag-row-nativeTerminal"
+        style={[styles.row, styles.rowBorder]}
+      >
+        <View style={[styles.iconBadge, { backgroundColor: colors.accent + '1A' }]}>
+          <Ionicons name="terminal-outline" size={16} color={colors.accent} />
+        </View>
+        <View style={styles.copy}>
+          <Text style={styles.rowTitle}>Native terminal (experimental)</Text>
+          <Text style={styles.rowSubtitle}>
+            {nativeTerminal && !terminalSurfaceAvailable()
+              ? 'This build does not include it, so terminals stay on the web view.'
+              : 'Draws live terminals without a web view. Requires a native build that includes it.'}
+          </Text>
+        </View>
+        <Switch
+          testID="companion-feature-flag-nativeTerminal"
+          accessibilityLabel="Native terminal (experimental)"
+          value={nativeTerminal}
+          trackColor={{ false: colors.bgInput, true: colors.accent + '99' }}
+          thumbColor={nativeTerminal ? colors.accent : colors.textSecondary}
+          onValueChange={(nextValue) => {
+            triggerSelectionHaptic();
+            setNativeTerminal(nextValue);
+          }}
+        />
+      </View>
+
       <ScalePressable
         testID="companion-feature-flags-reset"
         accessibilityRole="button"
@@ -96,7 +130,10 @@ export function FeaturesSettingsSection() {
         haptic="selection"
         scaleTo={0.985}
         disabled={!canReset}
-        onPress={() => resetFlags()}
+        onPress={() => {
+          resetFlags();
+          setNativeTerminal(false);
+        }}
         style={[styles.resetRow, !canReset && styles.rowDisabled]}
       >
         <Ionicons name="refresh-outline" size={16} color={colors.accent} />

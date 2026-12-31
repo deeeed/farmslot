@@ -204,6 +204,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   let onResize = EventDispatcher()
   let onCapture = EventDispatcher()
   let onPaste = EventDispatcher()
+  let onRemoteScroll = EventDispatcher()
   var captureRequest: Double = 0 {
     didSet {
       guard captureRequest > 0, captureRequest != oldValue else { return }
@@ -285,7 +286,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
-  var autoFocus = true {
+  // Farmslot: off means input comes from the screen's own input line, so a tap opens no keyboard.
+  var directInput = false {
+    didSet {
+      if !directInput {
+        inputField.resignFirstResponder()
+      }
+    }
+  }
+
+  private var acceptsInput: Bool { directInput && !readOnly }
+
+  var autoFocus = false {
     didSet {
       guard oldValue != autoFocus else { return }
       if autoFocus {
@@ -322,10 +334,6 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    terminalViewport.onReply = { [weak self] reply in
-      self?.emitInput(reply, fromUser: false)
-    }
-
     applyTheme()
     clipsToBounds = true
     // The real scale arrives with the window; layoutSubviews corrects it.
@@ -335,6 +343,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     terminalViewport.contentScaleFactor = contentScaleFactor
     terminalViewport.translatesAutoresizingMaskIntoConstraints = false
     terminalViewport.isUserInteractionEnabled = true
+    terminalViewport.isAccessibilityElement = true
+    terminalViewport.accessibilityLabel = "Terminal"
+    terminalViewport.accessibilityTraits = [.staticText, .updatesFrequently]
 
     inputField.delegate = self
     inputField.backgroundColor = UIColor.clear
@@ -451,7 +462,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     requestKeyboardFocus()
   }
 
-  private func readViewportText() -> String? {
+  func readViewportText() -> String? {
     return terminalViewport.viewportText()
   }
 
@@ -478,9 +489,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         return
       }
 
-      let location = gesture.location(in: terminalViewport)
-      if let input = terminalViewport.scrollInput(rows: -verticalSteps, at: location) {
-        emitInput(input)
+      // Farmslot: a swipe never becomes arrow keys or mouse reports.
+      if !terminalViewport.scrollHistory(rows: -verticalSteps) {
+        onRemoteScroll(["rows": -verticalSteps])
       }
       gesture.setTranslation(.zero, in: terminalViewport)
     default:
@@ -592,7 +603,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private var canPaste: Bool {
-    !readOnly && UIPasteboard.general.hasStrings
+    acceptsInput && UIPasteboard.general.hasStrings
   }
 
   @objc
@@ -745,22 +756,22 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func requestKeyboardFocus() {
-    guard window != nil, !readOnly else { return }
+    guard window != nil, acceptsInput else { return }
     inputField.becomeFirstResponder()
   }
 
-  private func emitInput(_ data: String, fromUser: Bool = true) {
-    guard !readOnly, !data.isEmpty else { return }
+  private func emitInput(_ data: String) {
+    guard acceptsInput, !data.isEmpty else { return }
     // Ghostty's scroll-to-bottom = keystroke. A viewport left in scrollback stays pinned, so a
     // later clear (ED 3) would leave it below the top of the screen.
-    if fromUser { terminalViewport.scrollToBottom() }
+    terminalViewport.scrollToBottom()
     onInput(["data": data])
   }
 
   private func emitPaste() {
-    guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+    guard acceptsInput, let text = UIPasteboard.general.string, !text.isEmpty else { return }
     terminalViewport.scrollToBottom()
-    onPaste(["text": text])
+    onPaste(["text": text, "bracketed": terminalViewport.bracketedPaste])
   }
 
   private func applyTheme() {
