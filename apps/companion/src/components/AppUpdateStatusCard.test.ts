@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach, mock } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import React, { act, type ReactNode, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -101,6 +101,7 @@ mock.module('../lib/app-environment', {
 
 /** What the update server and the release list answer next. */
 let checkForUpdate: () => Promise<{ isAvailable: boolean }>;
+let fetchedUpdate: { isNew: boolean; manifest?: { id: string } };
 let releaseTags: () => Promise<Response>;
 const release = (version: string) => async () =>
   new Response(JSON.stringify([{ ref: `refs/tags/companion-v${version}` }]));
@@ -109,7 +110,7 @@ mock.module('expo-updates', {
     UpdateInfoType: { NEW: 'new' },
     channel: 'production',
     checkForUpdateAsync: () => checkForUpdate(),
-    fetchUpdateAsync: async () => ({ isNew: true, manifest: { id: 'update-2' } }),
+    fetchUpdateAsync: async () => fetchedUpdate,
     isEnabled: true,
     runtimeVersion: '0.19.0',
     updateId: 'update-1',
@@ -125,6 +126,7 @@ beforeEach(async () => {
   const { useAppUpdatesStore } = await import('../store/app-updates');
   useAppUpdatesStore.getState().reset();
   checkForUpdate = async () => ({ isAvailable: false });
+  fetchedUpdate = { isNew: true, manifest: { id: 'update-2' } };
   releaseTags = release('0.19.0');
 });
 
@@ -136,6 +138,7 @@ async function withApp(
 ) {
   const { FeedbackRootView } = await import('./FeedbackOutlet');
   const { ModalFeedbackSlot } = await import('./modal-feedback-slot');
+  mock.timers.enable({ apis: ['setTimeout'] });
   dom = installMinimalDom();
   const root = createRoot(dom.container);
   const window = modal
@@ -152,7 +155,13 @@ async function withApp(
   } finally {
     await act(async () => root.unmount());
     dom.restore();
+    mock.timers.reset();
   }
+}
+
+/** Lets everything that waits on no timer finish. */
+async function flush() {
+  for (let turn = 0; turn < 20; turn += 1) await setImmediate();
 }
 
 async function press(testID: string) {
@@ -161,10 +170,15 @@ async function press(testID: string) {
   const { onPress } = target;
   await act(async () => {
     onPress();
-    await sleep(60);
+    await flush();
   });
 }
-const settle = () => act(async () => sleep(MIN_CHECK_BUSY_MS));
+const pass = (ms: number) =>
+  act(async () => {
+    mock.timers.tick(ms);
+    await flush();
+  });
+const settle = () => pass(MIN_CHECK_BUSY_MS);
 
 async function withCard(run: () => Promise<void>) {
   const { AppUpdateStatusCard } = await import('./AppUpdateStatusCard');
@@ -179,9 +193,11 @@ test('a fast check stays busy, then says no update is available inside the sheet
     assert.match(text(), /Checking…/);
     assert.equal(spinners, 1);
     assert.equal(shown.get('app-update-check-button')?.disabled, true);
+    await pass(MIN_CHECK_BUSY_MS - 1);
+    assert.match(text(), /Checking…/);
     assert.doesNotMatch(text(), /No update available/);
 
-    await settle();
+    await pass(1);
     assert.match(text(), /No update available on 0\.19\.0/);
     assert.match(text(), /Last checked: today, /);
     assert.match(text(), /Check Now/);
@@ -192,6 +208,12 @@ test('a fast check stays busy, then says no update is available inside the sheet
 
     await press('toast-success');
     assert.doesNotMatch(text(), /No update available/);
+
+    await press('app-update-check-button');
+    await settle();
+    assert.match(text(), /No update available/);
+    await pass(3000);
+    assert.doesNotMatch(text(), /No update available/, 'it hides itself');
   }));
 
 test('the button waits for the store check too', () =>
@@ -207,7 +229,7 @@ test('the button waits for the store check too', () =>
     assert.match(text(), /Checking…/);
     await act(async () => {
       answer();
-      await sleep(20);
+      await flush();
     });
     assert.match(text(), /No update available on 0\.19\.0/);
   }));
@@ -228,6 +250,47 @@ test('a downloaded OTA update asks for a restart', () =>
     await settle();
     assert.match(text(), /Update ready - tap Restart/);
   }));
+
+test('a tap during a silent OTA check waits for it and still answers', async () => {
+  const { useAppUpdatesStore } = await import('../store/app-updates');
+  await withCard(async () => {
+    const tapped = shown.get('app-update-check-button')?.onPress;
+    assert.ok(tapped);
+    let checks = 0;
+    checkForUpdate = async () => {
+      checks += 1;
+      return { isAvailable: true };
+    };
+    await act(async () => {
+      // The poll starts after the button rendered enabled and before the tap lands.
+      useAppUpdatesStore.getState().setInFlightCheck(true);
+      tapped();
+      await flush();
+    });
+    await settle();
+    assert.equal(checks, 0);
+    assert.match(text(), /Checking…/);
+    assert.equal(shown.has('toast-host-bottom'), false);
+    await act(async () => {
+      useAppUpdatesStore.getState().setInFlightCheck(false);
+      await flush();
+    });
+    assert.equal(checks, 1);
+    assert.match(text(), /Update ready - tap Restart/);
+  });
+});
+
+test('an offered update that is already installed counts as up to date', async () => {
+  const { useAppUpdatesStore } = await import('../store/app-updates');
+  await withCard(async () => {
+    checkForUpdate = async () => ({ isAvailable: true });
+    fetchedUpdate = { isNew: false };
+    await press('app-update-check-button');
+    await settle();
+    assert.match(text(), /No update available on 0\.19\.0/);
+    assert.equal(useAppUpdatesStore.getState().checkedUpToDate, true);
+  });
+});
 
 for (const [name, fail] of [
   ['OTA', () => (checkForUpdate = () => Promise.reject(new Error('offline')))],

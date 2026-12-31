@@ -50,6 +50,18 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Resolves once no OTA check is running. */
+function otaCheckSettled(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!useAppUpdatesStore.getState().inFlightCheck) return resolve();
+    const unsubscribe = useAppUpdatesStore.subscribe((state) => {
+      if (state.inFlightCheck) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -226,6 +238,8 @@ export function useAppUpdates(): AppUpdatesState {
 
   const checkUpdates = useCallback(
     async (options: CheckUpdatesOptions = {}): Promise<OtaCheckOutcome> => {
+      // A background poll can start just before the tap; its answer is silent, so ask again after it.
+      if (!options.silent) await otaCheckSettled();
       const store = useAppUpdatesStore.getState();
       if (!updatesEnabled) {
         store.setManualStatus('disabled');
@@ -341,7 +355,8 @@ export function useAppUpdates(): AppUpdatesState {
             'Update already downloaded. Tap Restart to apply.',
           );
         } else {
-          idleStore.setCheckedUpToDate(false);
+          // Everything the server offers is already here.
+          idleStore.setCheckedUpToDate(true);
           idleStore.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
         }
         return hasDownloadedUpdate ? 'ready' : 'up-to-date';
