@@ -8,7 +8,9 @@
 # DRAIN_GATEWAY_URL (the node dials macpro.local, this host logged in at 127.0.0.1 or a MagicDNS
 # name), a logged-in profile on the same scheme, port and path whose host answers /health with
 # the same gateway instance id is used instead, by its URL (lib/gateway-alias.cjs); the cancel
-# reuses it.
+# reuses it. When DRAIN_GATEWAY_URL stands in for a remote node's loopback NODE_GATEWAY_URL and
+# does not answer from here (no LAN bind), that id is read on the node's own loopback through
+# deploy-node's run, and a logged-in profile on any port may match it.
 #
 # drain_node_before_restart <timeout sec>
 #   Waits until nothing runs on the node. A failure or timeout exits the deploy (the CLI
@@ -27,13 +29,24 @@ DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
 
 drain_cli() { node "$DRAIN_CLI_ENTRY" "${DRAIN_TARGET[@]}" "$@"; }
 
+# What the gateway a remote node dials on its own loopback answers to /health there; empty when
+# the node does not dial loopback, or nothing answers. curl exits 0 on a redirect without following
+# it, and gateway-alias.cjs takes only a gateway's answer.
+node_loopback_health() {
+  local dialed="${NODE_GATEWAY_URL:-$DRAIN_GATEWAY_URL}"
+  [[ "$dialed" != "$DRAIN_GATEWAY_URL" && "$dialed" =~ ^ws(s?)://([^/?#]+) ]] || return 0
+  run "curl -gfsS --noproxy '*' --max-time 5 $(printf '%q' "http${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/health")" \
+    < /dev/null 2> /dev/null || true
+}
+
 resolve_drain_target() {
-  local kind name host identity url
+  local kind name host identity url loopback_health
+  loopback_health="$(node_loopback_health)"
   DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
   while IFS=$'\t' read -r kind name host identity url; do
     [[ "$kind" == exact ]] && return 0
     if [[ "$kind" == alias && "$identity" == same ]]; then
-      echo "[deploy] no stored profile names $DRAIN_GATEWAY_URL; using profile '$name' at $host, the same gateway (matching /health instance)"
+      echo "[deploy] no usable profile names $DRAIN_GATEWAY_URL; using profile '$name' at $host, the same gateway (matching /health instance)"
       # The verified URL itself, not the profile name: the CLI takes the credential stored for
       # exactly that URL, so a profile edited mid-deploy can never move the drain or its cancel.
       DRAIN_TARGET=(--url "$url")
@@ -41,7 +54,7 @@ resolve_drain_target() {
     fi
   done < <(
     node "$DRAIN_CLI_ENTRY" --json gateway list < /dev/null 2> /dev/null |
-      node "$(dirname "${BASH_SOURCE[0]}")/lib/gateway-alias.cjs" "$DRAIN_GATEWAY_URL"
+      node "$(dirname "${BASH_SOURCE[0]}")/lib/gateway-alias.cjs" "$DRAIN_GATEWAY_URL" "$loopback_health"
   )
 }
 
@@ -66,7 +79,7 @@ drain_node_before_restart() {
       tr '[:upper:]' '[:lower:]'
   )"
   resolve_drain_target
-  echo "[deploy] draining node $NODE_MACHINE_NAME via $DRAIN_GATEWAY_URL (timeout ${1}s)..."
+  echo "[deploy] draining node $NODE_MACHINE_NAME via ${DRAIN_TARGET[1]} (timeout ${1}s)..."
   drain_cli node drain "$NODE_MACHINE_NAME" --drain-timeout "$1" --reason "deploy-node.sh" \
     --hold-id "$DRAIN_HOLD_ID"
   DRAIN_HELD=true

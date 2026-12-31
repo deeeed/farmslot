@@ -96,6 +96,58 @@ test('reinstall keeps values an operator added, but not a removed certificate', 
   assert.equal(env.FARMSLOT_GATEWAY_TLS_CERT, undefined);
 });
 
+/** Rewrites the installed plist's PATH, as an operator's edit does. */
+function editPath(plist: string, value: string) {
+  const text = readFileSync(plist, 'utf8');
+  const edited = text.replace(/(<key>PATH<\/key>\s*<string>)[^<]*/, `$1${value}`);
+  assert.notEqual(edited, text);
+  writeFileSync(plist, edited);
+}
+
+const DEFAULT_PATH = '/opt/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
+
+test('a fresh install writes the default PATH, and a reinstall over it changes nothing', async (t) => {
+  const { checkout, home, service } = setup(t);
+  for (let installs = 0; installs < 2; installs++) {
+    await service.install(config(checkout.root, home));
+    assert.equal(plistEnvironment(readFileSync(service.plist, 'utf8')).PATH, DEFAULT_PATH);
+  }
+});
+
+test('reinstall keeps the installed PATH order behind the node it runs', async (t) => {
+  const { checkout, home, service } = setup(t);
+  await service.install({
+    ...config(checkout.root, home),
+    env: { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' },
+  });
+  // Duplicates, an empty entry, a default moved ahead, and two defaults missing.
+  editPath(
+    service.plist,
+    '/old/node/bin:/Users/me/.npm-global/bin:/Users/me/.local/bin::/usr/bin:/opt/homebrew/bin:/Users/me/.npm-global/bin:/opt/node/bin:/usr/local/bin:/bin',
+  );
+  await service.install(config(checkout.root, home));
+  const env = plistEnvironment(readFileSync(service.plist, 'utf8'));
+  assert.equal(
+    env.PATH,
+    '/opt/node/bin:/old/node/bin:/Users/me/.npm-global/bin:/Users/me/.local/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin',
+  );
+  assert.equal(env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS, '1');
+});
+
+test('reinstall leaves a plist with an unreadable PATH untouched', async (t) => {
+  const { checkout, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  const readable = readFileSync(service.plist, 'utf8');
+  const unreadable = readable.replace(
+    /<key>PATH<\/key>\s*<string>[^<]*<\/string>/,
+    '<key>PATH</key><array><string>/Users/me/.local/bin</string></array>',
+  );
+  assert.notEqual(unreadable, readable);
+  writeFileSync(service.plist, unreadable);
+  await assert.rejects(service.install(config(checkout.root, home)), /cannot read every/);
+  assert.equal(readFileSync(service.plist, 'utf8'), unreadable);
+});
+
 test('reinstall ignores commented-out settings and refuses ones it cannot read', async (t) => {
   const { checkout, home, service } = setup(t);
   await service.install(config(checkout.root, home));

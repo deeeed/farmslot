@@ -1253,9 +1253,10 @@ fi
 
 # The new node registered: name any other connected node whose build is behind the gateway's
 # (nodes.list freshness). Non-fatal: an unreachable or older gateway prints nothing.
+# It asks the gateway URL the drain resolved, which may be the only one that answers from here.
 # Advisory only: a wedged CLI is killed after 8 s so it can never hold up the deploy.
 warn_behind_nodes() {
-  DRIFT_CLI_ENTRY="$DRAIN_CLI_ENTRY" DRIFT_GATEWAY_URL="$DRAIN_GATEWAY_URL" \
+  DRIFT_CLI_ENTRY="$DRAIN_CLI_ENTRY" DRIFT_GATEWAY_URL="${DRAIN_TARGET[1]}" \
     NODE_MACHINE_NAME="$NODE_MACHINE_NAME" node -e '
     const { spawnSync } = require("node:child_process");
     const env = { ...process.env, FARMSLOT_GATEWAY_RECONNECT_MS: "0" };

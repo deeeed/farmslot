@@ -2,7 +2,7 @@
 // gateway URL, the way the CLI routes an explicit URL: scheme, host, effective port, exact path
 // and query, the active profile winning a tie.
 //
-//   node gateway-alias.cjs <gateway-url>
+//   node gateway-alias.cjs <gateway-url> [<loopback /health body>]
 //
 // Prints `exact\t<name>` for the profile storing that URL. Otherwise one line per logged-in
 // profile on the same scheme, port, path and query under another host name (macpro.local vs a
@@ -10,12 +10,30 @@
 // when both hosts answer /health with one gateway process instance id, `different` when they
 // answer with two, and `unknown` when either does not answer; `same` lines come first. Names and URLs only, never credentials. A port is never
 // crossed, so a dev gateway URL never resolves to the prod one.
+//
+// The second argument is what that gateway answered on its own host's loopback, read over SSH. It
+// counts only when <gateway-url> itself does not answer /health (a gateway bound to loopback and a
+// tailnet address, not the LAN). The instance id it names is then the only link to a profile, so
+// a profile on another scheme or port (a Tailscale Serve URL) is listed too, and a profile storing
+// <gateway-url> is not `exact`: that address does not answer.
 'use strict';
 
 const defaultPort = (u) => u.port || (u.protocol === 'wss:' ? '443' : '80');
 // Exact path and query, as the CLI matches them: `/` and `//` may be different proxy routes.
 const place = (u) => `${u.protocol}${defaultPort(u)}${u.pathname}${u.search}`;
 const exactKey = (u) => `${u.protocol}//${u.hostname}:${defaultPort(u)}${u.pathname}${u.search}`;
+
+const instanceOf = (health) =>
+  typeof health?.instance === 'string' && health.instance ? health.instance : undefined;
+
+function instanceIn(body) {
+  try {
+    return instanceOf(JSON.parse(body));
+  } catch {
+    // Nothing, or not a gateway's answer: identity unknown.
+    return undefined;
+  }
+}
 
 // The gateway's unauthenticated /health names its process instance (a random UUID per start).
 async function instanceAt(u) {
@@ -28,15 +46,14 @@ async function instanceAt(u) {
       signal: AbortSignal.timeout(3_000),
     });
     if (!response.ok) return undefined;
-    const { instance } = await response.json();
-    return typeof instance === 'string' && instance ? instance : undefined;
+    return instanceOf(await response.json());
   } catch {
     // Unreachable, not a gateway, or a certificate this host does not trust: identity unknown.
     return undefined;
   }
 }
 
-async function classify(input, gatewayUrl) {
+async function classify(input, gatewayUrl, loopbackHealth) {
   let parsed;
   try {
     parsed = JSON.parse(input);
@@ -55,20 +72,35 @@ async function classify(input, gatewayUrl) {
         URL.canParse(p.url),
     )
     .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
+  const loopback = instanceIn(loopbackHealth);
+  const direct = loopback && (await instanceAt(target));
+  const viaLoopback = loopback !== undefined && direct === undefined;
   const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
-  if (exact) return [`exact\t${exact.name}`];
+  if (exact && !viaLoopback) return [`exact\t${exact.name}`];
   // The CLI takes the first profile per exact URL (active first); a logged-out one shadows the rest.
   const seen = new Set();
   const aliases = listed.filter((p) => {
     const u = new URL(p.url);
     if (seen.has(exactKey(u))) return false;
     seen.add(exactKey(u));
-    return p.loggedIn && u.hostname !== target.hostname && place(u) === place(target);
+    if (!p.loggedIn) return false;
+    // /health is read at the root, so another path could still be another gateway behind a proxy.
+    if (viaLoopback)
+      return (
+        exactKey(u) !== exactKey(target) &&
+        u.pathname === target.pathname &&
+        u.search === target.search
+      );
+    return u.hostname !== target.hostname && place(u) === place(target);
   });
-  if (!aliases.length) return [];
-  const [own, ...theirs] = await Promise.all(
-    [target, ...aliases.map((p) => new URL(p.url))].map(instanceAt),
-  );
+  const [own, ...theirs] = await Promise.all([
+    viaLoopback ? loopback : (direct ?? (aliases.length ? instanceAt(target) : undefined)),
+    ...aliases.map((p) => instanceAt(new URL(p.url))),
+  ]);
+  if (viaLoopback && !theirs.includes(own))
+    console.error(
+      `[deploy] ${gatewayUrl} does not answer from here and no logged-in profile reaches the gateway the node dials on its own loopback; log in to one of its reachable URLs`,
+    );
   const rank = { same: 0, unknown: 1, different: 2 };
   return aliases
     .map((p, i) => ({
@@ -90,5 +122,5 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => (input += chunk));
 process.stdin.on('end', async () => {
-  for (const line of await classify(input, process.argv[2])) console.log(line);
+  for (const line of await classify(input, process.argv[2], process.argv[3])) console.log(line);
 });
