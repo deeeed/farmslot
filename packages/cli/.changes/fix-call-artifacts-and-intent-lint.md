@@ -1,0 +1,1 @@
+- `farmslot recipe call --help` says to omit `--artifacts-dir` for exploratory calls.

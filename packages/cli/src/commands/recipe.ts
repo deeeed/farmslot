@@ -39,14 +39,13 @@ import { withProgress } from '../progress.js';
 
 import { registerRecipeEvidenceCommands } from './recipe-evidence.js';
 import {
-  collectRecipeOption,
   projectRecipeHostOptions,
-  recipeProjectOptions,
   registerProjectActionsCommand,
   registerProjectExecutionCommand,
   registerProjectLifecycleCommands,
 } from './recipe-project.js';
 import { resolveRecipeProjectHookGatewayTimeoutMs } from './recipe-project-hook-timeout.js';
+import { collectRecipeOption, recipeProjectOptions } from './recipe-project-options.js';
 import { registerRecipeQualityCommand } from './recipe-quality.js';
 
 interface RecipeValidateOptions {

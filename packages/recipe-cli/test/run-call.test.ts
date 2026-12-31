@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -43,6 +44,7 @@ import {
 } from '@farmslot/recipe-runner/runtime/artifact-owner';
 import { processIdentity, readOperationRunDir } from '@farmslot/recipe-runner/runtime/operation';
 
+import { validateRecipeArtifactDirectory } from '../src/harness/artifact-validation.js';
 import {
   CALL_TIMINGS_FILE,
   CallTimingRecorder,
@@ -76,6 +78,7 @@ import {
   type RecipeConformanceOptions,
   writeRecipeConformanceReport,
 } from '../src/harness/conformance.js';
+import { readRunEvidencePageSnapshot, readRunEvidenceView } from '../src/harness/evidence-view.js';
 import {
   activateRecipeRuntimeEnvironment,
   booleanOption,
@@ -4761,6 +4764,8 @@ describe('call', () => {
       none.stdout.join(''),
       /No action matches "zzz" for the web adapter[\s\S]*shop-harness actions --adapter web/u,
     );
+    for (const shown of [help, none])
+      assert.match(shown.stdout.join(''), /omit --artifacts-dir for exploratory calls/u);
   });
 });
 
@@ -5104,6 +5109,233 @@ describe('recipe prepared execution', () => {
   });
 });
 
+describe('call artifacts', () => {
+  const files = (root: string): string[] =>
+    fs
+      .readdirSync(root, { recursive: true, withFileTypes: true })
+      .map(
+        (entry) =>
+          path.relative(root, path.join(entry.parentPath, entry.name)) +
+          (entry.isDirectory() ? '/' : ''),
+      )
+      .sort();
+  const read = (root: string, file: string): Record<string, unknown> => {
+    const document: unknown = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    assert.ok(isRecord(document));
+    return document;
+  };
+
+  // A platform with an app log, so the engine writes its diagnostics too.
+  async function loggedCall(action: string, inputs: string[], artifacts?: string) {
+    const target = checkout();
+    const log = path.join(tempRoot('recipe-cli-call-log-'), 'app.log');
+    fs.writeFileSync(log, 'app started\n');
+    const registry = createAdapterRegistry();
+    registry.register({
+      ...webAdapter(calls),
+      appLogSource: () => ({ label: 'app log', path: log }),
+    });
+    configureHarnessAdapters(registry);
+    const call = await capture(() =>
+      handleCall(
+        [
+          action,
+          ...inputs,
+          ...['--adapter', 'web', '--target', target, '--heal', 'off', '--json'],
+          ...(artifacts ? ['--artifacts-dir', artifacts] : []),
+        ],
+        callOptions,
+      ),
+    );
+    const envelope = lastJson(call.stdout);
+    return { call, envelope, dir: path.dirname(String(envelope.summaryPath)) };
+  }
+
+  for (const custom of [true, false]) {
+    test(`a passing call leaves three files ${custom ? 'under --artifacts-dir' : 'by default'}`, async () => {
+      const artifacts = custom ? path.join(tempRoot('recipe-cli-call-files-'), 'one') : undefined;
+      const { call, envelope, dir } = await loggedCall(
+        'shop.ping',
+        ['mode=fast', 'password=hunter2'],
+        artifacts,
+      );
+      assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+      assert.deepEqual(files(dir), ['artifact-manifest.json', 'summary.json', 'trace.json']);
+      assert.equal(envelope.diagnosticsPath, undefined);
+      assert.ok(isRecord(envelope.sideFindings));
+      const summary = read(dir, 'summary.json');
+      assert.ok(isRecord(summary.call));
+      assert.equal(summary.call.action, 'shop.ping');
+      assert.ok(isRecord(summary.sideFindings));
+      assert.equal(summary.sideFindings.diagnosticsPath, undefined);
+      assert.equal(summary.sideFindings.appLogPath, undefined);
+      const indexed = read(dir, 'artifact-manifest.json').artifacts;
+      assert.ok(Array.isArray(indexed));
+      assert.deepEqual(indexed.map((entry: { path: string }) => entry.path).sort(), [
+        'summary.json',
+        'trace.json',
+      ]);
+    });
+  }
+
+  test('keeps the media the action captured, and its evidence page stays valid', async () => {
+    const { call, envelope, dir } = await loggedCall('shop.ping', ['mode=fast', 'count=-1']);
+    assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+    assert.deepEqual(files(dir), [
+      'artifact-manifest.json',
+      'shot.png',
+      'still.png',
+      'summary.json',
+      'trace.json',
+    ]);
+    assert.deepEqual(envelope.screenshots, [path.join(dir, 'shot.png')]);
+    const validation = await validateRecipeArtifactDirectory(dir, {});
+    assert.deepEqual(validation.recipe.findings, []);
+    assert.equal(validation.status, 'pass');
+    const view = await readRunEvidenceView(dir);
+    assert.equal(view.run?.status, 'pass');
+    assert.deepEqual(view.errors, []);
+    assert.ok(view.steps.some((step) => step.nodeId === 'call'));
+  });
+
+  for (const [shape, nodes] of [
+    [
+      'two-step',
+      {
+        ping: { action: 'shop.ping', mode: 'fast', intent: 'Ping the shop.', next: 'again' },
+        again: { action: 'shop.ping', mode: 'fast', intent: 'Ping the shop.', next: 'done' },
+      },
+    ],
+    [
+      'one-step',
+      { call: { action: 'shop.ping', mode: 'fast', intent: 'Ping the shop.', next: 'done' } },
+    ],
+  ] as const) {
+    test(`a ${shape} run stripped of its recipe and claims does not pass as a call`, async () => {
+      const target = checkout();
+      const artifacts = tempRoot('recipe-cli-stripped-run-');
+      const recipe = recipeFile(target, { ...nodes, done: { action: 'end', status: 'pass' } });
+      const run = await capture(() =>
+        handleRun(
+          [
+            recipe,
+            ...['--adapter', 'web', '--target', target, '--heal', 'off', '--json'],
+            ...['--artifacts-dir', artifacts],
+          ],
+          runOptions,
+        ),
+      );
+      assert.equal(run.value, 0, run.stderr.join('\n'));
+      const claimFiles = ['recipe.json', 'recipe-invocation.json', 'acceptance-status.json'];
+      const manifest = read(artifacts, 'artifact-manifest.json');
+      assert.ok(Array.isArray(manifest.artifacts));
+      manifest.artifacts = manifest.artifacts.filter(
+        (entry: { path: string }) => !claimFiles.includes(entry.path),
+      );
+      for (const file of claimFiles) fs.rmSync(path.join(artifacts, file));
+      const summary = read(artifacts, 'summary.json');
+      delete summary.recipeSelection;
+      for (const call of [{}, { action: 'shop.ping' }]) {
+        fs.writeFileSync(
+          path.join(artifacts, 'summary.json'),
+          JSON.stringify({ ...summary, call }),
+        );
+        fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
+        const validation = await validateRecipeArtifactDirectory(artifacts, {});
+        assert.ok(
+          validation.recipe.findings.some(
+            (finding) =>
+              finding.severity === 'error' && /retained claim package/u.test(finding.message),
+          ),
+          JSON.stringify(call),
+        );
+      }
+    });
+  }
+
+  test('keeps its inputs out of the files, and reports them on stdout', async () => {
+    const { call, envelope, dir } = await loggedCall('command', [
+      'cmd=true --mode=fast authorization=hunter3',
+    ]);
+    assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+    assert.ok(isRecord(envelope.args));
+    const summary = read(dir, 'summary.json').call;
+    assert.ok(isRecord(summary));
+    assert.deepEqual(Object.keys(summary).sort(), ['action', 'timings']);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8'), /hunter3/u);
+  });
+
+  test('an evidence page read during the trim shows the trimmed package', async (t) => {
+    const { dir } = await loggedCall('shop.ping', ['mode=fast']);
+    // Put back a file the trim removes, then remove it once the page has listed the folder.
+    const proof = path.join(dir, 'recipe.json');
+    const manifest = path.join(dir, 'artifact-manifest.json');
+    fs.writeFileSync(proof, '{}');
+    const readdir = fsPromises.readdir;
+    const listing = t.mock.method(
+      fsPromises,
+      'readdir',
+      async (...args: Parameters<typeof readdir>) => {
+        const entries = await readdir(...args);
+        if (args[0] === dir && fs.existsSync(proof)) {
+          const body = fs.readFileSync(manifest);
+          fs.rmSync(manifest);
+          fs.rmSync(proof);
+          fs.writeFileSync(manifest, body);
+        }
+        return entries;
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      const { view } = await readRunEvidencePageSnapshot(dir);
+      assert.equal(fs.existsSync(proof), false, 'the trim landed during the read');
+      assert.equal(view.run?.status, 'pass');
+      assert.deepEqual(view.errors, []);
+    } finally {
+      listing.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  test('a failing call also keeps its diagnostics, without naming the dropped log', async () => {
+    const { call, envelope, dir } = await loggedCall('command', ['cmd=exit 3']);
+    assert.notEqual(call.value, 0);
+    assert.deepEqual(files(dir), [
+      'artifact-manifest.json',
+      'diagnostics.json',
+      'summary.json',
+      'trace.json',
+    ]);
+    assert.equal(envelope.status, 'fail');
+    const source = read(dir, 'diagnostics.json').source;
+    assert.ok(isRecord(source));
+    assert.equal(source.rawArtifact, undefined);
+  });
+
+  test('leaves files it did not write in a directory it was given', async () => {
+    const artifacts = tempRoot('recipe-cli-call-shared-');
+    fs.mkdirSync(path.join(artifacts, 'network'));
+    fs.writeFileSync(path.join(artifacts, 'network', 'mine.json'), '{}');
+    fs.mkdirSync(path.join(artifacts, 'stills'));
+    fs.writeFileSync(path.join(artifacts, 'notes.md'), 'mine');
+    fs.writeFileSync(path.join(artifacts, 'summary.json.partial'), 'mine');
+    const { call } = await loggedCall('shop.ping', ['mode=fast'], artifacts);
+    assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+    assert.deepEqual(files(artifacts), [
+      'artifact-manifest.json',
+      'network/',
+      'network/mine.json',
+      'notes.md',
+      'stills/',
+      'summary.json',
+      'summary.json.partial',
+      'trace.json',
+    ]);
+    assert.equal(fs.readFileSync(path.join(artifacts, 'summary.json.partial'), 'utf8'), 'mine');
+  });
+});
+
 describe('call timings', () => {
   async function timedCall(...flags: string[]) {
     const target = checkout();
@@ -5130,13 +5362,12 @@ describe('call timings', () => {
     return { call, artifacts };
   }
 
-  test("records each phase's time and child processes in call-timings.json and --json", async () => {
+  test("records each phase's time and child processes in summary.json and --json", async () => {
     const { call, artifacts } = await timedCall('--json');
     const timings = lastJson(call.stdout).timings as CallTimings;
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(path.join(artifacts, CALL_TIMINGS_FILE), 'utf8')),
-      timings,
-    );
+    const summary = JSON.parse(fs.readFileSync(path.join(artifacts, 'summary.json'), 'utf8'));
+    assert.deepEqual(summary.call.timings, timings);
+    assert.equal(fs.existsSync(path.join(artifacts, CALL_TIMINGS_FILE)), false);
     assert.equal(timings.schemaVersion, 1);
     const names = timings.phases.map((phase) => phase.name);
     for (const name of ['bootstrap', 'resolve', 'preflight', 'heal', 'execute', 'report']) {
@@ -5187,15 +5418,9 @@ describe('call timings', () => {
   });
 
   test('binds the call from before its runner bundles anything to after its action', async () => {
-    const { call, artifacts } = await timedCall('--json');
+    const { call } = await timedCall('--json');
     const timings = lastJson(call.stdout).timings as CallTimings;
-    const provenance = JSON.parse(
-      fs.readFileSync(path.join(artifacts, 'execution-provenance.json'), 'utf8'),
-    ) as { snapshots: Array<{ phase: string }> };
-    assert.deepEqual(
-      provenance.snapshots.map((snapshot) => snapshot.phase),
-      ['start', 'pre-execute', 'end'],
-    );
+    // start, pre-execute and end.
     assert.equal(timings.work.provenanceSnapshot, 3);
   });
 
@@ -5410,7 +5635,14 @@ for (const command of ['call', 'run'] as const) {
     const buckets = fs.readdirSync(root);
     assert.equal(buckets.length, 1);
     const invocation: unknown = JSON.parse(
-      fs.readFileSync(path.join(root, buckets[0]!, 'recipe-invocation.json'), 'utf8'),
+      fs.readFileSync(
+        path.join(
+          root,
+          buckets[0]!,
+          command === 'call' ? 'summary.json' : 'recipe-invocation.json',
+        ),
+        'utf8',
+      ),
     );
     assert(isRecord(invocation) && typeof invocation.recipeRunId === 'string');
     const file = path.join(taskDir, 'artifacts/recipe-ownership', invocation.recipeRunId + '.json');

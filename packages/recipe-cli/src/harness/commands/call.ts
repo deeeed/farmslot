@@ -13,11 +13,13 @@ import type { RecipeLibrarySource } from '@farmslot/recipe-runner';
 import { fuzzyResolveActions, resolveActionCapabilityRefusal } from '../../action-catalog.js';
 import { harnessAdapter } from '../adapters.js';
 import {
-  CallTimingRecorder,
-  formatCallTimings,
-  withCallTimings,
-  writeCallTimings,
-} from '../call-timings.js';
+  CALL_ARTIFACTS_HELP,
+  callScreenshots,
+  engineDirsToCreate,
+  readCallOutput,
+  settleCallArtifacts,
+} from '../call-artifacts.js';
+import { CallTimingRecorder, formatCallTimings, withCallTimings } from '../call-timings.js';
 import {
   actionExampleCommand,
   actionLibraryContextArgs,
@@ -52,11 +54,7 @@ import {
 import { resolveCommandManifest } from '../recipe-library.js';
 import { validateRecipeAdapterAware } from '../recipe-validation.js';
 import { recordingUnsupported } from '../recording-target.js';
-import {
-  type ConsoleAllowlist,
-  formatRunDiagnosticsForHuman,
-  readRunDiagnosticsDocument,
-} from '../run-diagnostics.js';
+import { type ConsoleAllowlist, formatRunDiagnosticsForHuman } from '../run-diagnostics.js';
 import {
   activateRecipeRuntimeEnvironment,
   emitHealViolation,
@@ -595,6 +593,7 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       }
 
       timings.phase('observers');
+      const createdDirs = engineDirsToCreate(artifactsDir);
       const started = await startRunObservers(adapter, target, artifactsDir);
       observers = started;
       let executionResult;
@@ -655,10 +654,12 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
         }
         throw error;
       }
-      const { result, violation } = executionResult;
-      timings.phase('report');
-      const callTimings = timings.snapshot(readCallNodeMs(result.tracePath));
-      writeCallTimings(artifactsDir, callTimings);
+      const { result, violation, callTimings, diagnosticsDocument } = await settleCallArtifacts(
+        executionResult,
+        timings,
+        resolvedAction,
+        { recorded: requestedRuntimeOptions.recordVideo === 'full-run', createdDirs },
+      );
       if (violation !== null) {
         const conciseFailure = violation.originalError
           ? conciseFailureForHuman(violation.originalError)
@@ -721,10 +722,7 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       } else {
         const renderedInputs = Object.keys(args).length > 0 ? formatCallOutput(safeArgs) : '';
         const out = (style: string, text: string) => color(style, text, { stream: process.stdout });
-        const diagnostics = formatRunDiagnosticsForHuman(
-          readRunDiagnosticsDocument(result.diagnosticsPath),
-          adapter,
-        );
+        const diagnostics = formatRunDiagnosticsForHuman(diagnosticsDocument, adapter);
         const renderedDiagnostics = `${out('label', 'Diagnostics:')}\n${diagnostics.map((line) => `  ${line}`).join('\n')}\n`;
         console.log(
           `${out('label', 'call')} ${out('cmd', resolvedAction)}: ${out(result.status === 'pass' ? 'ok' : 'err', result.status)}` +
@@ -923,55 +921,6 @@ export function callArtifactsLayout(action: string): RecipeArtifactsLayout {
   return { fresh: own, taskSubdir: own };
 }
 
-function readCallOutput(tracePath: string): unknown {
-  const entry = readCallTraceEntry(tracePath);
-  return entry && Object.prototype.hasOwnProperty.call(entry, 'output') ? entry.output : undefined;
-}
-
-// The action node's own duration, so the timing line separates it from the call's overhead.
-function readCallNodeMs(tracePath: string): number | undefined {
-  const durationMs = readCallTraceEntry(tracePath)?.durationMs;
-  return typeof durationMs === 'number' ? durationMs : undefined;
-}
-
-function readCallTraceEntry(tracePath: string): Record<string, unknown> | undefined {
-  try {
-    const trace = JSON.parse(fs.readFileSync(tracePath, 'utf8'));
-    const entries = Array.isArray(trace)
-      ? trace
-      : isRecord(trace) && Array.isArray(trace.entries)
-        ? trace.entries
-        : [];
-    const entry = entries.find((item: unknown) => isRecord(item) && item.nodeId === 'call');
-    return isRecord(entry) ? entry : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// Absolute paths of the screenshots the call wrote, so an agent never guesses where they are.
-// Stills taken from a recording (metadata.recordedEvidence) are not the call's own screenshots.
-function callScreenshots(manifestPath: string): string[] {
-  try {
-    const manifest: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const entries =
-      isRecord(manifest) && Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
-    return entries.flatMap((entry: unknown) => {
-      if (
-        !isRecord(entry) ||
-        entry.type !== 'screenshot' ||
-        typeof entry.path !== 'string' ||
-        (isRecord(entry.metadata) && entry.metadata.recordedEvidence !== undefined)
-      )
-        return [];
-      const absolute = path.resolve(path.dirname(manifestPath), entry.path);
-      return fs.existsSync(absolute) ? [absolute] : [];
-    });
-  } catch {
-    return [];
-  }
-}
-
 function formatCallOutput(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean' || value === null)
@@ -1037,12 +986,14 @@ export async function handleCallHelp(
     // No checkout/adapter context — the action schema is unavailable, so degrade to
     // the generic call help rather than failing a help request.
     process.stdout.write(`${genericHelp}\n`);
+    process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
     return EXIT.ok;
   }
   const described = describeManifestActions(catalog, manifest, actionSources);
   const matches = shortName ? fuzzyResolveActions(described, shortName) : [];
   if (matches.length === 0) {
     process.stdout.write(`${genericHelp}\n`);
+    process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
     if (shortName) {
       process.stdout.write(
         `\nNo action matches "${shortName}" for the ${adapter} adapter.\n` +
@@ -1062,6 +1013,7 @@ export async function handleCallHelp(
     process.stdout.write(`${detail}\n\n`);
   }
   process.stdout.write(`${genericHelp}\n`);
+  process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
   return EXIT.ok;
 }
 
