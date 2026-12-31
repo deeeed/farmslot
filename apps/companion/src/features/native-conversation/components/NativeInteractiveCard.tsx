@@ -30,6 +30,7 @@ import {
 
 import { ArtifactImage } from '../../../components/ArtifactImage';
 import { screenDim } from '../../../components/screen-dim';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
@@ -892,11 +893,11 @@ export function NativeInteractiveCard({
             })
           : null}
 
-        <TextInput
+        <VoiceTextInput
+          voiceField={`card:${cardKey}:gate-note`}
           testID={`companion-interactive-gate-note-${cardKey}`}
           accessibilityLabel="Optional review gate note"
           placeholder="Optional note for Co-Pilot…"
-          placeholderTextColor={colors.textMuted}
           editable={!locked}
           style={[cardStyles.input, locked && cardStyles.disabled]}
           value={gateNote}
@@ -1021,11 +1022,11 @@ export function NativeInteractiveCard({
         ) : null}
 
         {card.allowEdit ? (
-          <TextInput
+          <VoiceTextInput
+            voiceField={`card:${cardKey}:note`}
             testID={`companion-interactive-confirm-note-${cardKey}`}
             accessibilityLabel="Optional note or modification"
             placeholder="Optional note or modification…"
-            placeholderTextColor={colors.textMuted}
             editable={!locked}
             style={[cardStyles.input, locked && cardStyles.disabled]}
             value={confirmNote}
@@ -1201,11 +1202,11 @@ export function NativeInteractiveCard({
                 );
               })}
               {question.allowCustom !== false ? (
-                <TextInput
+                <VoiceTextInput
+                  voiceField={`card:${cardKey}:custom:${question.id}`}
                   testID={`companion-interactive-custom-${cardKey}-${qIndex}`}
                   accessibilityLabel={`Custom answer: ${question.prompt}`}
                   placeholder="Or type a custom answer…"
-                  placeholderTextColor={colors.textMuted}
                   editable={!locked}
                   style={[cardStyles.input, locked && cardStyles.disabled]}
                   value={customInputs.get(question.id) ?? ''}
@@ -1323,10 +1324,10 @@ export function NativeInteractiveCard({
 
       <View style={cardStyles.field}>
         <Text style={cardStyles.fieldLabel}>Task / Ticket / PR</Text>
-        <TextInput
+        <VoiceTextInput
+          voiceField={`card:${cardKey}:task`}
           testID={`companion-interactive-task-${cardKey}`}
           placeholder="Ticket ID, PR #123, or task summary"
-          placeholderTextColor={colors.textMuted}
           editable={!locked}
           style={[cardStyles.input, locked && cardStyles.disabled]}
           value={task}

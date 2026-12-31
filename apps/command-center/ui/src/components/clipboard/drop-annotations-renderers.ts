@@ -12,6 +12,8 @@ import {
   type DropNoteRegion,
 } from '@farmslot/protocol';
 
+import '../shared/voice-field.js';
+
 import type { DropAnnotationsController } from './drop-annotations-controller.js';
 import {
   renderCheckerFrame,
@@ -189,18 +191,20 @@ function renderComposer(ctrl: DropAnnotationsController) {
       ${composer.editingId ? 'Edit note' : 'New note'} · ${dropNoteLocation(composer.anchor)}
     </div>
     ${renderQuote(composer.anchor)}${renderIntents(ctrl, composer.intent)}
-    <textarea
-      data-dn="composer"
-      data-testid="dn-composer"
-      placeholder="${INTENTS[composer.intent].prompt} (Cmd/Ctrl+Enter to save, Escape to cancel)"
-      .value=${composer.text}
-      @keydown=${(event: KeyboardEvent) => {
-        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault();
-          save(event);
-        }
-      }}
-    ></textarea>
+    <voice-field .subject=${composer.editingId ?? dropNoteLocation(composer.anchor)}>
+      <textarea
+        data-dn="composer"
+        data-testid="dn-composer"
+        placeholder="${INTENTS[composer.intent].prompt} (Cmd/Ctrl+Enter to save, Escape to cancel)"
+        .value=${composer.text}
+        @keydown=${(event: KeyboardEvent) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            save(event);
+          }
+        }}
+      ></textarea>
+    </voice-field>
     <div class="dn-row">
       <button class="btn primary" data-testid="dn-save" @click=${save}>Save note</button>
       <button class="btn" data-testid="dn-cancel" @click=${() => ctrl.cancel()}>Cancel</button>

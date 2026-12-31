@@ -3,6 +3,8 @@ import { html, nothing } from 'lit';
 import type { RoadmapItem } from '@farmslot/protocol';
 import { ROADMAP_ITEM_STAGES } from '@farmslot/protocol';
 
+import '../../shared/voice-field.js';
+
 import { renderPlanningBadge, renderTagChips } from '../../shared/planning-badges.js';
 import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
 import { roadmapDeliveryBacklinks } from '../roadmap-panel-model.js';
@@ -293,12 +295,14 @@ function renderEditEditor(host: RoadmapPanelHost, item: RoadmapItem) {
       ${renderRefinementPromptPath(host, item)}
       <label style="margin-top: 10px;"
         >Markdown body
-        <textarea
-          data-testid="roadmap-edit-body"
-          class="body"
-          .value=${host._editBody}
-          @input=${(e: Event) => (host._editBody = (e.target as HTMLTextAreaElement).value)}
-        ></textarea>
+        <voice-field .subject=${item.id}>
+          <textarea
+            data-testid="roadmap-edit-body"
+            class="body"
+            .value=${host._editBody}
+            @input=${(e: Event) => (host._editBody = (e.target as HTMLTextAreaElement).value)}
+          ></textarea>
+        </voice-field>
       </label>
     </div>
     ${host._promotionOpen || item.stage === 'refined' ? renderPromotionEditor(host, item) : nothing}

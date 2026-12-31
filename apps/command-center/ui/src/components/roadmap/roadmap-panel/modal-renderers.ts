@@ -6,6 +6,8 @@ import {
   DEFAULT_ROADMAP_REFINEMENT_RUNNER,
 } from '@farmslot/protocol';
 
+import '../../shared/voice-field.js';
+
 import { renderMarkdown } from '../../../utils/markdown.js';
 import { gatewayMediaHtml } from '../../shared/gateway-media-src.js';
 import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
@@ -212,13 +214,15 @@ function renderPromotionDraftModalContent(
     </label>
     <label
       >Backlog markdown
-      <textarea
-        data-testid=${`roadmap-promote-body-${index}`}
-        class="body"
-        .value=${spec.body}
-        @input=${(e: Event) =>
-          updatePromotionSpec(host, index, { body: (e.target as HTMLTextAreaElement).value })}
-      ></textarea>
+      <voice-field .subject=${`${host._selectedId}:${index}`}>
+        <textarea
+          data-testid=${`roadmap-promote-body-${index}`}
+          class="body"
+          .value=${spec.body}
+          @input=${(e: Event) =>
+            updatePromotionSpec(host, index, { body: (e.target as HTMLTextAreaElement).value })}
+        ></textarea>
+      </voice-field>
     </label>
   </div>`;
 }

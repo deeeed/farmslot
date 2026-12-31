@@ -223,7 +223,7 @@ test('one chat dictates at a time: a second one ends and keeps the first recordi
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([one.phase, two.phase], ['idle', 'recording']);
   assert.equal(first.getStoppedTracks(), 1, 'the first microphone is closed');
-  assert.match(kept[0]?.interruption ?? '', /another chat/);
+  assert.match(kept[0]?.interruption ?? '', /another one/);
   assert.equal(activeDictation(), two, 'the end of the first does not hide the second');
   two.cancel();
   assert.equal(activeDictation(), null);

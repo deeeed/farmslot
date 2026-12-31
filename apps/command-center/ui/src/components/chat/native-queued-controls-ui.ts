@@ -14,6 +14,8 @@ import {
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import '../shared/voice-field.js';
+
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
 
 export interface QueuedFollowUpEditState {
@@ -228,27 +230,29 @@ function renderInlineQueuedEditor(
         ${originChip} ${files ? nothing : attachmentPill}
       </div>
       ${files}
-      <textarea
-        class="queued-edit-input"
-        data-testid="native-queued-edit-input"
-        aria-label="Edit queued follow-up"
-        rows="3"
-        style=${QUEUED_EDIT_INPUT_STYLE}
-        .value=${editState.draft}
-        ?disabled=${editState.saving}
-        @input=${(event: Event) => {
-          options.onEditDraftChange?.((event.target as HTMLTextAreaElement).value);
-        }}
-        @keydown=${(event: KeyboardEvent) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            options.onEditSave?.();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            options.onEditCancel?.();
-          }
-        }}
-      ></textarea>
+      <voice-field .subject=${item.commandId} ?disabled=${editState.saving}>
+        <textarea
+          class="queued-edit-input"
+          data-testid="native-queued-edit-input"
+          aria-label="Edit queued follow-up"
+          rows="3"
+          style=${QUEUED_EDIT_INPUT_STYLE}
+          .value=${editState.draft}
+          ?disabled=${editState.saving}
+          @input=${(event: Event) => {
+            options.onEditDraftChange?.((event.target as HTMLTextAreaElement).value);
+          }}
+          @keydown=${(event: KeyboardEvent) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              options.onEditSave?.();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              options.onEditCancel?.();
+            }
+          }}
+        ></textarea>
+      </voice-field>
       ${editState.error
         ? html`<div
             class="queued-edit-error"

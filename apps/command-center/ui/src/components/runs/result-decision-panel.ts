@@ -68,6 +68,9 @@ export class ResultDecisionPanel extends LitElement {
       align-items: center;
       gap: ${unsafeCSS(spacing.sm)};
     }
+    voice-field {
+      flex: 1 0 100%;
+    }
     button {
       min-height: 44px;
       padding: 0 ${unsafeCSS(spacing.md)};

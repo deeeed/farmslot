@@ -24,6 +24,7 @@ import type { VoiceClipHeldDraft } from '../voice-clips/voice-clip';
 import { normalizeFileUri } from '../voice-clips/voice-clip-records';
 import { voiceClips } from '../voice-clips/voice-clips';
 
+import { activeMic } from './active-mic';
 import {
   extractRecordedAudioAsset,
   normalizeVoiceDictationEngine,
@@ -78,6 +79,8 @@ export interface UseLocalVoiceDictationOptions {
 }
 
 export interface LocalVoiceDictationController {
+  /** The saved engine choice is read, so a recording started now uses it. */
+  engineKnown: boolean;
   phase: LocalVoiceDictationPhase;
   statusMessage: string | null;
   permissionBlocked: boolean;
@@ -138,6 +141,36 @@ const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
   modelState: null,
 };
 
+/** The saved engine choice, null until it is read. */
+function useVoiceEnginePreference(): VoiceDictationEngine | null {
+  // Fail closed to on-device until AsyncStorage confirms the user's saved engine preference so
+  // an explicit 'device' privacy setting can never upload audio during startup or storage errors.
+  const [enginePreference, setEnginePreference] = useState<VoiceDictationEngine | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(VOICE_DICTATION_ENGINE_STORAGE_KEY)
+      .then((stored) => {
+        if (active) setEnginePreference(normalizeVoiceDictationEngine(stored));
+      })
+      .catch((cause) => {
+        console.warn(
+          '[voice-dictation] Failed to read voice engine preference; staying on-device:',
+          cause,
+        );
+        if (active) setEnginePreference('device');
+      });
+    const unsub = subscribeVoiceDictationEngine((nextEngine) => {
+      if (active) setEnginePreference(nextEngine);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+  return enginePreference;
+}
+
 export function useLocalVoiceDictation({
   sessionScope,
   clipScope = sessionScope,
@@ -165,31 +198,7 @@ export function useLocalVoiceDictation({
   const boundSessionScope = `${gatewayUrl}|${authorityEpoch}|${sessionScope}`;
   const clipOwner = useVoiceClipOwner(clipScope);
 
-  // Fail closed to on-device until AsyncStorage confirms the user's saved engine preference so
-  // an explicit 'device' privacy setting can never upload audio during startup or storage errors.
-  const [enginePreference, setEnginePreference] = useState<VoiceDictationEngine | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void AsyncStorage.getItem(VOICE_DICTATION_ENGINE_STORAGE_KEY)
-      .then((stored) => {
-        if (active) setEnginePreference(normalizeVoiceDictationEngine(stored));
-      })
-      .catch((cause) => {
-        console.warn(
-          '[voice-dictation] Failed to read voice engine preference; staying on-device:',
-          cause,
-        );
-        if (active) setEnginePreference('device');
-      });
-    const unsub = subscribeVoiceDictationEngine((nextEngine) => {
-      if (active) setEnginePreference(nextEngine);
-    });
-    return () => {
-      active = false;
-      unsub();
-    };
-  }, []);
+  const enginePreference = useVoiceEnginePreference();
 
   const effectiveEngine = useMemo(
     () =>
@@ -252,6 +261,7 @@ export function useLocalVoiceDictation({
   const sessionRef = useRef<LocalVoiceDictationSession | null>(null);
   if (!sessionRef.current) {
     sessionRef.current = createLocalVoiceDictationSession(buildContext(), {
+      mic: activeMic,
       getRecorder: () => audioRecorderRef.current,
       getCurrentSessionScope: () => sessionScopeRef.current,
       classifyStartRecordingError: startRecordingErrorCode,
@@ -389,6 +399,7 @@ export function useLocalVoiceDictation({
   );
 
   return {
+    engineKnown: enginePreference !== null,
     phase: sessionState.phase,
     statusMessage: sessionState.statusMessage,
     permissionBlocked: sessionState.permissionBlocked,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import {
@@ -18,7 +18,7 @@ import {
   type VisualCardPin,
 } from '@farmslot/protocol';
 
-import { colors } from '../../../lib/theme';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 
 import { visualCardStyles as styles } from './NativeVisualCard.styles';
 
@@ -246,11 +246,11 @@ export function NativeVisualCard({
                 </Text>
               ) : null}
             </View>
-            <TextInput
+            <VoiceTextInput
+              voiceField={`card:${cardKey}:pin:${pendingSelection.selector}`}
               testID={`companion-visual-note-input-${scope}-${cardKey}`}
               accessibilityLabel="Visual annotation note"
               placeholder="Describe what to change or clarify…"
-              placeholderTextColor={colors.textMuted}
               style={styles.input}
               value={pendingNote}
               onChangeText={setPendingNote}

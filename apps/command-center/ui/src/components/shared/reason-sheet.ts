@@ -1,5 +1,7 @@
 import { html } from 'lit';
 
+import './voice-field.js';
+
 import { radii, spacing } from '../../styles/theme-tokens.js';
 
 /** A gate action that needs a written reason: title, why, the reason, confirm and cancel. */
@@ -27,14 +29,16 @@ export function renderReasonSheet(input: ReasonSheetInput) {
     <p>${input.hint}</p>
     <label
       >${input.label}
-      <textarea
-        data-testid=${`${input.testId}-reason`}
-        rows="3"
-        placeholder=${input.placeholder}
-        .value=${input.value}
-        ?disabled=${input.busy}
-        @input=${(event: Event) => input.change((event.target as HTMLTextAreaElement).value)}
-      ></textarea>
+      <voice-field .subject=${`${input.testId}:${input.title}`} ?disabled=${input.busy}>
+        <textarea
+          data-testid=${`${input.testId}-reason`}
+          rows="3"
+          placeholder=${input.placeholder}
+          .value=${input.value}
+          ?disabled=${input.busy}
+          @input=${(event: Event) => input.change((event.target as HTMLTextAreaElement).value)}
+        ></textarea>
+      </voice-field>
     </label>
     <div class="reason-sheet-actions">
       <button

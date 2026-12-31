@@ -13,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 
 import { ScalePressable } from '../../../components/ui/ScalePressable';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import { showConfirm } from '../../../lib/feedback';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -229,6 +230,7 @@ export function QuickAsksSettingsSheetBody() {
           accessibilityRole="button"
           haptic="selection"
           scaleTo={0.97}
+          disabled={adding}
           style={styles.addButton}
           onPress={handleOpenAdd}
         >
@@ -292,7 +294,7 @@ export function QuickAsksSettingsSheetBody() {
             placeholder="Short chip label (e.g. Release check)"
             placeholderTextColor={colors.textMuted}
           />
-          <TextInput
+          <VoiceTextInput
             testID="companion-quick-asks-new-prompt"
             style={[styles.input, styles.textArea]}
             maxLength={QUICK_ASK_MAX_PROMPT_LENGTH}
@@ -302,7 +304,6 @@ export function QuickAsksSettingsSheetBody() {
               setFormError(null);
             }}
             placeholder="Prompt sent when tapped…"
-            placeholderTextColor={colors.textMuted}
             multiline
           />
           <Text style={styles.fieldLabel}>Contexts</Text>
@@ -366,7 +367,8 @@ export function QuickAsksSettingsSheetBody() {
                       placeholder="Label"
                       placeholderTextColor={colors.textMuted}
                     />
-                    <TextInput
+                    <VoiceTextInput
+                      voiceField={`quick-ask:${preset.id}`}
                       testID={`companion-quick-ask-edit-prompt-${preset.id}`}
                       style={[styles.input, styles.textArea]}
                       maxLength={QUICK_ASK_MAX_PROMPT_LENGTH}
@@ -376,7 +378,6 @@ export function QuickAsksSettingsSheetBody() {
                         setFormError(null);
                       }}
                       placeholder="Prompt text"
-                      placeholderTextColor={colors.textMuted}
                       multiline
                     />
                     <Text style={styles.fieldLabel}>Contexts</Text>

@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import type { NativeChatAttachmentRef } from '@farmslot/protocol';
 import {
@@ -12,7 +12,7 @@ import {
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { colors } from '../../../lib/theme';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 
 import { NativeMessageAttachments } from './NativeMessageAttachments';
 import { NativeOutboxRows } from './NativeOutboxRows';
@@ -86,7 +86,8 @@ function QueuedFollowUpInlineEditor({
           </View>
         ) : null}
       </View>
-      <TextInput
+      <VoiceTextInput
+        voiceField={`queued:${item.commandId}`}
         testID="companion-native-queued-edit-input"
         accessibilityLabel="Edit queued follow-up"
         multiline
@@ -94,7 +95,6 @@ function QueuedFollowUpInlineEditor({
         value={editState.draft}
         onChangeText={onChangeDraft}
         placeholder="Edit queued prompt…"
-        placeholderTextColor={colors.textMuted}
         style={styles.editInput}
       />
       {editState.error ? (

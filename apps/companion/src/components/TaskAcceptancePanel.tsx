@@ -468,6 +468,7 @@ function SkipCriterion(props: {
       cancelLabel={view.cancel}
       canConfirm={view.canConfirm}
       testID="companion-claim-override"
+      about={`override:${props.claimId}`}
       onChange={props.onChange}
       onConfirm={props.onConfirm}
       onCancel={props.onCancel}

@@ -3,6 +3,8 @@ import { html, nothing } from 'lit';
 import type { FlowType, NativeApprovalMode, SlotStatus } from '@farmslot/protocol';
 import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
+import './voice-field.js';
+
 import {
   supportsFlowMode,
   type UnifiedLauncherFlowOption,
@@ -101,6 +103,10 @@ export function renderUnifiedLauncherFolderBanner(target: UnifiedLauncherTarget 
   `;
 }
 
+/** What the launcher's fields are about. */
+const launcherSubject = (target: UnifiedLauncherTarget | undefined): string =>
+  target?.kind === 'folder' ? `${target.executionNodeId}:${target.cwd}` : (target?.slot.slot ?? '');
+
 export function renderUnifiedLauncherChatFields(state: UnifiedLauncherRenderState) {
   const isSlot = state.target?.kind === 'slot';
   const placeholder = isSlot
@@ -111,21 +117,23 @@ export function renderUnifiedLauncherChatFields(state: UnifiedLauncherRenderStat
       <label class="field-label--prompt" for="unified-launcher-prompt">
         What would you like to work on?
       </label>
-      <textarea
-        id="unified-launcher-prompt"
-        data-testid="unified-launcher-prompt"
-        rows="4"
-        placeholder=${placeholder}
-        .value=${state.prompt}
-        ?disabled=${state.isDisabled}
-        @input=${(e: Event) => state.onPromptInput((e.target as HTMLTextAreaElement).value)}
-        @keydown=${(e: KeyboardEvent) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && state.prompt.trim()) {
-            e.preventDefault();
-            state.onSubmit();
-          }
-        }}
-      ></textarea>
+      <voice-field .subject=${launcherSubject(state.target)} ?disabled=${state.isDisabled}>
+        <textarea
+          id="unified-launcher-prompt"
+          data-testid="unified-launcher-prompt"
+          rows="4"
+          placeholder=${placeholder}
+          .value=${state.prompt}
+          ?disabled=${state.isDisabled}
+          @input=${(e: Event) => state.onPromptInput((e.target as HTMLTextAreaElement).value)}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && state.prompt.trim()) {
+              e.preventDefault();
+              state.onSubmit();
+            }
+          }}
+        ></textarea>
+      </voice-field>
     </div>
     <review-dispatch-picker
       .viewModel=${state.picker}
@@ -165,15 +173,16 @@ export function renderUnifiedLauncherChatFields(state: UnifiedLauncherRenderStat
       ? html`
           <div class="field">
             <label for="unified-slot-note">Reservation note (optional)</label>
-            <input
-              id="unified-slot-note"
-              data-testid="unified-launcher-note"
-              type="text"
-              placeholder="Why this slot is reserved…"
-              .value=${state.note}
-              ?disabled=${state.isDisabled}
-              @input=${(e: Event) => state.onNoteInput((e.target as HTMLInputElement).value)}
-            />
+            <voice-field .subject=${launcherSubject(state.target)} ?disabled=${state.isDisabled}
+              ><input
+                id="unified-slot-note"
+                data-testid="unified-launcher-note"
+                type="text"
+                placeholder="Why this slot is reserved…"
+                .value=${state.note}
+                ?disabled=${state.isDisabled}
+                @input=${(e: Event) => state.onNoteInput((e.target as HTMLInputElement).value)}
+            /></voice-field>
           </div>
         `
       : nothing}
@@ -244,27 +253,29 @@ export function renderUnifiedLauncherFlowFields(
     ${renderFlowPickerSection(slot, state)}
     <div class="field">
       <label for="unified-flow-input">Ticket, PR, or task</label>
-      <input
-        id="unified-flow-input"
-        data-testid="unified-launcher-flow-input"
-        type="text"
-        placeholder=${activeFlow?.placeholder ?? 'Ticket, PR number, or task summary…'}
-        .value=${state.flowInput}
-        ?disabled=${state.isDisabled}
-        @input=${(e: Event) => state.onFlowInput((e.target as HTMLInputElement).value)}
-      />
+      <voice-field .subject=${launcherSubject(state.target)} ?disabled=${state.isDisabled}
+        ><input
+          id="unified-flow-input"
+          data-testid="unified-launcher-flow-input"
+          type="text"
+          placeholder=${activeFlow?.placeholder ?? 'Ticket, PR number, or task summary…'}
+          .value=${state.flowInput}
+          ?disabled=${state.isDisabled}
+          @input=${(e: Event) => state.onFlowInput((e.target as HTMLInputElement).value)}
+      /></voice-field>
     </div>
     <div class="field">
       <label for="unified-flow-note">Note (optional)</label>
-      <input
-        id="unified-flow-note"
-        data-testid="unified-launcher-flow-note"
-        type="text"
-        placeholder="Extra context appended to the task note…"
-        .value=${state.flowNote}
-        ?disabled=${state.isDisabled}
-        @input=${(e: Event) => state.onFlowNoteInput((e.target as HTMLInputElement).value)}
-      />
+      <voice-field .subject=${launcherSubject(state.target)} ?disabled=${state.isDisabled}
+        ><input
+          id="unified-flow-note"
+          data-testid="unified-launcher-flow-note"
+          type="text"
+          placeholder="Extra context appended to the task note…"
+          .value=${state.flowNote}
+          ?disabled=${state.isDisabled}
+          @input=${(e: Event) => state.onFlowNoteInput((e.target as HTMLInputElement).value)}
+      /></voice-field>
     </div>
     <div class="field">
       <span class="field-heading">Transport</span>

@@ -3,14 +3,13 @@ import {
   type LayoutChangeEvent,
   Pressable,
   Text,
-  TextInput,
   type TextInputInstance,
   View,
 } from 'react-native';
 
 import { leadSessionLabel } from '@farmslot/review-dispatch';
 
-import { colors } from '../../../lib/theme';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import { homeStyles as styles } from '../styles/progress-home.styles';
 import type { CommandBarModel } from '../use-command-bar';
 
@@ -84,7 +83,9 @@ export function CommandBar({
     <View testID="home-command-bar" style={styles.dock} onLayout={onLayout}>
       <BarMessages state={state} actions={actions} />
       <View style={styles.row}>
-        <TextInput
+        <VoiceTextInput
+          voiceField="home-bar"
+          containerStyle={styles.grow}
           ref={input}
           testID="home-bar-input"
           accessibilityLabel={idea ? 'Idea' : 'Command bar'}
@@ -97,7 +98,6 @@ export function CommandBar({
               ? 'Describe the idea. The first line is its title.'
               : `${view.prompt}, /idea, or Jira keys`
           }
-          placeholderTextColor={colors.textMuted}
           onChangeText={actions.type}
         />
         <HomeButton

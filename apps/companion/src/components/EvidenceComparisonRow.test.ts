@@ -47,6 +47,7 @@ mock.module('react-native', {
     View: primitive('div'),
   },
 });
+mock.module('expo-router', { namedExports: { useLocalSearchParams: () => ({}) } });
 mock.module('./CompareMedia', {
   namedExports: {
     CompareMedia: ({ artifact }: { artifact: { path: string } }) =>

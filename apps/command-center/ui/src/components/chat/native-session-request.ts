@@ -6,6 +6,8 @@ import type {
   NativeSessionResponse,
 } from '@farmslot/protocol';
 
+import '../shared/voice-field.js';
+
 interface NativeSessionRequestContext {
   event: NativeSessionEvent;
   disabled: boolean;
@@ -82,12 +84,13 @@ export function renderNativeSessionRequest(ctx: NativeSessionRequestContext) {
                 </div>
                 <label class="request-custom"
                   ><span class="request-custom-label">Custom answer</span
-                  ><input
-                    type="text"
-                    name=${`free:${question.id}`}
-                    aria-label=${`Custom answer: ${question.prompt}`}
-                    placeholder="Or type a custom answer…"
-                /></label>
+                  ><voice-field .subject=${`${request.id}:${question.id}`} ?disabled=${disabled}
+                    ><input
+                      type="text"
+                      name=${`free:${question.id}`}
+                      aria-label=${`Custom answer: ${question.prompt}`}
+                      placeholder="Or type a custom answer…" /></voice-field
+                ></label>
               </fieldset>`,
           )}
           <div class="actions">

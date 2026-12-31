@@ -11,6 +11,8 @@ import {
   Methods,
 } from '@farmslot/protocol';
 
+import '../shared/voice-field.js';
+
 import { gateway } from '../../gateway-client.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -370,20 +372,22 @@ export class CopilotSoulModal extends LitElement {
           ${bytes.toLocaleString()} / ${MAX_COPILOT_SOUL_BYTES.toLocaleString()} bytes
         </span>
       </div>
-      <textarea
-        class="csm-editor"
-        data-testid="copilot-soul-editor"
-        aria-label="Custom Operating Procedures (SOUL.md)"
-        placeholder="Optional. Layered on top of the bundled playbook; override or specialize defaults where you say so."
-        spellcheck="false"
-        ?disabled=${loading || this.saving}
-        .value=${this.draft}
-        @input=${(event: Event) => {
-          this.draft = (event.target as HTMLTextAreaElement).value;
-          this.dirty = true;
-          this.error = '';
-        }}
-      ></textarea>
+      <voice-field .subject=${'soul'} ?disabled=${loading || this.saving}>
+        <textarea
+          class="csm-editor"
+          data-testid="copilot-soul-editor"
+          aria-label="Custom Operating Procedures (SOUL.md)"
+          placeholder="Optional. Layered on top of the bundled playbook; override or specialize defaults where you say so."
+          spellcheck="false"
+          ?disabled=${loading || this.saving}
+          .value=${this.draft}
+          @input=${(event: Event) => {
+            this.draft = (event.target as HTMLTextAreaElement).value;
+            this.dirty = true;
+            this.error = '';
+          }}
+        ></textarea>
+      </voice-field>
       ${this.error || queryError
         ? html`<div class="csm-banner csm-banner--error" role="alert">
             <span>${this.error || queryError}</span>
@@ -504,19 +508,21 @@ export class CopilotSoulModal extends LitElement {
         ></div>
       </div>
 
-      <textarea
-        class="csm-editor"
-        data-testid="copilot-memory-editor"
-        spellcheck="false"
-        placeholder="## Preferences&#10;- Prefer concise bullet summaries with run IDs.&#10;- Never save secrets or transient run statuses."
-        ?disabled=${loading || this.memorySaving}
-        .value=${this.memoryDraft}
-        @input=${(event: Event) => {
-          this.memoryDraft = (event.target as HTMLTextAreaElement).value;
-          this.memoryDirty = true;
-          this.memoryError = '';
-        }}
-      ></textarea>
+      <voice-field .subject=${'memory'} ?disabled=${loading || this.memorySaving}>
+        <textarea
+          class="csm-editor"
+          data-testid="copilot-memory-editor"
+          spellcheck="false"
+          placeholder="## Preferences&#10;- Prefer concise bullet summaries with run IDs.&#10;- Never save secrets or transient run statuses."
+          ?disabled=${loading || this.memorySaving}
+          .value=${this.memoryDraft}
+          @input=${(event: Event) => {
+            this.memoryDraft = (event.target as HTMLTextAreaElement).value;
+            this.memoryDirty = true;
+            this.memoryError = '';
+          }}
+        ></textarea>
+      </voice-field>
       ${this.memoryError || queryError
         ? html`<div class="csm-banner csm-banner--error" role="alert">
             <span>${this.memoryError || queryError}</span>

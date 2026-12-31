@@ -3,10 +3,17 @@ import type { StartRecordingErrorCode } from '@siteed/audio-studio';
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 import type { VoiceClipHeldDraft, VoiceClipOwner } from '../voice-clips/voice-clip';
 
+import type { ActiveMic } from './active-mic';
 import {
   buildDeviceDictationRecordingConfig,
   type DictationRecordingConfig,
 } from './device-dictation-config';
+import {
+  deleteRecordingFiles,
+  deleteTempFile,
+  findRecordingFile,
+  joinDirUri,
+} from './dictation-files';
 import {
   buildGatewayDictationRecordingConfig,
   type GatewayCompressedRecordingConfig,
@@ -110,6 +117,8 @@ export interface LocalVoiceDictationContext {
 }
 
 export interface LocalVoiceDictationSessionDeps {
+  /** Shared by everything that records, so that starting here stops what records elsewhere. */
+  mic: ActiveMic;
   getRecorder: () => DictationRecorderAdapter;
   getCurrentSessionScope?: () => string;
   classifyStartRecordingError?: (error: unknown) => StartRecordingErrorCode;
@@ -148,10 +157,6 @@ function getErrorMessage(error: unknown): string {
 
 function isExpectedAlreadyStoppedError(error: unknown): boolean {
   return /not recording|no active recording|already stopped/i.test(getErrorMessage(error));
-}
-
-function joinDirUri(dirUri: string, filename: string): string {
-  return dirUri.endsWith('/') ? `${dirUri}${filename}` : `${dirUri}/${filename}`;
 }
 
 export interface LocalVoiceDictationSession {
@@ -240,31 +245,10 @@ export function createLocalVoiceDictationSession(
     }
   }
 
-  async function safeDeleteTempFile(fileUri: string): Promise<void> {
-    try {
-      await deps.deleteFile(fileUri);
-    } catch (cause) {
-      // ENOENT means the temp file was already removed before cleanup ran.
-      if (isMissingFileError(cause)) return;
-      deps.warn('[voice-dictation] Failed to delete temp audio file:', fileUri, cause);
-    }
-  }
-
-  async function safeDeleteRecordingFiles(
-    result: DictationRecordingResult | null | undefined,
-  ): Promise<void> {
-    const uris = new Set<string>();
-    if (result?.fileUri) uris.add(result.fileUri);
-    if (result?.compression?.compressedFileUri) uris.add(result.compression.compressedFileUri);
-    for (const uri of uris) {
-      await safeDeleteTempFile(uri);
-    }
-  }
-
   async function safeStopAndDeleteRecorder(baseFilename: string | null): Promise<void> {
     try {
       const result = await deps.getRecorder().stopRecording();
-      await safeDeleteRecordingFiles(result);
+      await deleteRecordingFiles(deps, result);
     } catch (cause) {
       // Recorder may already have stopped on OS interruption or concurrent shutdown.
       if (isExpectedAlreadyStoppedError(cause)) return;
@@ -318,7 +302,7 @@ export function createLocalVoiceDictationSession(
       if (liveDictationFilenames.has(entry)) continue;
       if (!isAbandonedDictationAudioFile(entry, activeRecordingFilename)) continue;
       if (await deps.ownsRecording(entry)) continue;
-      await safeDeleteTempFile(joinDirUri(tempDir, entry));
+      await deleteTempFile(deps, joinDirUri(tempDir, entry));
       removedCount += 1;
     }
     return removedCount;
@@ -391,6 +375,11 @@ export function createLocalVoiceDictationSession(
 
     let startedFilename: string | null = null;
     try {
+      await deps.mic.take(micHolder);
+      if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
+        return;
+      }
+
       let resolvedDeviceModelId: string | null = null;
       if (selectedMode === 'gateway') {
         if (context.gatewayUnavailableReason) {
@@ -558,18 +547,6 @@ export function createLocalVoiceDictationSession(
     }
   }
 
-  /** What the recorder wrote, read from disk when the OS ended the recording before we did. */
-  async function findRecordingFile(
-    baseFilename: string | null,
-  ): Promise<DictationRecordingResult | null> {
-    const directory = deps.getTempDirectory();
-    if (!baseFilename || !directory) return null;
-    const entry = (await deps.listDirectory(directory)).find((name) =>
-      DICTATION_TEMP_FILE_EXTENSIONS.some((ext) => name === `${baseFilename}${ext}`),
-    );
-    return entry ? { fileUri: joinDirUri(directory, entry) } : null;
-  }
-
   async function stopRecorder(baseFilename: string | null): Promise<DictationRecordingResult> {
     let failure: unknown = null;
     try {
@@ -579,7 +556,7 @@ export function createLocalVoiceDictationSession(
       // The file may still be complete: a call or another app can end a recording before us.
       failure = cause;
     }
-    const found = await findRecordingFile(baseFilename);
+    const found = await findRecordingFile(deps, baseFilename);
     if (found) return found;
     throw failure ?? new Error('Recording stopped without producing an audio file.');
   }
@@ -662,6 +639,14 @@ export function createLocalVoiceDictationSession(
   async function stop(autoSend: boolean): Promise<void> {
     await finishRecording({ autoSend });
   }
+
+  /** Another recording starts. What was said here is transcribed, as if the user had stopped it. */
+  const micHolder = {
+    yieldMic: async () => {
+      await (recording ? stop(false) : discardActive());
+      while (pendingRecorderCleanup) await pendingRecorderCleanup;
+    },
+  };
 
   async function downloadModel(): Promise<void> {
     if (downloading || recording || busy || disposed) return;

@@ -4,6 +4,8 @@ import { customElement, property, state } from 'lit/decorators.js';
 import type { WorkGraphCreateResult } from '@farmslot/protocol';
 import { buildPlanDraftPrompt, Methods, PLAN_DESCRIPTION_MAX_LENGTH } from '@farmslot/protocol';
 
+import '../shared/voice-field.js';
+
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { FEATURE_FLAGS_CHANGED, getFeatureFlags } from '../../utils/feature-flags.js';
@@ -185,16 +187,18 @@ export class PlanPromptBar extends LitElement {
     return html`
       <form data-testid="plan-prompt-bar" @submit=${this._submit}>
         <label for="plan-description">Describe a plan to Co-Pilot</label>
-        <textarea
-          id="plan-description"
-          data-testid="plan-prompt-input"
-          maxlength=${PLAN_DESCRIPTION_MAX_LENGTH}
-          placeholder="What do you want to ship? List the tasks and what has to happen first."
-          .value=${this._text}
-          @input=${(event: InputEvent) => {
-            this._text = (event.target as HTMLTextAreaElement).value;
-          }}
-        ></textarea>
+        <voice-field .subject=${'plan'}>
+          <textarea
+            id="plan-description"
+            data-testid="plan-prompt-input"
+            maxlength=${PLAN_DESCRIPTION_MAX_LENGTH}
+            placeholder="What do you want to ship? List the tasks and what has to happen first."
+            .value=${this._text}
+            @input=${(event: InputEvent) => {
+              this._text = (event.target as HTMLTextAreaElement).value;
+            }}
+          ></textarea>
+        </voice-field>
         <div class="row">
           ${this.projects.length
             ? html`<select

@@ -4,9 +4,9 @@ import {
   Animated,
   Pressable,
   Text,
-  TextInput,
   useColorScheme,
   View,
+  type ViewStyle,
 } from 'react-native';
 
 import { acceptanceClaimField } from '@farmslot/protocol';
@@ -14,6 +14,7 @@ import {
   acceptanceClaimLabel,
   type AcceptanceClaimRow,
   canDraftCriterion,
+  type CriterionDraft,
   type CriterionDraftActions,
 } from '@farmslot/review-dispatch';
 import { publicationGateColors } from '@farmslot/theme';
@@ -21,6 +22,7 @@ import { publicationGateColors } from '@farmslot/theme';
 import { openSourceLink } from '../lib/open-source-link';
 import { fonts } from '../lib/theme';
 
+import { ReviewVoiceInput, useForgetReviewVoice } from './ReviewVoiceInput';
 import { useViewState } from './view-state';
 import { VisualClaimJudgment } from './VisualClaimJudgment';
 
@@ -65,6 +67,40 @@ function ClaimState({
     >
       {acceptanceClaimLabel(claim)}
     </Animated.Text>
+  );
+}
+
+/** A confirmation and a skip are different drafts: neither takes what was said for the other. */
+const noteField = ({ claimId, choice }: CriterionDraft) => `note:${choice}:${claimId}`;
+
+/** Drops a criterion's draft, with what was dictated for its note. */
+function CriterionUndo({
+  draft,
+  style,
+  color,
+  disabled,
+  onUndo,
+}: {
+  draft: CriterionDraft;
+  style: ViewStyle;
+  color: string;
+  disabled: boolean;
+  onUndo: () => void;
+}) {
+  const forgetVoice = useForgetReviewVoice();
+  return (
+    <Pressable
+      style={style}
+      accessibilityRole="button"
+      testID={`criterion-undo-${draft.claimId}`}
+      disabled={disabled}
+      onPress={() => {
+        forgetVoice(noteField(draft));
+        onUndo();
+      }}
+    >
+      <Text style={{ color }}>Undo</Text>
+    </Pressable>
   );
 }
 
@@ -189,15 +225,13 @@ export function AcceptanceClaimList({
           {drafts && claim.source && canDraftCriterion(claim.source) ? (
             <View style={{ width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {claim.draft ? (
-                <Pressable
+                <CriterionUndo
+                  draft={claim.draft}
                   style={button}
-                  accessibilityRole="button"
-                  testID={`criterion-undo-${claim.id}`}
+                  color={palette.text}
                   disabled={disabled || busy || submitting}
-                  onPress={() => drafts.model.undo(claim.id)}
-                >
-                  <Text style={{ color: palette.text }}>Undo</Text>
-                </Pressable>
+                  onUndo={() => drafts.model.undo(claim.id)}
+                />
               ) : (
                 <>
                   <Pressable
@@ -235,13 +269,15 @@ export function AcceptanceClaimList({
                 </Text>
               ) : null}
               {claim.draft ? (
-                <TextInput
+                <ReviewVoiceInput
+                  about={noteField(claim.draft)}
                   testID={`criterion-note-${claim.id}`}
                   accessibilityLabel={claim.draft.choice === 'skip' ? 'Skip reason' : 'Note'}
                   value={claim.draft.note}
                   editable={!disabled && !busy && !submitting}
                   onChangeText={(note) => drafts.choose(claim.id, claim.draft!.choice, note)}
                   style={{ ...button, color: palette.text, flex: 1 }}
+                  containerStyle={{ width: '100%' }}
                   returnKeyType="done"
                 />
               ) : null}
@@ -258,6 +294,7 @@ export function AcceptanceClaimList({
           ) : null}
           {!drafts && claim.judgment && claim.judgment.claim.status?.proofMode !== 'state' ? (
             <VisualClaimJudgment
+              place={testIDPrefix}
               row={claim.judgment}
               onRecord={onRecord}
               disabled={disabled || busy || submitting}

@@ -2,6 +2,8 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import type { FlowType } from '@farmslot/protocol';
 
+import '../shared/voice-field.js';
+
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 import {
@@ -338,15 +340,17 @@ export function renderQuickDropDrawer(
       </div>
 
       <div class="quick-drop-body">
-        <textarea
-          class="quick-drop-textarea"
-          data-testid="quick-drop-input"
-          placeholder="PROJ-101, PROJ-102&#10;https://github.com/org/repo/pull/42&#10;Harden retry loop for webhook worker"
-          .value=${options.rawInput}
-          ?disabled=${options.busy}
-          @input=${(event: Event) =>
-            options.onInputChange((event.target as HTMLTextAreaElement).value)}
-        ></textarea>
+        <voice-field .subject=${'quick-drop'} ?disabled=${options.busy}>
+          <textarea
+            class="quick-drop-textarea"
+            data-testid="quick-drop-input"
+            placeholder="PROJ-101, PROJ-102&#10;https://github.com/org/repo/pull/42&#10;Harden retry loop for webhook worker"
+            .value=${options.rawInput}
+            ?disabled=${options.busy}
+            @input=${(event: Event) =>
+              options.onInputChange((event.target as HTMLTextAreaElement).value)}
+          ></textarea>
+        </voice-field>
         ${renderQuickDropPreview(parsed.items, parsed.duplicateCount)}
       </div>
 
