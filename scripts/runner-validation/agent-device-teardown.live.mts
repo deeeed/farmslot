@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import {
   daemonStopRefusal,
   type DeviceClaim,
+  main as freeSimulator,
   readDeviceClaims,
   stopDaemon,
 } from '@farmslot/agent-runtime/scripts/agent-device-claims.mjs';
@@ -162,7 +163,9 @@ try {
     if (refusal) log(`left running: ${refusal}`);
     else await stopDaemon(left.pid);
   }
-  for (const pid of runners) if (alive(pid)) await stopDaemon(pid);
+  // Also a runner whose `snapshot` failed after it started. It signals only a verified, detached one.
+  const freed = await freeSimulator({ simulator: udid, providerRoot });
+  if (freed.outcome !== 'free') log(`left on the simulator: ${freed.detail}`);
   if ((await state()) !== 'Shutdown') await simctl('shutdown', udid);
   assert.deepEqual([...daemons, ...runners].filter(alive), [], 'no canary process is left');
   assert.equal(await state(), 'Shutdown');

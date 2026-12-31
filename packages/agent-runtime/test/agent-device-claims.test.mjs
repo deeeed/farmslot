@@ -140,6 +140,18 @@ function fixture(t, { platform = 'darwin', cli = CLI } = {}) {
     );
     return pid;
   };
+  /** The next `ps` first hands the lease to `ownerPid`, as a daemon adopting the runner would. */
+  const adoptDuringPs = (ownerPid) => {
+    const file = path.join(root, '.agent-device/apple-runner/leases', `${UDID}.json`);
+    const lease = JSON.parse(readFileSync(file, 'utf8'));
+    const adopted = { ...lease, ownerPid, ownerStartTime: startOf(ownerPid) };
+    const next = write(path.join(root, 'adopted.json'), JSON.stringify(adopted));
+    const ps = write(
+      path.join(root, 'bin/ps'),
+      `#!/bin/sh\ncp '${next}' '${file}'\nexec /bin/ps "$@"\n`,
+    );
+    chmodSync(ps, 0o755);
+  };
   const claim = (pid, classification, udid = UDID, owner = {}) => ({
     deviceKey: `local:apple:ios:${udid}`,
     classification,
@@ -152,6 +164,7 @@ function fixture(t, { platform = 'darwin', cli = CLI } = {}) {
     root,
     daemon,
     runner,
+    adoptDuringPs,
     claim,
     setClaims: (...claims) => write(file, JSON.stringify(claims)),
     claims: () => JSON.parse(readFileSync(file, 'utf8')),
@@ -250,6 +263,25 @@ test('a process that took over the runner pid is left running', async (t) => {
   slot.setClaims(slot.claim(pid, 'live'));
   assert.deepEqual(await slot.free(), { outcome: 'free', stopped: [pid] });
   assert.equal(alive(runner), true);
+});
+
+test('a runner that another daemon adopted is left running and reported', async (t) => {
+  for (const [adopted, detail] of [
+    ['before', /belongs to running daemon/],
+    ['during', /took over the runner lease/],
+  ]) {
+    const slot = fixture(t);
+    const [pid, adopter] = [slot.daemon(), slot.daemon()];
+    const runner = slot.runner(adopted === 'before' ? adopter : pid);
+    slot.setClaims();
+    process.kill(pid, 'SIGKILL');
+    while (alive(pid)) spawnSync('sleep', ['0.02']);
+    if (adopted === 'during') slot.adoptDuringPs(adopter);
+    const result = await slot.free();
+    assert.equal(result.outcome, 'held');
+    assert.match(result.detail, detail);
+    assert.equal(alive(runner), true);
+  }
 });
 
 test('the runner of a daemon that still runs is left to it', async (t) => {

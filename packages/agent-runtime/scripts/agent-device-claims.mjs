@@ -220,9 +220,8 @@ async function readRunnerLease(udid) {
 }
 
 /**
- * Stop the xcodebuild a gone daemon left on the simulator. `before` was read while the daemon ran,
- * in case its exit removed the lease; a newer lease wins, since another daemon may have adopted the
- * runner. `left` says why a runner may still be there.
+ * Stop the xcodebuild a gone daemon left on the simulator. `before` is the stopped daemon's lease,
+ * for an exit that removed it. `left` says why a runner may still be there.
  */
 async function stopDetachedRunner(udid, before) {
   const lease = (await readRunnerLease(udid)) ?? before;
@@ -231,13 +230,18 @@ async function stopDetachedRunner(udid, before) {
   const comparable = (startTime) => /^posix:\d+$/u.test(startTime ?? '');
   const runner = await processAt(runnerPid);
   if (!runner || (comparable(runnerStartTime) && runnerStartTime !== runner.startTime)) return {};
-  const owner = await processAt(ownerPid);
-  // Not detached: the daemon that manages it still runs.
-  if (owner && (!comparable(ownerStartTime) || ownerStartTime === owner.startTime)) return {};
   const isRunner = RUNNER_COMMAND.test(runner.command);
   if (!comparable(runnerStartTime))
     return isRunner ? { left: `xcodebuild ${runnerPid} cannot be verified as its runner` } : {};
   if (!isRunner) return { left: `its runner ${runnerPid} is not xcodebuild` };
+  const owner = await processAt(ownerPid);
+  if (owner && (!comparable(ownerStartTime) || ownerStartTime === owner.startTime))
+    return { left: `xcodebuild ${runnerPid} belongs to running daemon ${ownerPid}` };
+  // A daemon adopts a detached runner by rewriting its lease, so nothing runs between this read and
+  // the signal. agent-device's own lease lock is private to it, and it leaves stale ones behind.
+  const current = await readRunnerLease(udid);
+  if (current && (current.ownerPid !== ownerPid || current.runnerPid !== runnerPid))
+    return { left: `daemon ${current.ownerPid} took over the runner lease` };
   if (!(await stopDaemon(runnerPid, RUNNER_EXIT_WAIT_MS)))
     return { left: `detached xcodebuild ${runnerPid} still runs after SIGTERM` };
   return { stopped: `stopped detached xcodebuild ${runnerPid}` };
@@ -246,7 +250,7 @@ async function stopDetachedRunner(udid, before) {
 /**
  * Free `request.simulator` of agent-device claims: stop the detached daemon that holds it and no
  * other device, let agent-device settle the claim, and stop the XCTest runner that daemon detached.
- * `outcome` is `free` when no claim and no detached runner is left, `held` when one is, and
+ * `outcome` is `free` when no claim and no runner is left, `held` when one is, and
  * `skipped` when claims could not be inspected here.
  */
 export async function main(request) {
@@ -281,7 +285,8 @@ export async function main(request) {
       reasons.push(`agent-device release failed: ${messageOf(error).split('\n')[0]}`);
     }
   }
-  const runner = await stopDetachedRunner(udid, lease);
+  const claimed = heldBy(claims).some(({ pid }) => pid === lease?.ownerPid);
+  const runner = await stopDetachedRunner(udid, claimed ? lease : undefined);
   if (runner.left) reasons.push(runner.left);
   const left = heldBy(claims).length ? await settledClaims(cliPath) : claims;
   if (!runner.left && left?.every(Boolean) && !heldBy(left).length)
