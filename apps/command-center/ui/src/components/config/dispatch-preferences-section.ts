@@ -185,7 +185,7 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
-          <voice-dictation-settings></voice-dictation-settings>
+          <voice-dictation-settings ?testable=${!this.composerOnly}></voice-dictation-settings>
           ${this.composerOnly ? nothing : this._renderQuotaResumePreference()}
           ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
@@ -349,7 +349,6 @@ export class DispatchPreferencesSection extends LitElement {
           font: inherit;
           font-size: ${fonts.sizeXs};
         }
-        dispatch-preferences-section microphone-test,
         dispatch-preferences-section local-voice-model {
           display: flex;
           flex-wrap: wrap;
@@ -362,17 +361,6 @@ export class DispatchPreferencesSection extends LitElement {
         dispatch-preferences-section local-voice-model progress {
           width: 160px;
           accent-color: ${colors.accent};
-        }
-        dispatch-preferences-section microphone-test > * {
-          min-width: 0;
-          overflow-wrap: anywhere;
-        }
-        dispatch-preferences-section microphone-test > p {
-          flex-basis: 100%;
-          margin: 0;
-        }
-        dispatch-preferences-section microphone-test meter {
-          width: 160px;
         }
         dispatch-preferences-section .dp-model {
           width: 260px;

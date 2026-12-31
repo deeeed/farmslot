@@ -1,6 +1,7 @@
 import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
+import { colors, fonts } from '../../styles/theme-tokens.js';
 import {
   diagnoseMicrophone,
   readMicrophoneSurroundings,
@@ -12,21 +13,55 @@ import {
   stopMediaStream,
 } from '../chat/voice/voice-recorder.js';
 
+const STYLES = html`<style>
+  microphone-test {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-bottom: 12px;
+    font-size: ${fonts.sizeXs};
+    color: ${colors.textSecondary};
+  }
+  microphone-test > p {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  /* Keeps room for the longest advice, so what is heard does not move the settings below. */
+  microphone-test > p[data-room] {
+    display: grid;
+  }
+  microphone-test > p[data-room]::before {
+    content: attr(data-room) / '';
+    visibility: hidden;
+  }
+  microphone-test > p[data-room] > span,
+  microphone-test > p[data-room]::before {
+    grid-area: 1 / 1;
+  }
+  microphone-test meter {
+    width: 160px;
+  }
+</style>`;
+
 const SAMPLE_MS = 100;
 /** Holds more sound than passes between two samples, so none is missed. */
 const FFT_SIZE = 8192;
-/** Peaks of 1 are full scale. Speech is far above the first; a muted or virtual input is under the second. */
+/** Of a full scale of 1. Speech is far above the first; a muted or idle virtual input is under the second. */
 const HEARD_PEAK = 0.01;
 const FLAT_PEAK = 0.001;
-const FLAT_AFTER_MS = 2_500;
+const QUIET_AFTER_MS = 2_500;
 const CLIP_MS = 5_000;
 const CLIP_ID = 'microphone-test';
 
-type Signal = 'waiting' | 'heard' | 'flat';
+type Signal = 'waiting' | 'heard' | 'faint' | 'flat';
 
 const SIGNAL_TEXT: Record<Signal, string> = {
   waiting: 'Listening. Say something.',
   heard: 'Sound detected. This microphone works.',
+  faint: 'Only faint sound. Say something, move closer, or raise the input volume.',
   flat: 'Only silence. The microphone may be muted, or it is a virtual device such as BlackHole, which carries only what another app plays into it. Unmute it or choose another one above.',
 };
 
@@ -114,22 +149,34 @@ export class MicrophoneTest extends LitElement {
 
   private listen(opened: OpenedMicrophone<MediaStream>): void {
     const context = new AudioContext();
-    const analyser = new AnalyserNode(context, { fftSize: FFT_SIZE });
-    context.createMediaStreamSource(opened.stream).connect(analyser);
+    let analyser: AnalyserNode;
+    try {
+      analyser = new AnalyserNode(context, { fftSize: FFT_SIZE });
+      context.createMediaStreamSource(opened.stream).connect(analyser);
+    } catch (cause) {
+      void context.close();
+      throw cause;
+    }
     const samples = new Float32Array(analyser.fftSize);
-    let soundAt = performance.now();
+    let heardAt = performance.now();
+    let faintAt = heardAt;
     const sample = () => {
+      const now = performance.now();
       if (context.state !== 'running') {
-        soundAt = performance.now(); // It hears nothing yet, which is not silence.
+        // It hears nothing now, which is not silence.
+        heardAt = faintAt = now;
+        this.level = 0;
+        this.signal = 'waiting';
         return;
       }
       analyser.getFloatTimeDomainData(samples);
       const peak = samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
       this.level = meterLevel(peak);
-      if (peak >= FLAT_PEAK) soundAt = performance.now();
-      if (peak >= HEARD_PEAK) this.signal = 'heard';
-      else if (performance.now() - soundAt >= FLAT_AFTER_MS) this.signal = 'flat';
-      else if (peak >= FLAT_PEAK && this.signal === 'flat') this.signal = 'waiting';
+      if (peak >= HEARD_PEAK) heardAt = now;
+      if (peak >= FLAT_PEAK) faintAt = now;
+      if (heardAt === now) this.signal = 'heard';
+      else if (now - heardAt >= QUIET_AFTER_MS)
+        this.signal = now - faintAt >= QUIET_AFTER_MS ? 'flat' : 'faint';
     };
     for (const track of opened.stream.getTracks())
       track.onended = () => {
@@ -224,14 +271,20 @@ export class MicrophoneTest extends LitElement {
         data-testid="cc-microphone-test-level"
         .value=${this.level}
       ></meter>
-      <p role="status" data-testid="cc-microphone-test-signal" data-signal=${this.signal}>
-        ${SIGNAL_TEXT[this.signal]}
+      <p
+        role="status"
+        data-testid="cc-microphone-test-signal"
+        data-signal=${this.signal}
+        data-room=${SIGNAL_TEXT.flat}
+      >
+        <span>${SIGNAL_TEXT[this.signal]}</span>
       </p>`;
   }
 
   protected override render() {
     const { running, opening } = this;
-    return html`${running || opening
+    return html`${STYLES}
+    ${running || opening
       ? this.button('cc-microphone-test', opening ? 'Cancel test' : 'Stop test', () => this.stop())
       : this.button('cc-microphone-test', 'Test microphone', () => void this.start())}
     ${running ? this.renderRunning(running) : this.renderClip()}

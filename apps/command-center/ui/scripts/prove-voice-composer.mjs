@@ -6,7 +6,7 @@
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,6 +18,8 @@ process.env.WORKBENCH_PROOF_UI_PORT ??= '5871';
 // First: it names the ports before the stack reads them.
 const { env, log, resize, runProof, stopGateway, ui, until } =
   await import('../../scripts/lib/sessions-proof-stack.mjs');
+const { fakeMicrophone, released, WATCH_OPEN } =
+  await import('../../scripts/lib/voice-proof-microphone.mjs');
 const { CdpSession } = await import('../../../../packages/recipe-runner/src/runtime/cdp.ts');
 
 const SPOKEN = 'The gateway wrote this.';
@@ -45,7 +47,7 @@ const STATE = `const composer=id('native-message'),mic=${MIC},keys=id('shortcut-
     test:{button:text(id('cc-microphone-test')),input:text(id('cc-microphone-test-input')),
       level:id('cc-microphone-test-level')?.value??null,signal:id('cc-microphone-test-signal')?.dataset.signal??null,
       advice:text(id('cc-microphone-test-signal')),record:text(id('cc-microphone-test-record')),
-      play:text(id('cc-microphone-test-play')),error:text(id('cc-microphone-test-error'))},
+      play:text(id('cc-microphone-test-play')),below:id('cc-voice-shortcut')?.getBoundingClientRect().top??null,error:text(id('cc-microphone-test-error'))},
     clipButtons:ids('voice-clip').flatMap(c=>[...c.querySelectorAll('button')].filter(shown).map(text)),
     dialog:all.some(e=>e.matches('[aria-modal="true"],dialog[open]')&&shown(e)),
     engines:['local','gateway'].filter(e=>id('cc-voice-engine-'+e)),
@@ -56,34 +58,8 @@ const STATE = `const composer=id('native-message'),mic=${MIC},keys=id('shortcut-
     keys:keys?text(keys):null,
   };`;
 
-/** What the fake microphones hear. Chrome reads it again each time one opens. */
 const profile = mkdtempSync(path.join(tmpdir(), 'voice-composer-chrome-'));
-const HEARD = path.join(profile, 'heard.wav');
-function hear(amplitude) {
-  const [rate, count] = [48_000, 96_000];
-  const wav = Buffer.alloc(44 + count * 2);
-  wav.write('RIFF', 0);
-  wav.writeUInt32LE(36 + count * 2, 4);
-  wav.write('WAVEfmt ', 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(rate, 24);
-  wav.writeUInt32LE(rate * 2, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write('data', 36);
-  wav.writeUInt32LE(count * 2, 40);
-  // Bursts, as speech is: noise suppression removes a steady tone.
-  for (let i = 0; i < count; i += 1) {
-    const loud = i % 24_000 < 9_600 ? amplitude : 0;
-    wav.writeInt16LE(
-      Math.round(loud * 32_767 * Math.sin((2 * Math.PI * 440 * i) / rate)),
-      44 + i * 2,
-    );
-  }
-  writeFileSync(HEARD, wav);
-}
+const { heardFile, hear } = fakeMicrophone(profile);
 let spoken = SPOKEN;
 
 /** The gateway's speech service, as an OpenAI-compatible server. */
@@ -205,26 +181,6 @@ async function microphones(context) {
   return { named: named.microphones, chosen, fallback };
 }
 
-/** Every stream and audio context the page opens from now on, to see that each is released. */
-const WATCH_OPEN = `void (()=>{const m=navigator.mediaDevices,open=m.getUserMedia.bind(m),Context=window.AudioContext;
-  window.tracks=[];window.contexts=[];window.played=[];
-  m.getUserMedia=async(c)=>{const s=await open(c);window.tracks.push(...s.getTracks());return s;};
-  window.AudioContext=class extends Context{constructor(...a){super(...a);window.contexts.push(this);}};
-  const play=HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play=function(){this.addEventListener('ended',()=>window.played.push(this.currentTime||this.duration));return play.call(this);};})()`;
-const OPEN = `({tracks:window.tracks.map(t=>t.readyState),contexts:window.contexts.map(c=>c.state)})`;
-
-/** All that was opened, \`count\` of each, is closed again. */
-async function released({ page }, count, when) {
-  const closed = await until(async () => {
-    const { tracks, contexts } = await page.evaluate(OPEN);
-    return tracks.every((s) => s === 'ended') && contexts.every((s) => s === 'closed')
-      ? { tracks: tracks.length, contexts: contexts.length }
-      : null;
-  }, `a released microphone after ${when}`);
-  assert.deepEqual(closed, { tracks: count, contexts: count }, when);
-}
-
 /** Settings names the microphone that really opens, tells sound from silence and plays a clip. */
 async function microphoneTest(context) {
   const { page, drive, chat } = context;
@@ -252,31 +208,66 @@ async function microphoneTest(context) {
   await drive.click(TEST);
   const stopped = (await drive.reach((s) => s.test.button === 'Test microphone', 'the end')).test;
   assert.deepEqual([stopped.level, stopped.play], [null, 'Play test clip']);
-  await released(context, 1, 'Stop');
+  await released(page, 1, 'Stop');
+
+  // Quieter than speech, and not silent, also after Chrome's automatic gain.
+  hear(0.001);
+  await drive.click(TEST);
+  const faint = (await drive.reach((s) => s.test.signal === 'faint', 'faint sound', 6_000)).test;
+  await drive.click(TEST);
+  await released(page, 2, 'faint sound');
 
   hear(0);
-  await drive.click(TEST);
-  const flat = (await drive.reach((s) => s.test.signal === 'flat', 'silence', 6_000)).test;
-  assert.equal(flat.level, 0);
-  assert.match(flat.advice, /muted.*virtual device such as BlackHole/);
-  await drive.shot('10-test-silent');
   await resize(page, 390, 844, true);
-  await drive.read(`${TEST}.scrollIntoView({block:'center'})`);
-  await drive.shot('11-test-silent-390');
+  await drive.click(TEST);
+  const waiting = (await drive.reach((s) => s.test.signal, 'a silent microphone')).test;
+  assert.equal(waiting.signal, 'waiting');
+  const since = Date.now();
+  const flat = (await drive.reach((s) => s.test.signal === 'flat', 'silence', 6_000)).test;
+  const flatAfterMs = Date.now() - since;
+  assert.ok(flatAfterMs > 1_500 && flatAfterMs < 4_000, `silence after ${flatAfterMs} ms`);
+  assert.equal(flat.level, 0);
+  assert.equal(flat.below, waiting.below, 'the advice moves nothing below it');
+  assert.match(flat.advice, /muted.*virtual device such as BlackHole/);
+  await drive.shot('10-test-silent-390');
   await resize(page, 1440, 900, false);
+  await drive.shot('11-test-silent');
 
-  await drive.click(`ids('cc-voice-microphone').at(-1)`);
+  // Another choice ends the test and drops its clip, also one that is still recording.
+  const record = () => drive.click(ID('cc-microphone-test-record'));
+  await record();
+  await drive.reach((s) => s.test.record === 'Finish test clip', 'a test clip');
+  await record();
+  await drive.reach((s) => s.test.play, 'a clip');
+  await drive.click(`ids('cc-voice-microphone')[1]`);
   await drive.reach((s) => s.test.button === 'Test microphone' && !s.test.play, 'the switch');
-  await released(context, 2, 'another choice');
+  await released(page, 3, 'another choice');
+  await drive.click(TEST);
+  await drive.reach((s) => s.test.record, 'the test again');
+  await record();
+  await drive.reach((s) => s.test.record === 'Finish test clip', 'a test clip');
+  await drive.click(`ids('cc-voice-microphone').at(-1)`);
+  await drive.reach((s) => s.test.button === 'Test microphone', 'the switch while recording');
+  await released(page, 4, 'another choice while recording');
+  await delay(300);
+  assert.equal((await drive.state()).test.play, '', 'no clip of the other microphone');
   await drive.click(TEST);
   const chosen = await drive.reach((s) => s.test.input, 'the chosen microphone');
   assert.equal(chosen.test.input, `Active input: ${chosen.microphones.at(-1).replace(/\*$/, '')}`);
   await go(context, chat);
   await drive.reach(ready, 'the chat', 30_000);
-  await released(context, 3, 'leaving Settings');
+  await released(page, 5, 'leaving Settings');
+  // The chat's own settings can be collapsed, which would hide a microphone that is open.
+  await drive.click(`named('SUMMARY','Chat composer settings')`);
+  const inChat = await drive.reach((s) => s.microphones.length, 'the settings in the chat');
+  assert.equal(inChat.test.button, '');
+  await drive.click(`named('SUMMARY','Chat composer settings')`);
   await go(context, SETTINGS);
   await drive.click(`ids('cc-voice-microphone')[0]`);
-  return { heard: heard.input, levels: levels.size, flat: flat.advice, chosen: chosen.test.input };
+  return {
+    ...{ heard: heard.input, levels: levels.size, faint: faint.advice },
+    ...{ flat: flat.advice, flatAfterMs, chosen: chosen.test.input },
+  };
 }
 
 /** A silent recording names its microphone, and leads to the Settings that can test it. */
@@ -446,7 +437,7 @@ const chrome = spawn(
     `--user-data-dir=${profile}`,
     '--no-first-run',
     '--use-fake-device-for-media-stream',
-    `--use-file-for-fake-audio-capture=${HEARD}`,
+    `--use-file-for-fake-audio-capture=${heardFile}`,
     // The sandboxed audio service could not read that file.
     '--disable-features=AudioServiceSandbox',
     'about:blank',

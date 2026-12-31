@@ -28,6 +28,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './config-native-profiles-section.js';
 import './dispatch-preferences-section.js';
+import './microphone-test.js';
 import './external-file-settings-section.js';
 import './farm-integration-maturity.js';
 import './features-settings-section.js';
