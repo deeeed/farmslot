@@ -117,8 +117,19 @@ export class GatewaySwitcher extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    void this.run(async () => undefined);
+    this.refresh();
+    window.addEventListener('focus', this.refresh);
   }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener('focus', this.refresh);
+  }
+
+  /** Reads the list again, unless a form is open: that would close it. */
+  private readonly refresh = (): void => {
+    if (!this.editing) void this.run(async () => undefined);
+  };
 
   /** One change, then the list as stored. A failure is shown and leaves the form open. */
   private async run(change: (store: GatewayProfileStore) => Promise<void>): Promise<void> {
@@ -138,11 +149,11 @@ export class GatewaySwitcher extends LitElement {
   }
 
   private switchTo(profile: GatewayProfile): void {
-    if (this.isOpenElsewhere(profile)) {
-      this.openWindow(profile);
-      return;
-    }
     void this.run(async (store) => {
+      // Asked now: the other window may have closed since the list was drawn.
+      const { openProfileIds } = await store.list();
+      if (store.openWindow && openProfileIds?.includes(profile.id))
+        return store.openWindow(profile.id);
       await store.activate(profile.id);
       // A new document is the isolation: no socket, subscription, cache or credential of the
       // gateway being left survives it. Its addresses name things the other gateway lacks.

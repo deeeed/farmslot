@@ -555,11 +555,8 @@ function registerIpc() {
       throw new Error('Change Development UI from Connection Settings.');
     savePreferences({ development: validateDevelopmentSource(value) });
     updateTray();
-    // The settings page opens the new UI itself. The other windows still show the old one, whose
-    // address no longer counts as the app's own.
-    for (const other of windows.all())
-      if (other !== window && other.getBrowserWindow())
-        attempt('Could not open Command Center', () => other.openUi())();
+    // Its page has another origin, and device sign-ins are bound to theirs: leave other windows be.
+    window.updateUiSource();
   });
   // Acknowledged before navigation replaces the settings frame.
   handle('desktop:open-ui', (window) =>

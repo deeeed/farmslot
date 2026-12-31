@@ -29,6 +29,15 @@ async function connectionChanged(window, previousUrl) {
 }
 
 /**
+ * The page of a gateway this window just left finished a token refresh. Keep the rotated
+ * credential with that gateway, and stay on the current one. A session that ended just as late
+ * says so again when the gateway is next opened.
+ */
+async function keepLateRefresh(store, window, candidate) {
+  if (candidate.personSession !== null) await store.updateInactive(candidate, window.slot.number);
+}
+
+/**
  * Which gateway each window is on. Every window has a connection of its own, and a gateway is open
  * in one window at most, so a link, a decision or a login has one place to go.
  *
@@ -41,6 +50,9 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
    * still being written must see the gateway that switch selects, not the one it leaves.
    */
   const exclusive = createQueue();
+  /** How often each window switched: a queued save tells by it that its page is gone. */
+  const switches = new WeakMap();
+  const switchesOf = (window) => switches.get(window) ?? 0;
 
   const holderOf = (url, except) =>
     windows().find((window) => window !== except && window.getConnection()?.url === url);
@@ -52,19 +64,12 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
     throw new Error('That gateway is already open in another window.');
   }
 
-  /**
-   * The page of a gateway this window just left finished a token refresh. Keep the rotated
-   * credential with that gateway, and stay on the current one. A session that ended just as late
-   * says so again when the gateway is next opened.
-   */
-  async function keepLateRefresh(window, candidate) {
-    if (candidate.personSession !== null) await store.updateInactive(candidate, window.slot.number);
-  }
-
   /** Saves or holds the connection; false when it belongs to a gateway this window already left. */
-  async function applyConnection(window, candidate, previous) {
-    if (!candidate.pending && previous && candidate.url !== previous.url) {
-      await keepLateRefresh(window, candidate);
+  async function applyConnection(window, candidate, previous, isFromCurrentPage) {
+    if (!isFromCurrentPage && candidate.pending)
+      throw new Error('This window switched to another gateway.');
+    if (!isFromCurrentPage || (!candidate.pending && previous && candidate.url !== previous.url)) {
+      await keepLateRefresh(store, window, candidate);
       return false;
     }
     if (candidate.pending && previous?.personSession && candidate.url === previous.url)
@@ -81,10 +86,16 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
   return {
     async save(window, value) {
       const candidate = validateConnection(value);
+      const sentAt = switchesOf(window);
       const { applied, previousUrl } = await exclusive(async () => {
         const previous = window.getConnection();
         return {
-          applied: await applyConnection(window, candidate, previous),
+          applied: await applyConnection(
+            window,
+            candidate,
+            previous,
+            sentAt === switchesOf(window),
+          ),
           previousUrl: previous?.url ?? null,
         };
       });
@@ -127,6 +138,7 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
         // The page of the gateway being left may be that gateway's own build. It is gone before
         // this window holds the credential of the next one.
         await window.leavePage();
+        switches.set(window, switchesOf(window) + 1);
         window.setConnection(store.get(id, window.slot.number));
         window.forgetRoute();
         await window.resetUi({ reload: false });

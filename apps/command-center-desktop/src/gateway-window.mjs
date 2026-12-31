@@ -49,12 +49,15 @@ export class GatewayWindow {
   #recovery = null;
   #lastServedUiCsp = null;
   #disposed = null;
+  /** This window's Development UI address; a change made in another window leaves it alone. */
+  #liveUi;
   #releaseSession;
 
   constructor(app, { slot, primary, connection, view }) {
     this.#app = app;
     this.#connection = connection;
-    this.#developmentUrl = app.developmentUrl;
+    this.#developmentUrl = () => this.#liveUi;
+    this.#liveUi = app.developmentUrl();
     this.#isQuitting = app.isQuitting;
     this.#profile = app.profile;
     this.#reportError = app.reportError;
@@ -70,7 +73,7 @@ export class GatewayWindow {
     await created.#openStorage();
     created.#releaseSession = guardSession(created.#clientSession, {
       origin: created.#server.origin,
-      developmentUrl: app.developmentUrl,
+      developmentUrl: created.#developmentUrl,
       microphone: app.microphone,
       reportError: app.reportError,
       getWindow: () => created.getBrowserWindow(),
@@ -167,6 +170,12 @@ export class GatewayWindow {
   assertUiSender(event, message) {
     this.assertSender(event);
     if (!this.#isOwnUi(event.senderFrame.url)) throw new Error(message);
+  }
+
+  /** Takes over a Development UI change made on this window's settings page. */
+  updateUiSource() {
+    this.#liveUi = this.#app.developmentUrl();
+    this.refreshTitle();
   }
 
   uiUrl() {

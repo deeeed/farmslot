@@ -58,13 +58,21 @@ function parseProfile(value) {
   };
 }
 
-/** The saved shape of a profile, without the window logins that must not be remembered. */
-function serializeProfile({ id, name, connection, windowLogins }) {
-  const remembered = Object.entries(windowLogins).filter(([, login]) => login.rememberMe);
+const rememberedLogins = ({ windowLogins }) =>
+  Object.entries(windowLogins).filter(([, login]) => login.rememberMe);
+
+/** A profile is written while any window's login of it is to be remembered. */
+const isRemembered = (profile) =>
+  profile.connection.rememberMe || rememberedLogins(profile).length > 0;
+
+/** The saved shape of a profile, without the logins that must not be remembered. */
+function serializeProfile(profile) {
+  const { id, name, connection } = profile;
+  const remembered = rememberedLogins(profile);
   return {
     id,
     name,
-    ...connection,
+    ...(connection.rememberMe ? connection : { url: connection.url, rememberMe: false }),
     ...(remembered.length > 0 ? { windowLogins: Object.fromEntries(remembered) } : {}),
   };
 }
@@ -121,7 +129,7 @@ function createProfileFile(directory, encryption) {
   let lastChange = Promise.resolve();
 
   async function persist(next) {
-    const remembered = next.profiles.filter(({ connection }) => connection.rememberMe);
+    const remembered = next.profiles.filter(isRemembered);
     if (remembered.length === 0) {
       await rm(path, { force: true });
       await rm(`${path}.tmp`, { force: true });
@@ -133,7 +141,9 @@ function createProfileFile(directory, encryption) {
       JSON.stringify({
         // Null when the active gateway is not remembered: the next launch asks instead of
         // connecting to a different one.
-        activeProfileId: remembered.some(({ id }) => id === next.activeProfileId)
+        activeProfileId: remembered.some(
+          ({ id, connection }) => id === next.activeProfileId && connection.rememberMe,
+        )
           ? next.activeProfileId
           : null,
         profiles: remembered.map(serializeProfile),

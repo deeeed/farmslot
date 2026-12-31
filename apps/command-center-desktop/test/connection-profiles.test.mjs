@@ -456,3 +456,38 @@ test('a page cannot replace the credential of a gateway its window is not signed
   assert.deepEqual((await invoke('load-connection')).personSession, personSession('a'));
   assert.deepEqual(store.get(remote, 2).personSession, personSession('d'));
 });
+
+test('a save still queued when its page is switched away cannot touch the next gateway', async (t) => {
+  const { invoke, store, files } = await connectionIpc(t);
+  await invoke('save-connection', { url: REMOTE, token: 'kept' });
+  const remote = store.list().activeProfileId;
+  const local = await invoke('save-profile', { name: 'Local', url: LOCAL });
+  await invoke('switch-profile', local);
+  const [switched, ...saves] = await Promise.allSettled([
+    invoke('switch-profile', remote),
+    invoke('save-connection', { url: REMOTE, token: 'forged' }),
+    invoke('save-connection', { url: REMOTE, token: 'forged', pending: true }),
+    invoke('save-connection', { url: REMOTE, personSession: personSession('e') }),
+  ]);
+  assert.equal(switched.status, 'fulfilled');
+  assert.deepEqual(
+    saves.map(({ status }) => status),
+    ['rejected', 'rejected', 'rejected'],
+  );
+  assert.equal((await invoke('load-connection')).token, 'kept');
+  assert.doesNotMatch(JSON.stringify(await files.saved()), /forged|fsr_/);
+});
+
+test('a session-only login in the first window keeps what another window remembers', async (t) => {
+  const files = await temporaryStore(t);
+  const store = files.open();
+  await store.save({ url: LOCAL, personSession: personSession('d') }, { activate: false, slot: 2 });
+  await store.save({ url: LOCAL, personSession: personSession('a'), rememberMe: false });
+  const [{ id }] = store.list().profiles;
+  assert.deepEqual(store.get(id).personSession, personSession('a'));
+  assert.doesNotMatch(JSON.stringify(await files.saved()), /person-a/);
+  const reopened = files.open();
+  assert.equal(await reopened.load(), null);
+  assert.deepEqual(reopened.get(id), { url: LOCAL, rememberMe: false });
+  assert.deepEqual(reopened.get(id, 2).personSession, personSession('d'));
+});
