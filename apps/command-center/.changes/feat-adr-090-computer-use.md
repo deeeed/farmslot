@@ -1,0 +1,1 @@
+- Runtime capabilities show whether each Mac's screen can be used, what blocks it and which run holds it, with buttons to install the driver, allow one run and stop computer use at once.

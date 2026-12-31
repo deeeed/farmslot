@@ -86,7 +86,7 @@
     "apps/command-center/ui/src/components/runs/run-pipeline.ts": 621,
     "apps/command-center/ui/src/components/runs/run-utils.ts": 931,
     "apps/command-center/ui/src/components/runs/step-inspector.ts": 783,
-    "apps/command-center/ui/src/components/runtime-capabilities/runtime-capabilities-panel.ts": 811,
+    "apps/command-center/ui/src/components/runtime-capabilities/runtime-capabilities-panel.ts": 658,
     "apps/command-center/ui/src/components/shared/artifact-browser.ts": 946,
     "apps/command-center/ui/src/components/shared/command-palette.ts": 515,
     "apps/command-center/ui/src/components/shared/diff-viewer-modal.ts": 870,
