@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import {
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_RUN_BUNDLE_RETENTION,
   DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
   DEFAULT_RUN_RETENTION_DAYS,
@@ -55,6 +56,7 @@ test('unchanged settled retention settings are read once and policies remain cal
 const defaults = {
   policy: DEFAULT_RUN_BUNDLE_RETENTION,
   runRetentionDays: DEFAULT_RUN_RETENTION_DAYS,
+  archiveRetentionDays: DEFAULT_ARCHIVE_RETENTION_DAYS,
   maxSpoolBytes: DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
 };
 
@@ -109,6 +111,19 @@ test('invalid and unreadable settings never fall back to a previously cached pol
   rmSync(file, { recursive: true });
   writeFileSync(file, JSON.stringify({ runBundleRetention: { maxStoreBytes: 456 } }));
   assert.equal(runBundleRetentionSettings(home).policy.maxStoreBytes, 456);
+});
+
+test('archive expiry is read from the file, and anything but a number of days is refused', (t) => {
+  const { home, file } = fixture(t);
+  const read = (archiveRetentionDays: unknown) => {
+    writeFileSync(file, JSON.stringify({ runBundleRetention: { archiveRetentionDays } }));
+    return runBundleRetentionSettings(home).archiveRetentionDays;
+  };
+  assert.equal(read(30), 30);
+  assert.equal(read(0), 0);
+  assert.equal(read(undefined), 0);
+  for (const invalid of [-1, '30', null, true])
+    assert.throws(() => read(invalid), /Invalid runBundleRetention.archiveRetentionDays/);
 });
 
 test('retention settings keep distinct homes and migrated layouts separate', (t) => {

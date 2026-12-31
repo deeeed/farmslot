@@ -17,7 +17,10 @@ import {
   type RunBundleStore,
 } from '@farmslot/run-bundle';
 
+import { resolveFamilyIdentity } from '../../family-observability/context.js';
 import { runBundleStoreFor } from '../../run-completion/retained-artifacts.js';
+import { runArchiveRoot } from '../../runs/storage-archive.js';
+import { markArchivedRunDeleted } from '../../runs/storage-archive-purge.js';
 import { deleteRun as storeDeleteRun, getRun } from '../../runs/store.js';
 
 import {
@@ -34,7 +37,17 @@ async function deleteRunEvict(runId: string): Promise<boolean> {
   const current = getRun(runId);
   if (current && isTerminalRunStatus(current.status) && !isCompletionPrerequisiteFailure(current))
     await cleanupReviewWorkspaceBeforeEviction(runId);
-  return storeDeleteRun(runId);
+  const deleted = await storeDeleteRun(runId);
+  // The run is gone either way; without the note its archive is only kept longer.
+  if (deleted && current)
+    await markArchivedRunDeleted(
+      runArchiveRoot(),
+      runId,
+      resolveFamilyIdentity(current).familyId,
+    ).catch((error: Error) =>
+      console.warn(`[run] archive of deleted run ${runId} not marked: ${error.message}`),
+    );
+  return deleted;
 }
 
 /** The bundles a run references, read before its record goes. */

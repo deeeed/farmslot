@@ -40,9 +40,23 @@ export interface RunBulkDeleteResult {
 
 export interface RunCleanupParams {
   dryRun?: boolean;
+  /** Dry run only: preview archive expiry at this age, whatever the configured setting. */
+  archiveRetentionDays?: number;
+}
+
+/** Archived run storage past `runBundleRetention.archiveRetentionDays`, removed or proposed by dry-run. */
+export interface RunArchivePurge {
+  /** One row per archive directory: a run id, or `slot-scaffolding-<slot>`. */
+  purged: { key: string; entries: number; bytes: number }[];
+  /** Why other expired archives stay, counted per reason. */
+  held: Record<string, number>;
+  failed: string[];
+  /** Why nothing was looked at. */
+  skipped?: string;
 }
 
 export interface RunCleanupResult {
+  archivePurge?: RunArchivePurge;
   /** Retired execution caches removed, or proposed by dry-run. Retained evidence is preserved. */
   cacheDirsRemoved?: string[];
   taskDirsRemoved: string[];

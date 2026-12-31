@@ -31,6 +31,8 @@ writeFileSync(
 await import('../../runtime/mock-pty.test-support.js');
 const { archiveRun, createRun, deleteRun, getRun, persistRunNow, runsDirectory, updateRun } =
   await import('../../runs/store.js');
+const { runArchiveRoot, storageArchiveManifest } = await import('../../runs/storage-archive.js');
+const { readRunDeletion } = await import('../../runs/storage-archive-purge.js');
 const { runBundleHome } = await import('../../run-completion/retained-artifacts.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } =
   await import('../../security/auth.js');
@@ -121,6 +123,15 @@ async function retain(run: Run, body: string): Promise<string> {
   });
   return path.join(store.root, 'sha256', ref.bundleDigest);
 }
+
+test('deleting a run whose storage is archived leaves a note naming its family', async (t) => {
+  const run = await endedRun(t, { familyId: 'note-family' });
+  const file = storageArchiveManifest(runArchiveRoot(), run.id);
+  await mkdir(path.dirname(file), { recursive: true });
+  const deleted = await cli('--json', 'run', 'delete', run.id, '--yes');
+  assert.equal(deleted.code, 0, deleted.stdout);
+  assert.equal(readRunDeletion(runArchiveRoot(), run.id)?.familyId, 'note-family');
+});
 
 test('run delete previews, refuses without --yes, then deletes the run and its bundle', async (t) => {
   const run = await endedRun(t, { status: 'failed' });

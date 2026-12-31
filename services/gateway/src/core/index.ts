@@ -104,6 +104,7 @@ export {
   ownsRunTaskWrite,
   readSlotField,
   readSlotRow,
+  readSlotRunIds,
   resetSlot,
   resetSlotIf,
   rewriteStatusFile,

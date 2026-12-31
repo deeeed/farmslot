@@ -16,7 +16,7 @@ export function runArchiveRoot(): string {
   return currentFarmPaths('gateway').data.runArchive;
 }
 
-interface ArchivedStorageEntry {
+export interface ArchivedStorageEntry {
   source: string;
   staged: string;
   destination: string;
@@ -24,7 +24,8 @@ interface ArchivedStorageEntry {
   completedAt?: string;
   verifiedCopy?: Record<string, string>;
   partial?: string;
-  state?: 'planned' | 'staged' | 'archived';
+  state?: 'planned' | 'staged' | 'archived' | 'purged';
+  purgedAt?: string;
 }
 
 interface StorageDeletionEntry {
@@ -63,7 +64,7 @@ export type StorageArchiveEntry =
   | DeletedStorageEntry
   | KeptStorageEntry;
 
-function isArchiveEntry(entry: StorageArchiveEntry): entry is ArchivedStorageEntry {
+export function isArchiveEntry(entry: StorageArchiveEntry): entry is ArchivedStorageEntry {
   return entry.state !== 'deleting' && entry.state !== 'deleted' && entry.state !== 'kept';
 }
 
@@ -80,15 +81,15 @@ export interface StorageDeletion {
   root: string;
 }
 
-interface StorageArchiveManifest {
+export interface StorageArchiveManifest {
   runId: string;
   entries: StorageArchiveEntry[];
 }
 
 const manifestWrites = new Map<string, Promise<void>>();
-const archiveFinishes = new Map<string, Promise<void>>();
+export const archiveFinishes = new Map<string, Promise<void>>();
 
-function serializeArchiveOperation(
+export function serializeArchiveOperation(
   queue: Map<string, Promise<void>>,
   key: string,
   operation: () => Promise<void>,
@@ -127,14 +128,14 @@ export function storageArchiveManifest(root: string, runId: string): string {
   return path.join(root, runId, 'manifest.json');
 }
 
-async function saveManifest(file: string, manifest: StorageArchiveManifest): Promise<void> {
+export async function saveManifest(file: string, manifest: StorageArchiveManifest): Promise<void> {
   await serializeArchiveOperation(manifestWrites, file, async () => {
     const prior: StorageArchiveManifest = existsSync(file)
       ? JSON.parse(await readFile(file, 'utf8'))
       : { runId: manifest.runId, entries: [] };
     const key = manifestKey;
     const entries = new Map(prior.entries.map((entry) => [key(entry), entry]));
-    const phases = { planned: 0, staged: 1, archived: 2 };
+    const phases = { planned: 0, staged: 1, archived: 2, purged: 3 };
     for (const entry of manifest.entries) {
       const old = entries.get(key(entry));
       if (!isArchiveEntry(entry)) {

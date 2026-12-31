@@ -421,7 +421,7 @@ that lists entries and GB per store.
 
 ## Amendment 3: 2026-10-29 permanent run history and movable storage
 
-**Status:** Accepted by Arthur, 2026-11-09 (proposed 2026-10-29), with Amendment 6. Supersedes Amendment 2's deletion policy.
+**Status:** Accepted by Arthur, 2026-11-09 (proposed 2026-10-29), with Amendment 6. Supersedes Amendment 2's deletion policy. [Amendment 13](039-amendment-13-archive-expiry.md), Accepted by Arthur, 2027-01-01, lets an operator give archived storage an expiry.
 
 Retention never deletes run records. Active and archived JSON records remain in
 place and visible in Command Center forever. The existing settled/48-hour,

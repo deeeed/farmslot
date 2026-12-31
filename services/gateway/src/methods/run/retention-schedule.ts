@@ -23,6 +23,7 @@ import { DAY_MS, retentionStoreAction, type RunRetentionPlan } from '../../runs/
 import { assertArchiveRoot, runArchiveRoot } from '../../runs/storage-archive.js';
 import { getAllRunsWithArchived, runsDirectory } from '../../runs/store.js';
 
+import { archivePurgePass } from './archive-purge.js';
 import { RUN_RETENTION_DEPS, runRetentionPass } from './retention.js';
 
 type Emit = (event: string, payload: unknown) => void;
@@ -103,10 +104,13 @@ export function formatRunRetention(plan: RunRetentionPlan): string {
   return `${plan.runs.length} run(s): ${stores}`;
 }
 
-/** One hourly turn: the run pass, then the stores no run owns, whatever it did. */
+/** One hourly turn: the run pass, then the stores no run owns and the archive, whatever it did. */
 export async function retentionTurn(
   runPass: () => Promise<void>,
-  sharedPass: () => Promise<unknown> = () => sharedStoreRetentionPass(),
+  sharedPass: () => Promise<unknown> = async () => {
+    await sharedStoreRetentionPass();
+    await archivePurgePass();
+  },
 ): Promise<void> {
   try {
     await runPass();

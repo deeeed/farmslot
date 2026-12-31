@@ -148,13 +148,15 @@ legacy layout. A bundle-store migration rewrites the same file.
     "maxStoreBytes": 25769803776,
     "metadataReserveBytes": 536870912,
     "mediaRetentionDays": 30,
-    "runRetentionDays": 7
+    "runRetentionDays": 7,
+    "archiveRetentionDays": 0
   }
 }
 ```
 
 This example explicitly sets a 24 GiB store budget; the default remains 20 GiB.
-`runRetentionDays` sets the settled-run retention age (see below).
+`runRetentionDays` sets the settled-run retention age and `archiveRetentionDays`
+how long archived storage is kept (see below).
 Inventory existing gateway acquisition trees before rollout and set the deployment
 budget against their full physical size and available disk headroom. Historical
 copies remain charged, including preserved unique media of deleted runs. Do not
@@ -282,7 +284,8 @@ follow the age rule again. A follow-up dispatched later than that reads the bund
 every family member with a live run record: the root, the parent and the others.
 Members whose record was archived are skipped. If any live member's storage is
 archived, writing its task fails and dispatch is refused until the storage of every
-such member is restored from its archive manifest (below).
+such member is restored from its archive manifest (below). Storage purged by
+[archive expiry](#archive-expiry) cannot be restored, so that dispatch stays refused.
 
 Eligible task directories, task pins, session archives, local review workspaces,
 local native sessions and run bundles MUST move to `FARMSLOT_RUN_ARCHIVE_ROOT`.
@@ -304,6 +307,50 @@ MUST be archived intact, including its restoration metadata, never purged.
 Gateway startup and capture MUST NOT invoke destructive bundle/media GC. Capacity
 admission retains its current budget checks. Another node's storage and slot
 checkouts remain outside this pass. Automated restore is not part of this change.
+
+### Archive expiry
+
+[ADR-039 Amendment 13](../adr/039-amendment-13-archive-expiry.md).
+`runBundleRetention.archiveRetentionDays` defaults to `0`, which keeps archives forever. A
+positive number turns expiry on; 30 is the recommended value. A negative or non-numeric value
+makes every reader of the settings file refuse.
+
+When on, each hourly turn MUST delete, after the run pass, run storage and orphan slot
+scaffolding archived longer ago than that. `run.cleanup` runs the same purge. Its dry run
+changes nothing and lists what would go (`archivePurge.purged`, with bytes) and why the rest
+stays (`archivePurge.held`). Naming an age previews expiry before turning it on:
+
+```sh
+farmslot rpc run.cleanup '{"dryRun":true,"archiveRetentionDays":30}'
+```
+
+Without `archiveRetentionDays` the dry run uses the configured value. A real cleanup refuses
+the parameter.
+
+The deletion is permanent. An expired archive MUST stay while:
+
+- its run is held by the rules above: unsettled, `keep` tag, open or unknown PR, read
+  by an unsettled run, or named by any slot row as its owner, reserved successor or
+  unfinished teardown, whichever slot the run records. This is decided under the
+  admission locks, in one step with taking the storage out of the archive, and slot rows
+  are read once more afterwards: a run that took a slot meanwhile gets its storage back;
+- another run held by those rules references the same storage, directly or through a link;
+- slot ownership cannot be read. If that happens after the storage was taken out, it MUST go
+  back at once; or
+- the run store has no record of its run, unless `run.delete` removed that run and left
+  a `run-deleted` note beside the manifest.
+
+The manifest MUST stay, with each purged entry marked `purged` and `purgedAt`. Paths are
+built from the archive root in use, never from a recorded destination. A run's own archive
+includes the usage and availability records of its bundles, and they expire with it. Archives
+keyed by something other than a run or slot (`run-bundle-media`, `bundle-records-<UTC hour>`,
+housekeeping and native journals) MUST NOT be touched. Sandbox gateways and isolated test run
+stores never purge.
+
+Storage taken out but not yet deleted sits beside the manifest as `.purging-<generation>`. If a
+gateway stops there, the next purge deletes it when the manifest says `purged`; otherwise it
+puts the storage back and decides again, and a dry run lists it. With expiry turned off, no
+purge runs and it stays as it is.
 
 ### Deleting a run
 

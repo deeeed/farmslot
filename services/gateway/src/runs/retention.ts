@@ -177,6 +177,26 @@ function removablePath(kind: OwnedPathKind, file: string, roots: RunRetentionRoo
   return true;
 }
 
+/** What identifies one stored path or bundle in every root it has lived in; `real` follows links. */
+export const storageIdentity = (
+  store: string,
+  source: string,
+  real: (file: string) => string,
+): string =>
+  store === 'run-bundles' || store === 'bundle-records'
+    ? `bundle:${path.basename(source, '.json')}`
+    : real(source);
+
+/** Every storage identity a run record names. */
+export const runStorageIdentities = (
+  run: Run,
+  roots: RunRetentionRoots,
+  real: (file: string) => string,
+): string[] =>
+  OWNED_PATH_KINDS.flatMap((kind) =>
+    runPaths(kind, run, roots).map((file) => storageIdentity(kind, file, real)),
+  );
+
 type RunOwnedPaths = Omit<RunRetentionPaths, 'task-pins'>;
 
 /**
