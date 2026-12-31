@@ -1327,7 +1327,6 @@ export class MediaLightbox extends MediaLightboxState {
                         @pointercancel=${(e: PointerEvent) => this._onPointerUp(e)}
                       />
                     </div>
-                    ${renderScreenshotBar(lightboxScreenshotCaption(item, this.captions))}
                   </div>`
                 : fileType === 'video'
                   ? html`
@@ -1404,6 +1403,7 @@ export class MediaLightbox extends MediaLightboxState {
                                 >
                               </div>`}
           </div>
+          ${renderScreenshotBar(lightboxScreenshotCaption(item, this.captions))}
           ${hasMultiple
             ? renderLightboxFilmstrip(this.items, visible, selectedIdx, this.captions, (index) =>
                 this.dispatchEvent(new CustomEvent('lightbox-navigate', { detail: { index } })),

@@ -24,11 +24,15 @@ const STATE = `const top=e=>e?Math.round(e.getBoundingClientRect().top):null;
     lightbox:all.filter(e=>shown(e)&&(e.naturalWidth>0||e.videoWidth>0)&&e.closest('.ml-stage')&&/^(IMG|VIDEO)$/.test(e.tagName)).map(e=>e.tagName),
     bars:ids('screenshot-bar').map(e=>({text:e.innerText.replace(/\\s+/g,' ').trim(),
       clear:all.filter(i=>shown(i)&&i.closest('.ml-stage,.ml-cmp-stage')&&i.tagName==='IMG')
-        .every(i=>i.closest('.ml-stage,.ml-cmp-stage').getBoundingClientRect().bottom<=e.getBoundingClientRect().top+1),
-      visible:e.getBoundingClientRect().bottom<=innerHeight&&e.getBoundingClientRect().right<=innerWidth+1})),
+        .every(i=>Math.min(...['.ml-stage,.ml-cmp-stage','.ml-body'].map(c=>i.closest(c).getBoundingClientRect().bottom))
+          <=e.getBoundingClientRect().top+1),
+      visible:e.getBoundingClientRect().bottom<=innerHeight&&e.getBoundingClientRect().right<=innerWidth+1&&
+        [1,-1].every(d=>{const b=e.getBoundingClientRect();
+          return !hit(b.left+b.width/2,d>0?b.top+3:b.bottom-3,e)})})),
     compared:all.filter(e=>shown(e)&&e.closest('.ws-ac-media')&&e.dataset.testid==='screenshot-caption')
       .map(e=>({ac:e.closest('[data-ac]')?.dataset.ac,text:e.innerText.replace(/\\s+/g,' ').trim()})),
-    stills:all.filter(e=>shown(e)&&e.matches('.still.captioned')).map(e=>e.innerText.replace(/\\s+/g,' ').trim()),
+    stills:all.filter(e=>shown(e)&&e.matches('.still.captioned')&&e.querySelector('img').naturalWidth>0)
+      .map(e=>e.innerText.replace(/\\s+/g,' ').trim()),
     film:all.filter(e=>shown(e)&&e.matches('.ml-film-item')).map(e=>e.title),
     review:text(id('evidence-review-criterion'))};`;
 
@@ -115,7 +119,10 @@ async function prove({ page, drive, runs }) {
   );
   await shot('pair-review');
   await open({ page }, `${address}?review=AC-2`);
-  const reviewed = await reach((s) => s.stills.length > 0, 'the titled stills of the criterion');
+  const reviewed = await reach(
+    (s) => s.stills.length > 0 && s.lightbox.length > 0,
+    'the titled stills of the criterion',
+  );
   assert.match(reviewed.stills[0], /^Enter a valid amount ✓ Step 8\/12 · 1\.2 s · shot-5$/);
   await shot('criterion-stills');
   log('viewers');
