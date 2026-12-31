@@ -254,6 +254,21 @@ test('a pane too short for the footer still says why a dictation failed', async 
   assert.doesNotMatch(screenText(handle), /No audio recorder/u);
 });
 
+test('a refusal cannot send escape sequences to the terminal, at any pane height', async (t) => {
+  const { gatewayUrl } = await speechServer(t, (res) =>
+    sendRefusal(res, 503, 'Voice is \x1b]0;hijacked\x07away.'),
+  );
+  for (const rows of [12, 24]) {
+    const { handle, terminal } = openChat(t, gatewayUrl, [testRecorder(t).command], { rows });
+    terminal.send(ALT_V);
+    await waitForScreen(handle, /● REC 0:0[1-9]/u, 200);
+    terminal.send(ENTER);
+    await waitForScreen(handle, /Voice is .*away/u, 200);
+    await until(() => terminal.writes.join('').includes('away'), 'the terminal write');
+    assert.equal(terminal.writes.join('').includes('\x1b]0;'), false, `${rows} rows`);
+  }
+});
+
 test('Alt+V starts nothing while an overlay or the picker owns the keys', async (t) => {
   const { gatewayUrl } = await speechServer(t, (res) => sendTranscript(res, 'x'));
   const source = testRecorder(t);

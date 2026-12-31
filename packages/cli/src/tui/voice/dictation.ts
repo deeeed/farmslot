@@ -138,8 +138,9 @@ export class VoiceDictation implements Component {
 
   private fail(problem: string): void {
     this.cancel();
-    this.problem = problem;
-    this.host.notify(problem);
+    // It may quote the gateway or a recorder's stderr.
+    this.problem = sanitizeTerminalText(problem);
+    this.host.notify(this.problem);
   }
 
   private stop(dictation: Dictation): void {
