@@ -174,15 +174,11 @@ async function linkInteractiveDevPrAndStartCiWatch(
   bumpRunGeneration(run.id);
   const { persistRunPrNumber } = await import('../../integrations/pr-linkage.js');
   await persistRunPrNumber(run.id, pr.number);
-  const engineState = appendInteractiveDevAction(run.id, params, run);
   updateRun(run.id, {
     devInteractiveProfile: 'reviewed',
     engineState: {
-      ...engineState,
-      interactiveDev: {
-        ...engineState?.interactiveDev,
-        profile: 'reviewed',
-      },
+      ...run.engineState,
+      interactiveDev: { ...run.engineState?.interactiveDev, profile: 'reviewed' },
     },
   });
   const reason =
@@ -203,9 +199,13 @@ async function linkInteractiveDevPrAndStartCiWatch(
     { runId: run.id, stepName: 'complete', triggeredBy: 'operator' },
     emit,
   );
+  // Recorded once the pipeline runs again, so a failed resume does not read as done.
+  const resumed = updateRun(run.id, {
+    engineState: appendInteractiveDevAction(run.id, params, getRun(run.id) ?? replay.run),
+  });
   return {
     ok: true,
-    run: replay.run,
+    run: resumed,
     prNumber: pr.number,
     reason: 'pipeline resumed; the publication gate must be approved before CI watch starts',
   };

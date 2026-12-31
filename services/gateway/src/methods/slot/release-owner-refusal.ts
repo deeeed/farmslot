@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
+import { isCheckoutFenced } from '../../run-lifecycle/lead-close-fence.js';
 import { runAsRecorded } from '../../runs/store.js';
 
 import type { SlotReleaseOptions } from './release.js';
@@ -28,6 +29,8 @@ export function releaseOwnerRefusal(
   options?: SlotReleaseOptions,
 ): string | null {
   const owner = runId(slot?.current_run_id);
+  if (owner && isCheckoutFenced(owner))
+    return `Slot ${params.slotId} is being settled by the close of run ${owner}; release it once that is done`;
   // Refused before anything is stopped: the engine's own send-back still owns this hold, and its
   // Close is refused until the engine hands it to a person (ADR-065 Amendment 15).
   const named = owner ?? runId(slot?.cleanup_run_id);

@@ -97,7 +97,17 @@ async function turn() {
   running = false;
   send({ type: 'result', subtype: 'success', is_error: false, result: answer });
 }
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
+// `.agent/late` holds what this worker still writes while it is being stopped.
+const stop = () => {
+  if (fs.existsSync('.agent/late')) fs.renameSync('.agent/late', 'late.txt');
+  process.exit(0);
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+
+const input = readline.createInterface({ input: process.stdin });
+input.on('close', stop);
+input.on('line', (line) => {
   const message = JSON.parse(line);
   if (message.type === 'control_request') {
     send({

@@ -47,7 +47,9 @@ test('a steer counts once per command and keeps the worker turn', () => {
   assert.equal(steered.waitingOn, 'worker');
   assert.equal(steered.lastSpeaker?.label, 'Arthur');
   assert.equal(afterSteer(steered, 'c1'), steered);
-  assert.equal(afterSteer(steered, 'c2').steerCount, 2);
+  const second = afterSteer(steered, 'c2');
+  assert.equal(second.steerCount, 2);
+  assert.equal(afterSteer(second, 'c1'), second, 'an older steer sent again');
 });
 
 const running = (turn: string) => ({ state: 'running', lastTurnStartedAt: turn });
@@ -64,6 +66,8 @@ test('turns that queued input runs back to back are all counted', () => {
   assert.equal(observe(...both).turnCount, 2);
   // No read has to land between the two turns.
   assert.equal(observe(running('t1'), running('t2'), idle('t2')).turnCount, 2);
+  // Nor to land on a turn at all: the host counts them.
+  assert.equal(observe(running('t1'), { ...idle('t3'), turnCount: 3 }).turnCount, 3);
   const queued = observe(running('t1'), { ...idle('t1'), queuedCount: 1 });
   assert.equal(queued.waitingOn, 'worker');
 });

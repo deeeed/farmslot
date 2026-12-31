@@ -13,10 +13,13 @@ export interface ObservedWorker {
   state: string;
   queuedCount?: number;
   lastTurnStartedAt?: string;
+  /** Turns the host has seen complete. Absent from older hosts. */
+  turnCount?: number;
 }
 
 /** Input its host has taken starts a turn, or shows as queued, well within this. */
 const INPUT_TTL_MS = 2 * 60_000;
+const REMEMBERED_STEERS = 100;
 export const LEAD_REMINDER_MS = 4 * 60 * 60_000;
 
 function waitingOn(state: State, next: RunWaitingOn, now: number): State {
@@ -50,8 +53,13 @@ export function afterLeadInput(
 }
 
 export function afterSteer(state: State, commandId: string): State {
-  if (state.lastSteerId === commandId) return state;
-  return { ...state, lastSteerId: commandId, steerCount: (state.steerCount ?? 0) + 1 };
+  const { steerIds = [], steerCount = 0 } = state;
+  if (steerIds.includes(commandId)) return state;
+  return {
+    ...state,
+    steerIds: [...steerIds, commandId].slice(-REMEMBERED_STEERS),
+    steerCount: steerCount + 1,
+  };
 }
 
 /** Counts the turns that ended by this observation: the one seen running, and the last one. */
@@ -84,7 +92,10 @@ export function afterWorkerObservation(
   // A turn is named by when it started, so an older name is an answer that arrived late.
   const turn = worker.lastTurnStartedAt;
   if (turn && turn < (state.openTurnId ?? state.lastTurnId ?? '')) return state;
-  const next = countEndedTurns(state, turn, running);
+  const seen = countEndedTurns(state, turn, running);
+  // Short turns can start and end between two reads; the host counted those too.
+  const missed = (worker.turnCount ?? 0) > (seen.turnCount ?? 0);
+  const next = missed ? { ...seen, turnCount: worker.turnCount } : seen;
   if (pendingRequests > 0) return waitingOn(next, 'lead', now);
   // Queued input starts the next turn at once.
   if (running || worker.queuedCount) return waitingOn(next, 'worker', now);

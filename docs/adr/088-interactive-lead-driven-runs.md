@@ -299,11 +299,12 @@ Arthur answered the four open questions on 2026-12-31.
 - A lead-driven worker gets a two-line checklist. The operator checklist stops at human gates and records a CI check, neither of which a lead asks for.
 - A lead-driven run reports its own turn, steer and lead-wait counts. The 25 minute stall timer stops while the run waits on the lead.
 - `run close --pr` leaves the checkout on its branch until CI watch ends, so it refuses to discard unpushed commits.
-- `run close` records its decision before it touches the checkout. If the gateway stops halfway, running it again without flags finishes the recorded close. It refuses other flags, and it refuses if the checkout has changed since. Until then a restarted gateway leaves the run alone, because its engine would take the stopped worker for a finished one and free the checkout.
-- Files that appear while the worker stops are kept, because nobody decided about them. A file staged and then changed again gets a second patch, `staged.patch`.
-- The slot can go to another run while a close is stopped. Every checkout change first confirms that this run still holds the slot and that HEAD has not moved.
+- `run close` records its decision before it touches the checkout. If the gateway stops halfway, running it again without flags finishes the recorded close. It refuses other flags, and it refuses if the checkout holds anything the recorded choice did not cover. The saved patches are never written twice. Until then a restarted gateway leaves the run alone, because its engine would take the stopped worker for a finished one and free the checkout.
+- If the files or commits change while the worker stops, the close keeps everything, even with `--discard`, because nobody decided about that work. A file staged and then changed again gets a second patch, `staged.patch`.
+- The slot can go to another run while a close is stopped. A close first confirms that its run still holds the slot and that the files are the ones it read. While it changes them, a forced `slot.release` is refused.
+- `--pr` is resolved to one PR before the worker stops. The close counts as done only once the pipeline runs again.
 - `chat send --run` refuses `--wait`. The lead already gets a message when the turn ends.
-- `scripts/runner-validation/gateway/lead-driven-run.mts` proves the whole loop on an isolated gateway, with real Git repositories and a scripted worker. It kills the gateway at three points of one close and finishes the close after the last restart. It does not cover `run close --pr`, which needs GitHub.
+- `scripts/runner-validation/gateway/lead-driven-run.mts` proves the whole loop on an isolated gateway, with real Git repositories and a scripted worker. It kills the gateway at three points of one close, makes one attempt fail halfway through dropping the files, and finishes the close after the last restart. It does not cover `run close --pr`, which needs GitHub.
 
 Measured with that script on an idle Mac mini (2026-12-31):
 

@@ -72,8 +72,8 @@ export interface LeadDrivenRunState {
   lastTurnId?: string;
   /** Start of the turn last seen running. */
   openTurnId?: string;
-  /** Command of the steer last counted. */
-  lastSteerId?: string;
+  /** Commands of the latest counted steers, so a repeated one counts once. */
+  steerIds?: string[];
   /** Who sent the worker its last message. */
   lastSpeaker?: { label: string; at: string; sessionId?: string };
   /** The one reminder sent for the current wait. */
@@ -86,6 +86,9 @@ export interface LeadDrivenRunState {
     closedAt?: string;
     /** The checkout is as the close wants it; only the run itself is left to end. */
     checkoutSettled?: true;
+    /** Git trees of the files and the index the choice was made about. */
+    workTree?: string;
+    indexTree?: string;
   };
 }
 

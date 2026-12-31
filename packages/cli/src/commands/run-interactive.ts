@@ -144,6 +144,7 @@ function closeLines({ close, run }: Extract<RunCloseResult, { ok: true }>): stri
       : []),
     ...(close.discardedSha ? [yellow(`Discarded unpushed work at ${close.discardedSha}`)] : []),
     ...(close.patchPath ? [`Uncommitted files saved in ${close.patchPath}`] : []),
+    ...(close.stagedPatchPath ? [`Staged versions saved in ${close.stagedPatchPath}`] : []),
   ];
 }
 

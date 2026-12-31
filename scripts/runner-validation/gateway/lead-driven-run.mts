@@ -38,7 +38,11 @@ import {
   writeLeadDrivenFixture,
 } from '../lib/lead-driven-fixture.mjs';
 
-import { crashGateway, proveInterruptedClose } from '../lib/lead-driven-interrupted-close.mjs';
+import {
+  proveInterruptedClose,
+  proveLateWorkKept,
+  proveStagedOnlyKeep,
+} from '../lib/lead-driven-interrupted-close.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const args = process.argv.slice(2);
@@ -74,7 +78,7 @@ const cleanup = cleanupOnExit(async () => {
   reaper.done();
 });
 
-const slots = ['lead-1', 'lead-2', 'lead-3', 'lead-4', 'auto-1'];
+const slots = ['lead-1', 'lead-2', 'lead-3', 'lead-4', 'lead-5', 'auto-1'];
 const repoOf = (slot: string) => checkoutOf(fixture, slot);
 const remote = path.join(fixture, 'remote.git');
 
@@ -200,9 +204,6 @@ try {
     totalMs: Date.parse(dispatch.completedAt!) - Date.parse(dispatch.startedAt!),
     ...timings,
   };
-  proven.steps = started.steps
-    .filter((step) => step.completedAt && step.startedAt)
-    .map((step) => [step.name, Date.parse(step.completedAt!) - Date.parse(step.startedAt!)]);
   assert.equal(state(started)?.leadSession?.sessionId, lead.id);
 
   // 2. The worker knows its run, and nobody can claim another through --env.
@@ -396,12 +397,15 @@ try {
   if (hold) await holdForBrowser({ ...browser, runId: first.id, phase: 'closed' });
 
   // The second run pushes one commit and leaves one behind; discard never touches the remote.
-  turns = 1;
+  const begin = async (slot: string, task: string) => {
+    turns = 1;
+    return waitsOnLead((await create(slot, task)).id, 1);
+  };
   // The last install in this checkout ran on another lockfile; prepare says so and installs nothing.
   await mkdir(path.join(repoOf('lead-2'), '.agent'), { recursive: true });
   await writeFile(path.join(repoOf('lead-2'), '.agent', 'deps.lock-hash'), 'older\n');
-  const second = await create('lead-2', 'Throw this away');
-  await json(path.join(evidence, 'second.json'), await waitsOnLead(second.id, 1));
+  const second = await begin('lead-2', 'Throw this away');
+  await json(path.join(evidence, 'second.json'), second);
   const commit = 'git -c user.name=W -c user.email=w@example.invalid commit -qam';
   await ask(
     second.id,
@@ -429,9 +433,7 @@ try {
 
   // A finished worker (`mark complete`) is held for the lead without the project's proof files,
   // still takes messages, and pushed work closes without a flag.
-  turns = 1;
-  const third = await create('lead-3', 'Push it');
-  await waitsOnLead(third.id, 1);
+  const third = await begin('lead-3', 'Push it');
   await ask(
     third.id,
     `git checkout -q -b feat/pushed && echo done > app.txt && ${commit} done && git push -q -u origin feat/pushed`,
@@ -462,18 +464,21 @@ try {
   await idle('lead-3');
   proven.cleanClose = clean;
 
-  turns = 1;
-  const fourth = await create('lead-4', 'Survive a crash');
-  await waitsOnLead(fourth.id, 1);
+  const closeRun = async (runId: string, ...flags: string[]) =>
+    closed(await must(['run', 'close', runId, ...flags], asLead));
+  const oddWork = { begin, ask, getRun, close: closeRun };
+  proven.stagedOnly = await proveStagedOnlyKeep(oddWork, 'lead-5');
+  await idle('lead-5');
+  proven.lateWork = await proveLateWorkKept(oddWork, 'lead-5');
+
+  const fourth = await begin('lead-4', 'Survive a crash');
   proven.interruptedClose = await proveInterruptedClose({
     run: fourth,
     repo: repoOf('lead-4'),
     gatewayLog: path.join(evidence, 'gateway.log'),
-    ask: (command) => ask(fourth.id, command),
-    getRun: async () =>
-      (await parts.connection!.call<{ run: Run }>('run.get', { runId: fourth.id })).run,
+    parts,
+    ask,
     close: (...flags) => cli(['run', 'close', fourth.id, ...flags], asLead),
-    crash: () => crashGateway(parts),
     restart: () => startIsolatedStack({ ...stackOptions, resume: stack }, parts),
   });
 

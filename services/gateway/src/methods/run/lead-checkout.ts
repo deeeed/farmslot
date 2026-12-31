@@ -14,6 +14,7 @@ import {
   loadSlotVars,
   type ProjectVars,
   readSlotRow,
+  SLOT_PHASE_RELEASING,
   type SlotVars,
 } from '../../core/index.js';
 import { GatewayMethodError } from '../../core/method-error.js';
@@ -31,6 +32,10 @@ export interface LeadCheckout extends RunUnsavedWork {
   headSha: string;
   /** The slot assignment this was read under. */
   slotEpoch: number;
+  /** Git trees of the commit, of the files as they are, and of what is staged. */
+  headTree: string;
+  workTree: string;
+  indexTree: string;
   /** A file is staged and changed again since, so one patch cannot hold both versions. */
   restaged: boolean;
   /** The branch that holds the run's work. Absent on a detached HEAD or an idle branch. */
@@ -38,6 +43,13 @@ export interface LeadCheckout extends RunUnsavedWork {
 }
 
 const LISTED_COMMITS = 50;
+
+/** Stores every file, new ones included, as a tree. The real index stays as it was. */
+const WORK_TREE =
+  'index=$(mktemp) && cp "$(git rev-parse --git-path index)" "$index" && ' +
+  'GIT_INDEX_FILE="$index" git add -A && GIT_INDEX_FILE="$index" git write-tree; rm -f "$index"';
+/** An index with merge conflicts has no tree; its listing still identifies it. */
+const INDEX_TREE = 'git write-tree 2>/dev/null || git ls-files -s | git hash-object --stdin';
 
 async function git(checkout: Pick<LeadCheckout, 'vars'>, script: string, timeout = 30_000) {
   const { vars } = checkout;
@@ -74,6 +86,7 @@ async function heldSlotEpoch(run: Run): Promise<number> {
   if (
     row?.current_run_id !== run.id ||
     row.handoff_run_id ||
+    row.phase === SLOT_PHASE_RELEASING ||
     (row.cleanup_run_id && row.cleanup_run_id !== run.id)
   )
     throw new GatewayMethodError('INVALID_STATE', `${run.slotId} no longer belongs to this run`);
@@ -96,11 +109,16 @@ export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
   const [read, linked] = await Promise.all([
     git(
       { vars },
-      `git rev-parse HEAD && { git symbolic-ref --short -q HEAD || echo; } && git status --porcelain=v1 -z --untracked-files=all`,
+      `git rev-parse HEAD && { git symbolic-ref --short -q HEAD || echo; } && git rev-parse 'HEAD^{tree}' && ` +
+        `echo "$(${WORK_TREE})" && echo "$(${INDEX_TREE})" && git status --porcelain=v1 -z --untracked-files=all`,
+      120_000,
     ),
     detectLinkedWorktree(vars),
   ]);
-  const [headSha = '', branch = '', ...rest] = read.split('\n');
+  const [headSha = '', branch = '', headTree = '', workTree = '', indexTree = '', ...rest] =
+    read.split('\n');
+  if (![headTree, workTree, indexTree].every((tree) => /^[0-9a-f]{40,64}$/.test(tree)))
+    throw new Error(`Could not read the files of ${vars.slotId}`);
   const tracking = resolveSlotTrackingBranchFromProject(project.projectJson, vars, project, linked);
   const commits = await git(
     { vars },
@@ -111,6 +129,9 @@ export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
     project,
     defaultBranch,
     headSha,
+    headTree,
+    workTree,
+    indexTree,
     slotEpoch,
     restaged: rest
       .join('\n')
@@ -163,7 +184,49 @@ export async function verifyPublication(
   };
 }
 
-/** Writes the checkout's difference from `base`, new files included. The index stays as it was. */
+/** Whether nothing in the checkout, staged or not, changed between two reads. */
+export function sameWork(a: LeadCheckout, b: LeadCheckout): boolean {
+  return (
+    a.headSha === b.headSha &&
+    a.branch === b.branch &&
+    a.workTree === b.workTree &&
+    a.indexTree === b.indexTree
+  );
+}
+
+/**
+ * Whether an interrupted close may go on here. Every change still in the checkout must be one the
+ * close recorded, or the checkout must already have left for published work.
+ */
+export async function onlyRecordedWork(
+  checkout: LeadCheckout,
+  recorded: { headSha?: string; workTree?: string; indexTree?: string },
+): Promise<boolean> {
+  if (checkout.headSha !== recorded.headSha) {
+    if (checkout.branch || checkout.files.length) return false;
+    const published = `git merge-base --is-ancestor HEAD ${shellQuote(`origin/${checkout.defaultBranch}`)}`;
+    return (await git(checkout, `if ${published}; then echo yes; fi`)).trim() === 'yes';
+  }
+  if (!checkout.files.length) return true;
+  if (!recorded.workTree) return false;
+  if (![recorded.indexTree, checkout.headTree].includes(checkout.indexTree)) return false;
+  const changed = async (from: string) =>
+    (
+      await git(
+        checkout,
+        `git diff --no-renames --name-only -z ${shellQuote(from)} ${shellQuote(checkout.workTree)}`,
+      )
+    )
+      .split('\0')
+      .filter(Boolean);
+  const [left, unrecorded] = await Promise.all([
+    changed(checkout.headTree),
+    changed(recorded.workTree),
+  ]);
+  return !left.some((file) => unrecorded.includes(file));
+}
+
+/** Writes the difference between `base` and the files as they were read, new ones included. */
 export async function writeCheckoutDiff(
   checkout: LeadCheckout,
   base: string,
@@ -171,9 +234,8 @@ export async function writeCheckoutDiff(
 ): Promise<void> {
   await git(
     checkout,
-    `index=$(mktemp) && trap 'rm -f "$index"' EXIT && cp "$(git rev-parse --git-path index)" "$index" && ` +
-      `mkdir -p "$(dirname ${shellQuote(target)})" && GIT_INDEX_FILE="$index" git add -A && ` +
-      `GIT_INDEX_FILE="$index" git diff --cached --binary ${shellQuote(base)} > ${shellQuote(target)}`,
+    `mkdir -p "$(dirname ${shellQuote(target)})" && ` +
+      `git diff --binary ${shellQuote(base)} ${shellQuote(checkout.workTree)} > ${shellQuote(target)}`,
     120_000,
   );
 }
@@ -187,36 +249,32 @@ export async function writeStagedDiff(checkout: LeadCheckout, target: string): P
   );
 }
 
-/** Runs in the same shell as the change: another commit means it is not the checkout we read. */
-const atReadCommit = ({ headSha }: LeadCheckout) =>
-  `{ [ "$(git rev-parse HEAD)" = ${shellQuote(headSha)} ] || { echo 'The checkout moved' >&2; exit 1; }; }`;
-
-/** Puts the checkout back on the commit it holds. Ignored files such as node_modules stay. */
-export async function dropUncommittedFiles(checkout: LeadCheckout): Promise<void> {
-  await git(
-    checkout,
-    `${atReadCommit(checkout)} && git reset -q --hard HEAD && git clean -fdq`,
-    120_000,
-  );
-}
-
-/** Leaves the run's branch for the default branch, then deletes or names the work left behind. */
-export async function leaveRunBranch(
+/**
+ * Drops the uncommitted files, then leaves the run's branch for the default branch and names or
+ * deletes the work left behind. Ignored files such as node_modules stay. Runs in one shell that
+ * first checks the checkout is still the one that was read.
+ */
+export async function settleCheckout(
   checkout: LeadCheckout,
-  options: { keepAs?: string; deleteBranch?: { name: string; headSha: string } },
+  leave: { keepAs?: string; deleteBranch?: { name: string; headSha: string } } | undefined,
 ): Promise<void> {
+  const unchanged =
+    `[ "$(git rev-parse HEAD)" = ${shellQuote(checkout.headSha)} ] && ` +
+    `[ "$(${WORK_TREE})" = ${shellQuote(checkout.workTree)} ] && ` +
+    `[ "$(${INDEX_TREE})" = ${shellQuote(checkout.indexTree)} ]`;
   const steps = [
-    atReadCommit(checkout),
-    ...(options.keepAs
-      ? [`git branch -f ${shellQuote(options.keepAs)} ${shellQuote(checkout.headSha)}`]
-      : []),
-    `git checkout -q --detach ${shellQuote(`origin/${checkout.defaultBranch}`)}`,
-    // Only the commit the close recorded: a repeat finds the branch gone, a moved branch stays.
-    ...(options.deleteBranch
-      ? [
-          `{ [ "$(git rev-parse -q --verify ${shellQuote(`refs/heads/${options.deleteBranch.name}`)})" != ${shellQuote(options.deleteBranch.headSha)} ] || git branch -q -D ${shellQuote(options.deleteBranch.name)}; }`,
-        ]
-      : []),
+    `{ { ${unchanged}; } || { echo 'The checkout changed since it was read' >&2; exit 1; }; }`,
+    ...(checkout.files.length ? ['git reset -q --hard HEAD', 'git clean -fdq'] : []),
   ];
+  if (leave) {
+    const { keepAs, deleteBranch } = leave;
+    if (keepAs) steps.push(`git branch -f ${shellQuote(keepAs)} ${shellQuote(checkout.headSha)}`);
+    steps.push(`git checkout -q --detach ${shellQuote(`origin/${checkout.defaultBranch}`)}`);
+    // Only the commit the close recorded: a repeat finds the branch gone, a moved branch stays.
+    if (deleteBranch)
+      steps.push(
+        `{ [ "$(git rev-parse -q --verify ${shellQuote(`refs/heads/${deleteBranch.name}`)})" != ${shellQuote(deleteBranch.headSha)} ] || git branch -q -D ${shellQuote(deleteBranch.name)}; }`,
+      );
+  }
   await git(checkout, steps.join(' && '), 120_000);
 }
