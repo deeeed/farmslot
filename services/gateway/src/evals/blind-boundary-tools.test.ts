@@ -282,6 +282,10 @@ test('boundary git hides the snapshot history and keeps status, diff and ranges 
     ['log', '-1'],
     ['log', '--all', '--format=%H %s'],
     ['log', '-1', '--format=%H', '-p'],
+    ['log', '-1', '--format=%H', '--pretty'],
+    ['log', '-1', '--format=%H', '--format=medium'],
+    ['log', '--boundary', 'HEAD..HEAD'],
+    ['reflog', 'HEAD..HEAD'],
     ['log', '--', 'a..b'],
     ['log', '../repo/a.txt'],
     ['-C', repo, 'log', '-3'],
@@ -295,6 +299,18 @@ test('boundary git hides the snapshot history and keeps status, diff and ranges 
     assert.match(result.stderr, /Git history is unavailable in this blind eval trial/u);
     assert.equal(result.stdout, '', args.join(' '));
   }
+
+  // A range that does not leave the snapshot out runs with the snapshot excluded.
+  const tree = ok('rev-parse', 'HEAD^{tree}').trim();
+  const other = ok('commit-tree', tree, '-m', 'unrelated').trim();
+  for (const args of [
+    ['log', '-1', '--oneline', 'HEAD', '--not'],
+    ['log', `${other}..HEAD`],
+    ['-C', repo, '-c', 'color.ui=never', 'log', `^${other}`, 'HEAD'],
+    ['log', '--not', '--not', 'HEAD', '--'],
+    ['shortlog', `${other}..HEAD`],
+  ])
+    assert.equal(ok(...args), '', args.join(' '));
 
   // The worker's own edits, and its own commits where a trial makes them.
   writeFileSync(path.join(repo, 'a.txt'), 'two\n');

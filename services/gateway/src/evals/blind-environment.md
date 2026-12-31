@@ -609,11 +609,13 @@ inside the checkout or `$TMPDIR` stays usable. The text-matching limits above ap
 
 The trial's repository is a shallow snapshot, so its history never holds the answer. The `git` in
 `boundary/bin` still refuses `log`, `reflog`, `shortlog` and `whatchanged`, for every runner, with
-`Git history is unavailable in this blind eval trial`. Two forms pass: a range (`<base>..HEAD`,
-`HEAD --not <base>`), which shows only commits after the snapshot, and hash-only output
-(`--format=%H`), which tools use to identify HEAD. `status`, `diff`, `show` and every other command
-reach real Git. A refusal is not recorded as an attempt and does not void the trial. A worker that
-runs Git by its absolute path, or through an alias, is not refused.
+`Git history is unavailable in this blind eval trial`. Two forms pass. Hash-only output
+(`--format=%H`, with no option the wrapper does not know) identifies HEAD for tools. A range
+(`<base>..HEAD`, `HEAD --not <base>`) of any of them but `reflog` runs with every snapshot commit
+excluded, so a range that does not leave the snapshot out shows nothing of it. `status`, `diff`,
+`show` and every other command reach real Git. A refusal is not recorded as an attempt and does
+not void the trial. A worker that runs Git by its absolute path, or through an alias, is not
+refused.
 
 ## Pinned harness
 
