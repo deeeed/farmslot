@@ -47,7 +47,7 @@ export function PlanningField({
   keyboardType,
   editable = true,
   testID,
-  voiceField,
+  voice,
 }: {
   label: string;
   value: string;
@@ -57,8 +57,8 @@ export function PlanningField({
   keyboardType?: 'default' | 'numeric' | 'url';
   editable?: boolean;
   testID?: string;
-  /** Makes a prose field one to dictate into: see `VoiceTextInput`. */
-  voiceField?: string;
+  /** Set for prose, to dictate into it. `field` names it: see `VoiceTextInput`. */
+  voice?: { field: string | undefined };
 }) {
   const input = {
     testID,
@@ -78,11 +78,7 @@ export function PlanningField({
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      {voiceField ? (
-        <VoiceTextInput voiceField={voiceField} {...input} />
-      ) : (
-        <TextInput {...input} />
-      )}
+      {voice ? <VoiceTextInput voiceField={voice.field} {...input} /> : <TextInput {...input} />}
     </View>
   );
 }

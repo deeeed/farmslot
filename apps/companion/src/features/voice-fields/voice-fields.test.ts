@@ -12,10 +12,12 @@ import {
 import {
   deliverFieldClip,
   discardForgottenFieldClips,
+  ForgottenFields,
   unnamedField,
   VOICE_FIELD_CLIP_SCOPE,
 } from './voice-field-clips';
 import { FieldText } from './voice-field-text';
+import { FieldViews } from './voice-field-views';
 
 test('a transcript fills an empty field and is added after typed text', () => {
   assert.equal(new FieldText('').add(' Use the second option. '), 'Use the second option.');
@@ -85,4 +87,40 @@ test('only recordings of forms that dropped their text are deleted', async () =>
     store.getSnapshot().map(({ id }) => id),
     ['gate', 'chat message'],
   );
+});
+
+test('a dropped draft takes its recordings along, also one saved afterwards', async () => {
+  let now = 10_000;
+  const { store } = createTestVoiceClips({ now: () => now });
+  const fields = new ForgottenFields(store, () => now);
+  const spoken = (id: string, field = 'note:skip:AC1') =>
+    store.add({ ...recording(field), id, durationMs: 1_000 });
+  await spoken('transcribed');
+  await spoken('of another criterion', 'note:skip:AC2');
+  fields.forget('note:skip:AC1');
+  // It was still recording when the draft was dropped.
+  now = 10_500;
+  await spoken('saved late');
+  now = 20_000;
+  await spoken('for the next draft');
+  await flush();
+  assert.deepEqual(
+    store.getSnapshot().map(({ id }) => id),
+    ['of another criterion', 'for the next draft'],
+  );
+});
+
+test('of two inputs for one field, the one shown or used last takes the text', () => {
+  const views = new FieldViews();
+  const inline = {};
+  const report = {};
+  views.show('judgment:AC1', inline);
+  views.show('judgment:AC1', report);
+  assert.equal(views.current('judgment:AC1'), report);
+  views.show('judgment:AC1', inline);
+  assert.equal(views.current('judgment:AC1'), inline);
+  views.hide('judgment:AC1', inline);
+  assert.equal(views.current('judgment:AC1'), report);
+  views.hide('judgment:AC1', report);
+  assert.equal(views.current('judgment:AC1'), undefined);
 });

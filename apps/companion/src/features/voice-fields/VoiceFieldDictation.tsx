@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ScalePressable } from '../../components/ui/ScalePressable';
@@ -20,6 +20,7 @@ import { voiceClips } from '../voice-clips/voice-clips';
 
 import { deliverFieldClip, unnamedField, VOICE_FIELD_CLIP_SCOPE } from './voice-field-clips';
 import { FieldText } from './voice-field-text';
+import { fieldViews } from './voice-field-views';
 
 const NOOP = () => undefined;
 
@@ -74,7 +75,11 @@ function FieldRecorder({
   label,
   testID,
   editable,
-}: Pick<VoiceFieldProps, 'label' | 'testID' | 'editable'> & { field: string }) {
+  onPress,
+}: Pick<VoiceFieldProps, 'label' | 'testID' | 'editable'> & {
+  field: string;
+  onPress: () => void;
+}) {
   const voice = useLocalVoiceDictation({
     sessionScope: `${VOICE_FIELD_CLIP_SCOPE}:${field}`,
     clipScope: VOICE_FIELD_CLIP_SCOPE,
@@ -99,7 +104,10 @@ function FieldRecorder({
         mic={voice.micButton}
         label={label}
         testID={testID}
-        onPress={voice.toggleDictation}
+        onPress={() => {
+          onPress();
+          voice.toggleDictation();
+        }}
       />
       {voice.showBar ? (
         <View style={styles.below}>
@@ -122,6 +130,17 @@ function FieldRecorder({
       ) : null}
     </>
   );
+}
+
+/** Whether this input takes the field's recordings. One that is locked or covered does not. */
+function useTakesClips(field: string, view: object, shown: boolean): boolean {
+  useEffect(() => {
+    if (!shown) return;
+    fieldViews.show(field, view);
+    return () => fieldViews.hide(field, view);
+  }, [field, view, shown]);
+  const current = () => fieldViews.current(field) === view;
+  return useSyncExternalStore(fieldViews.subscribe, current, current);
 }
 
 function FieldClips({ clips }: { clips: readonly VoiceClip[] }) {
@@ -153,10 +172,10 @@ export function VoiceFieldDictation({
   const field = named ?? own;
   const [opened, setOpened] = useState(false);
   const owned = useVoiceClips(useVoiceClipOwner(VOICE_FIELD_CLIP_SCOPE));
+  const [view] = useState(() => ({}));
   const focused = useSafeIsFocused();
-  // A locked field takes no text. One on a covered screen would take what was spoken into the same
-  // field on the screen above it.
-  const clips = editable && focused ? owned.filter((clip) => clip.field === field) : [];
+  const takesClips = useTakesClips(field, view, editable && focused);
+  const clips = takesClips ? owned.filter((clip) => clip.field === field) : [];
 
   const text = useRef<FieldText>(undefined);
   text.current ??= new FieldText(value);
@@ -174,13 +193,22 @@ export function VoiceFieldDictation({
     <View style={[styles.field, style]}>
       {children}
       {opened ? (
-        <FieldRecorder field={field} label={label} testID={micTestID} editable={editable} />
+        <FieldRecorder
+          field={field}
+          label={label}
+          testID={micTestID}
+          editable={editable}
+          onPress={() => fieldViews.show(field, view)}
+        />
       ) : (
         <FieldMicButton
           mic={editable ? IDLE_MIC : { ...IDLE_MIC, disabled: true }}
           label={label}
           testID={micTestID}
-          onPress={() => setOpened(true)}
+          onPress={() => {
+            fieldViews.show(field, view);
+            setOpened(true);
+          }}
         />
       )}
       {clips.length ? <FieldClips clips={clips} /> : null}

@@ -55,8 +55,9 @@ function csv(value: string): string[] | undefined {
 }
 
 /** A new item has no name yet: what was dictated for one must not end up in another. */
-const voiceField = (item: BacklogItem | undefined, name: string) =>
-  item && `backlog:${item.id}:${name}`;
+const voice = (item: BacklogItem | undefined, name: string) => ({
+  field: item && `backlog:${item.id}:${name}`,
+});
 
 export function BacklogCreateForm({
   item,
@@ -319,7 +320,7 @@ export function BacklogCreateForm({
           value={title}
           onChangeText={setTitle}
           placeholder="What needs to change?"
-          voiceField={voiceField(item, 'title')}
+          voice={voice(item, 'title')}
         />
         <PlanningChoices
           label="Source"
@@ -351,7 +352,7 @@ export function BacklogCreateForm({
           value={notes}
           onChangeText={setNotes}
           placeholder="Context, expected result, or evidence"
-          voiceField={voiceField(item, 'notes')}
+          voice={voice(item, 'notes')}
           multiline
         />
         <PlanningField

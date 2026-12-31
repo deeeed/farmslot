@@ -230,6 +230,7 @@ export function QuickAsksSettingsSheetBody() {
           accessibilityRole="button"
           haptic="selection"
           scaleTo={0.97}
+          disabled={adding}
           style={styles.addButton}
           onPress={handleOpenAdd}
         >
