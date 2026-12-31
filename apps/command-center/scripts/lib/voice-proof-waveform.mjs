@@ -228,12 +228,21 @@ export async function staleBuild({ page, drive, spoken }) {
   const before = (await drive.state()).draft;
   await until(() => asked.some((url) => url.includes('voice-waveform')), 'the missing file');
   await delay(1_000);
+  // Another file that goes missing meanwhile still fails for who asked for it.
+  const fail = `window.dispatchEvent(new Event('vite:preloadError',{cancelable:true}))`;
+  assert.equal(await page.evaluate(fail), true, 'the failure is not hidden');
+  await delay(500);
   assert.equal(await page.evaluate('window.recordedHere'), true, 'the page was not reloaded');
   assert.equal(await look(page), null, 'no waveform');
   await drive.shot('21-no-waveform');
   await drive.click(STOP);
   await drive.reach((s) => s.draft === `${before} ${spoken}`.trim() && !s.clips, 'the transcript');
+  // With nothing to lose, a missing file reloads the page as before.
+  await page.evaluate(`void ${fail}`);
+  const reloaded = () => page.evaluate('!window.recordedHere').catch(() => false);
+  await until(reloaded, 'the reload after the recording');
   await page.session.call('Fetch.disable');
   stop();
+  await drive.reach((s) => s.mic && !s.mic.disabled, 'the new page', 60_000);
   return asked;
 }

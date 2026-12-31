@@ -6,6 +6,12 @@ import {
 
 export const STALE_CHUNK_RELOAD_KEY = 'farmslot.cc.staleChunkReload';
 
+/** Vite's `vite:preloadError`. */
+export interface ChunkFailure extends Event {
+  /** Set by who holds what a reload would lose. The load itself still fails. */
+  held?: boolean;
+}
+
 export interface StaleChunkReloadOptions {
   currentAsset: string | null;
   getStorage?: () => Pick<Storage, 'getItem' | 'setItem'>;
@@ -20,8 +26,8 @@ export interface StaleChunkReloadOptions {
  * newer entry asset, keeping the URL and hash, and resolves `true` when it
  * reloaded. The session stamp holds the build that failed, so a reload that
  * lands on the same build cannot loop; any other case keeps the lazy-view
- * error UI. So does a load whose event was prevented, by any listener: its caller
- * goes on without the chunk. Returns `null` for dev builds without a fingerprinted entry.
+ * error UI. So does a
+ * failure that a listener marked `held`. Returns `null` for dev builds without a fingerprinted entry.
  */
 export function createStaleChunkReloadHandler({
   currentAsset,
@@ -29,9 +35,7 @@ export function createStaleChunkReloadHandler({
   reload = () => window.location.reload(),
   fetchImpl,
   indexUrl,
-}: StaleChunkReloadOptions):
-  | ((failure: Pick<Event, 'defaultPrevented'>) => Promise<boolean>)
-  | null {
+}: StaleChunkReloadOptions): ((failure: ChunkFailure) => Promise<boolean>) | null {
   const build = normalizeEntryAssetKey(currentAsset);
   if (!build) return null;
   let checking = false;
@@ -46,7 +50,7 @@ export function createStaleChunkReloadHandler({
     checking = true;
     const result = await checkForUiBundleUpdate({ currentAsset, fetchImpl, indexUrl });
     checking = false;
-    if (result.status !== 'update-available' || failure.defaultPrevented) return false;
+    if (result.status !== 'update-available' || failure.held) return false;
     try {
       getStorage().setItem(STALE_CHUNK_RELOAD_KEY, build);
     } catch {

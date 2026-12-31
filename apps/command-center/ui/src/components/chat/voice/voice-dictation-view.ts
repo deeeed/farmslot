@@ -5,6 +5,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import './local-voice-model.js';
 
 import { shortcutHint } from '../../../utils/keyboard-shortcuts-live.js';
+import type { ChunkFailure } from '../../../utils/stale-chunk-reload.js';
 import { navigateHash } from '../../../utils/url-state.js';
 import { renderMicrophoneGlyph, renderStopGlyph } from '../../shared/voice-icons.js';
 import type {
@@ -12,7 +13,6 @@ import type {
   VoiceDictationTarget,
 } from '../voice-dictation-controller.js';
 
-import { loadVoiceWaveform } from './load-voice-waveform.js';
 import { openMicrophoneSettings } from './microphone-problem.js';
 import { selectVoiceEngine, VOICE_ENGINE_LABELS, type VoiceEngine } from './voice-engine.js';
 
@@ -23,6 +23,19 @@ export function formatVoiceElapsed(elapsedMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+/** A missing file of a replaced build reloads the page, which would lose the recording. */
+const keepPage = (failure: ChunkFailure): void => {
+  failure.held = true;
+};
+
+async function loadVoiceWaveform(): Promise<void> {
+  try {
+    await import('./voice-waveform.js');
+  } catch {
+    // Offline, or replaced by a newer build: the recording works the same without its waveform.
+  }
 }
 
 /**
@@ -44,12 +57,14 @@ export class VoiceDictationTimerElement extends LitElement {
     super.connectedCallback();
     this.syncElapsed();
     this.timer = setInterval(() => this.syncElapsed(), 250);
-    // This element comes with every recording, and with nothing else.
+    // This element is there as long as a recording runs.
+    window.addEventListener('vite:preloadError', keepPage);
     void loadVoiceWaveform();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener('vite:preloadError', keepPage);
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;

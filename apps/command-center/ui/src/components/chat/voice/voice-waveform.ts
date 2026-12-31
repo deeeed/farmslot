@@ -1,5 +1,5 @@
 // What the microphone hears while it records, as bars that move left. Loaded with the first
-// recording, by load-voice-waveform.ts.
+// recording, by voice-dictation-view.ts.
 import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 

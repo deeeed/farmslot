@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createStaleChunkReloadHandler, STALE_CHUNK_RELOAD_KEY } from './stale-chunk-reload.js';
+import {
+  type ChunkFailure,
+  createStaleChunkReloadHandler,
+  STALE_CHUNK_RELOAD_KEY,
+} from './stale-chunk-reload.js';
 
 const OLD_ASSET = '/cc/assets/index-OLD111.js';
-const FAILURE = { defaultPrevented: false };
+const FAILURE = new Event('vite:preloadError');
 
 function served(entry: string): typeof fetch {
   return async () =>
@@ -64,12 +68,12 @@ test('the document loaded after the reload reads the stamp and refuses a second 
   assert.equal(reloads, 1);
 });
 
-test('stays on the page when the caller goes on without the chunk', async () => {
+test('stays on the page while a listener holds what a reload would lose', async () => {
   const { handler, store, reloads } = setup('/cc/assets/index-NEW222.js');
-  const failure = { defaultPrevented: false };
+  const failure: ChunkFailure = new Event('vite:preloadError');
   const reloaded = handler(failure);
   // A listener added later hears the same event after this handler, while it asks for the build.
-  failure.defaultPrevented = true;
+  failure.held = true;
   assert.equal(await reloaded, false);
   assert.equal(store.size, 0);
   assert.equal(await handler(FAILURE), true, 'a later failure still reloads');
