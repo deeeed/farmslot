@@ -246,6 +246,11 @@ export function validateRecordedEvidencePackage(
   return validatePackage(input, new Set(), snapshot);
 }
 
+/** A completed `call` keeps its trace and media but no recipe, so it states no claims to verify. */
+function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
+  return isRecord(input.summary) && isRecord(input.summary.call) && !input.recipe && !input.claims;
+}
+
 function validatePackage(
   input: RecordedEvidencePackageInput,
   ancestors: ReadonlySet<string>,
@@ -263,6 +268,7 @@ function validatePackage(
     isRecord(input.summary) && typeof input.summary.recipeRunId === 'string'
       ? input.summary.recipeRunId
       : undefined;
+  const singleActionCall = isSingleActionCall(input);
   const trace = recipeTraceEntries(input.trace) ?? [];
   for (const artifact of indexed) {
     if (artifact.capture === undefined) continue;
@@ -278,7 +284,8 @@ function validatePackage(
       occurrence.nodeId !== capture.nodeId ||
       (capture.ac !== undefined &&
         (typeof capture.ac !== 'string' ||
-          !input.claims?.criteria.some((claim) => claim.id === capture.ac))) ||
+          (!singleActionCall &&
+            !input.claims?.criteria.some((claim) => claim.id === capture.ac)))) ||
       (capture.role !== undefined &&
         !['before', 'after', 'review'].includes(String(capture.role))) ||
       (capture.sourceCommit !== undefined &&
@@ -391,10 +398,10 @@ function validatePackage(
       issue('recipe-invocation.json.recipeRunId', 'Invocation belongs to another execution.');
   } else if (
     indexed.some((artifact) => artifact.path === 'acceptance-status.json') ||
-    recipeRunId
+    (recipeRunId && !singleActionCall)
   ) {
     issue('acceptance-status.json', 'The retained claim package must be supplied for validation.');
-  } else {
+  } else if (!recipeRunId) {
     issue(
       'acceptance-status.json',
       'Legacy package has no automatic claim identity; media remains explicitly untimed.',

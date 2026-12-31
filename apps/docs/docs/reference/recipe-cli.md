@@ -387,7 +387,9 @@ Options:
   --runtime-dir <path>           Target-relative recipe runtime directory
   --library <name=path>          Override a recipe library (default: [])
   --target <path>                Checkout to execute against
-  --artifacts-dir <path>         Artifact directory for this execution
+  --artifacts-dir <path>         Artifact directory for evidence to publish; omit it
+                                 for exploratory calls, which keep their own calls/
+                                 directory out of publication
   --unbound                      Diagnostic execution without task acceptance; task
                                  directory variables must be unset
   --action-manifest <path>       Select an action manifest

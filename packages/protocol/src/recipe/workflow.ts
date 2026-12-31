@@ -228,6 +228,17 @@ function validateNodeIntent(
   const blockedValues = [nodeId, node.action, node.selector, node.test_id, node.testID, node.ref]
     .filter(isNonEmptyString)
     .map(normalizeIntent);
+  if (OFFICIAL_ACTION_SET.has(intent.trim()) || blockedValues.includes(normalized)) {
+    addFinding(
+      ctx,
+      'error',
+      'workflow.invalid_intent',
+      `${path}.intent`,
+      'Intent must explain the human-visible goal, not repeat an action, node id, selector, or ref.',
+    );
+    return;
+  }
+
   const uiMechanicPattern = isNonEmptyString(node.action)
     ? UI_MECHANIC_INTENTS[node.action]
     : undefined;
@@ -235,8 +246,6 @@ function validateNodeIntent(
     GENERIC_INTENTS.has(normalized) ||
     GENERIC_INTENT_PATTERN.test(normalized) ||
     IMPLEMENTATION_INTENTS.has(normalized) ||
-    OFFICIAL_ACTION_SET.has(intent.trim()) ||
-    blockedValues.includes(normalized) ||
     (uiMechanicPattern?.test(normalized) ?? false) ||
     (isNonEmptyString(node.action) &&
       node.action.startsWith('ui.') &&
@@ -244,10 +253,10 @@ function validateNodeIntent(
   ) {
     addFinding(
       ctx,
-      'error',
+      'warning',
       'workflow.invalid_intent',
       `${path}.intent`,
-      'Intent must explain the human-visible goal, not repeat an action, node id, selector, or generic verb.',
+      'Intent should explain the human-visible goal rather than a generic verb or UI mechanic.',
     );
   }
 }

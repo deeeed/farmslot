@@ -297,6 +297,46 @@ test('assertPublishPackageWithinCaps enforces the file cap and passes under both
   );
   assert.throws(
     () => assertPublishPackageWithinCaps(entries, '/w/artifacts', { maxBytes: 100, maxFiles: 3 }),
-    /would mirror 4 file\(s\), 4 B from \/w\/artifacts, over the cap of 3 files \/ 100 B\. Largest directories: artifacts\/recipe-library\/ 4 B in 4 file\(s\)\./,
+    /would mirror 4 file\(s\), 4 B from \/w\/artifacts, over the file cap of 3 files\. Largest directories by file count: artifacts\/recipe-library\/ 4 file\(s\), 4 B\./,
+  );
+});
+
+test('assertPublishPackageWithinCaps ranks directories by the cap that tripped', () => {
+  const entries = [
+    { path: 'evidence/a.mp4', bytes: 5 * 1024 ** 2 },
+    { path: 'evidence/b.mp4', bytes: 5 * 1024 ** 2 },
+    { path: 'evidence/c.mp4', bytes: 5 * 1024 ** 2 },
+    ...Array.from({ length: 1_982 }, (_, i) => ({ path: `scratch/tries/${i}/t.json`, bytes: 1 })),
+    ...Array.from({ length: 30 }, (_, i) => ({ path: `recipe-run/f${i}`, bytes: 2 })),
+  ];
+  const message = (options: Parameters<typeof assertPublishPackageWithinCaps>[2]): string => {
+    try {
+      assertPublishPackageWithinCaps(entries, '/w/artifacts', options);
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      return error.message;
+    }
+    return assert.fail('the package is over a cap');
+  };
+  const byCount =
+    'Largest directories by file count: artifacts/scratch/tries/ 1982 file(s), 1.9 KB; ' +
+    'artifacts/recipe-run/ 30 file(s), 60 B; artifacts/evidence/ 3 file(s), 15.0 MB.';
+  const files = message({});
+  assert.ok(files.includes(`over the file cap of 2000 files. ${byCount}`), files);
+  const truncated = message({ maxFiles: 5_000, truncated: true });
+  assert.ok(truncated.includes(`over the file cap of 5000 files. ${byCount}`), truncated);
+  const both = message({ maxBytes: 1024 });
+  assert.ok(
+    both.includes(`over the file cap of 2000 files and the size cap of 1.0 KB. ${byCount}`),
+    both,
+  );
+  const bytes = message({ maxFiles: 5_000, maxBytes: 1024 });
+  assert.ok(
+    bytes.includes(
+      'over the size cap of 1.0 KB. Largest directories by size: ' +
+        'artifacts/evidence/ 15.0 MB in 3 file(s); artifacts/scratch/tries/ 1.9 KB in 1982 file(s); ' +
+        'artifacts/recipe-run/ 60 B in 30 file(s).',
+    ),
+    bytes,
   );
 });

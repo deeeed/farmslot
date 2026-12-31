@@ -348,10 +348,6 @@ test('requires the canonical root shape and human intent on every non-terminal n
       read: { action: 'demo.read', intent: 'read', next: 'done' },
       done: { action: 'end', status: 'pass' },
     }),
-    recipe({
-      read: { action: 'demo.read', intent: 'Perform status for the recipe', next: 'done' },
-      done: { action: 'end', status: 'pass' },
-    }),
   ]) {
     assert.equal(
       validateRecipeDocument(invalid, { skipRecipeCallResolution: true }).status,
@@ -450,7 +446,7 @@ test('accepts array-index templates and rejects a template it cannot parse', () 
   }
 });
 
-test('requires UI intent to describe the visible outcome instead of interaction mechanics', () => {
+test('warns about stylistic intent phrasing without rejecting the recipe', () => {
   const valid = validateRecipeDocument(
     recipe({
       buy: {
@@ -467,6 +463,13 @@ test('requires UI intent to describe the visible outcome instead of interaction 
 
   for (const [action, intent] of [
     ['ui.press', 'Press buy.'],
+    ['ui.press', 'Click the Holders tab'],
+    ['ui.key_press', 'Press Tab to focus search'],
+    ['ui.wait_for', 'Wait for accounts to load'],
+    ['ui.screenshot', 'Capture the empty header'],
+    ['demo.read', 'Perform status for the recipe'],
+    ['demo.read', 'Execute'],
+    ['demo.read', 'Payload'],
     ['ui.press', 'Click the selector.'],
     ['ui.navigate', 'Navigate with raw extension hash.'],
     ['ui.wait_for', 'Wait for the test id.'],
@@ -479,8 +482,42 @@ test('requires UI intent to describe the visible outcome instead of interaction 
       }),
       { skipRecipeCallResolution: true },
     );
-    assert.equal(result.status, 'invalid', intent);
-    assert.ok(result.findings.some((finding) => finding.code === 'workflow.invalid_intent'));
+    assert.equal(result.status, 'valid', intent);
+    assert.deepEqual(
+      result.findings.map(({ code, severity }) => ({ code, severity })),
+      [{ code: 'workflow.invalid_intent', severity: 'warning' }],
+      intent,
+    );
+  }
+});
+
+test('rejects an intent that is missing, empty or copied from the node', () => {
+  for (const [label, node] of [
+    ['missing', {}],
+    ['empty', { intent: '  ' }],
+    ['official action', { intent: 'ui.navigate' }],
+    ['node id', { intent: 'Open Holders' }],
+    ['action', { intent: 'ui.press' }],
+    ['selector', { intent: '[data-testid="buy"]', selector: '[data-testid="buy"]' }],
+    ['test_id', { intent: 'buy-button', test_id: 'buy-button' }],
+    ['testID', { intent: 'buy-button', testID: 'buy-button' }],
+    ['ref', { intent: 'shop/buy', ref: 'shop/buy' }],
+  ] as const) {
+    const result = validateRecipeDocument(
+      recipe({
+        'open-holders': { action: 'ui.press', next: 'done', ...node },
+        done: { action: 'end', status: 'pass' },
+      }),
+      { skipRecipeCallResolution: true },
+    );
+    assert.equal(result.status, 'invalid', label);
+    assert.deepEqual(
+      result.findings
+        .filter((finding) => finding.code === 'workflow.invalid_intent')
+        .map((finding) => finding.severity),
+      ['error'],
+      label,
+    );
   }
 });
 

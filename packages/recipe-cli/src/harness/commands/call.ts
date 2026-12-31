@@ -12,6 +12,7 @@ import type { RecipeLibrarySource } from '@farmslot/recipe-runner';
 
 import { fuzzyResolveActions, resolveActionCapabilityRefusal } from '../../action-catalog.js';
 import { harnessAdapter } from '../adapters.js';
+import { compactCallArtifacts } from '../call-artifacts.js';
 import {
   CallTimingRecorder,
   formatCallTimings,
@@ -91,6 +92,13 @@ import {
 /** Why a call without --record records no video: a recipe run is the recorded proof. */
 export const CALL_RECORDING_OFF_REASON =
   'A single action call records video only with --record-video=full-run.';
+
+/** Where a call's files go, printed under every `call --help`. */
+export const CALL_ARTIFACTS_HELP =
+  'Artifacts: omit --artifacts-dir for exploratory calls. Each call then writes to its own\n' +
+  'calls/<action>-<uuid> directory, which publication leaves out. A directory you pass is\n' +
+  'published with the task and counts toward its file cap; pass one only for evidence to\n' +
+  'publish, or to rerun a call with --approve-plan.';
 
 export interface CallCommandOptions<TMutation, TAllowlist extends ConsoleAllowlist> {
   engine: RecipeEngine<TMutation, TAllowlist>;
@@ -655,10 +663,24 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
         }
         throw error;
       }
-      const { result, violation } = executionResult;
+      const { violation } = executionResult;
       timings.phase('report');
-      const callTimings = timings.snapshot(readCallNodeMs(result.tracePath));
-      writeCallTimings(artifactsDir, callTimings);
+      const callTimings = timings.snapshot(readCallNodeMs(executionResult.result.tracePath));
+      const safeArgs = safeCallArgs(args, describedAction);
+      const diagnosticsDocument = readRunDiagnosticsDocument(
+        executionResult.result.diagnosticsPath,
+      );
+      // A recorded call, and one that runs another recipe, keep the full proof package.
+      const keepsPackage =
+        requestedRuntimeOptions.recordVideo === 'full-run' || resolvedAction === 'call';
+      if (keepsPackage) writeCallTimings(artifactsDir, callTimings);
+      const result = keepsPackage
+        ? executionResult.result
+        : compactCallArtifacts(executionResult.result, {
+            action: resolvedAction,
+            args: safeArgs,
+            timings: callTimings,
+          });
       if (violation !== null) {
         const conciseFailure = violation.originalError
           ? conciseFailureForHuman(violation.originalError)
@@ -676,7 +698,6 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       }
       const callOutput = readCallOutput(result.tracePath);
       const screenshots = callScreenshots(result.artifactManifestPath);
-      const safeArgs = safeCallArgs(args, describedAction);
       const safeCallOutput = redactCallValue(callOutput);
       const failureUserAction = runFailureUserAction(target, result);
 
@@ -721,10 +742,7 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
       } else {
         const renderedInputs = Object.keys(args).length > 0 ? formatCallOutput(safeArgs) : '';
         const out = (style: string, text: string) => color(style, text, { stream: process.stdout });
-        const diagnostics = formatRunDiagnosticsForHuman(
-          readRunDiagnosticsDocument(result.diagnosticsPath),
-          adapter,
-        );
+        const diagnostics = formatRunDiagnosticsForHuman(diagnosticsDocument, adapter);
         const renderedDiagnostics = `${out('label', 'Diagnostics:')}\n${diagnostics.map((line) => `  ${line}`).join('\n')}\n`;
         console.log(
           `${out('label', 'call')} ${out('cmd', resolvedAction)}: ${out(result.status === 'pass' ? 'ok' : 'err', result.status)}` +
@@ -1037,12 +1055,14 @@ export async function handleCallHelp(
     // No checkout/adapter context — the action schema is unavailable, so degrade to
     // the generic call help rather than failing a help request.
     process.stdout.write(`${genericHelp}\n`);
+    process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
     return EXIT.ok;
   }
   const described = describeManifestActions(catalog, manifest, actionSources);
   const matches = shortName ? fuzzyResolveActions(described, shortName) : [];
   if (matches.length === 0) {
     process.stdout.write(`${genericHelp}\n`);
+    process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
     if (shortName) {
       process.stdout.write(
         `\nNo action matches "${shortName}" for the ${adapter} adapter.\n` +
@@ -1062,6 +1082,7 @@ export async function handleCallHelp(
     process.stdout.write(`${detail}\n\n`);
   }
   process.stdout.write(`${genericHelp}\n`);
+  process.stdout.write(`\n${CALL_ARTIFACTS_HELP}\n`);
   return EXIT.ok;
 }
 

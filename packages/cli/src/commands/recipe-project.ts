@@ -213,7 +213,12 @@ export function registerProjectExecutionCommand(
         .allowUnknownOption(),
     )
       .option('--target <path>', 'Checkout to execute against')
-      .option('--artifacts-dir <path>', 'Artifact directory for this execution')
+      .option(
+        '--artifacts-dir <path>',
+        operation === 'run'
+          ? 'Artifact directory for this execution'
+          : 'Artifact directory for evidence to publish; omit it for exploratory calls, which keep their own calls/ directory out of publication',
+      )
       .option(
         '--unbound',
         'Diagnostic execution without task acceptance; task directory variables must be unset',
