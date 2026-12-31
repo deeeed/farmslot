@@ -52,6 +52,9 @@
     "chat.sessionsBulkDelete": {
       "reason": "Command Center chat surface (web UI)."
     },
+    "computerUse.approve": {
+      "reason": "A person allows one run on an attended Mac in Command Center; a command line could not tell a person from a worker."
+    },
     "copilot.formatInstruction": {
       "reason": "Command Center copilot surface (web UI)."
     },

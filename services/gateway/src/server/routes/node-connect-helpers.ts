@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 
 import { restartBranchWatchesForMachine } from '../../automation/branch-watcher.js';
+import { reconcileComputerUse } from '../../computer-use/health.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import {
   type ConnectedNode,
@@ -255,6 +256,9 @@ function startMachineSlotObservations(
       );
     });
   }
+  reconcileComputerUse(machine).catch((err) => {
+    console.warn(`[server] computer-use probe on ${machine} failed: ${(err as Error).message}`);
+  });
   retryRuntimeCapabilityCleanupOnNode(machine).catch((err) => {
     console.log(
       `[server] failed to retry capability cleanup for ${machine}: ${(err as Error).message}`,

@@ -36,6 +36,7 @@ export * from './evals/trial-target.js';
 export * from './explicit-dev-host.js';
 export * from './feature-flags.js';
 export { isRacyStamp, RACY_STAMP_MS } from './file-stamp.js';
+export * from './fleet/computer-use.js';
 export * from './fleet/disk-space.js';
 export * from './fleet/host-load.js';
 export * from './fleet/machine-health.js';

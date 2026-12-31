@@ -6,6 +6,7 @@ import {
   normalizeProjectWorkflowDefaults,
   parseAutoFailover,
   parsePrivacyTier,
+  parseProjectComputerUse,
   type ProjectConfig,
   validateQaConfig,
 } from '@farmslot/protocol';
@@ -86,6 +87,7 @@ function validateProjectConfigSections(
   validateReviewConfig(projectJson, projectConfig);
   validatePublicationReviewConfig(projectJson, projectConfig);
   validatePrepareConfig(projectJson, projectConfig);
+  parseProjectComputerUse(projectJson.computer_use, `${projectConfig}: computer_use`);
   validateRuntimeCapabilitiesConfig(projectJson, projectConfig);
   parseIsolationPolicies(projectJson.isolation_policies, projectConfig);
   validateCommandEnvConfig(projectJson, projectConfig);

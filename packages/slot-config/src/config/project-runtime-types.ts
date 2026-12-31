@@ -7,7 +7,8 @@ export interface RawSlotActionDefinition extends Omit<SlotActionDefinition, 'tim
 
 export type RawRuntimeCapabilityActionRef =
   | { kind?: 'resource'; resource_id?: string; action?: string }
-  | { kind?: 'slot-action'; action_id?: string };
+  | { kind?: 'slot-action'; action_id?: string }
+  | { kind?: 'node-tool'; tool?: string; profile?: string; action?: string };
 
 export interface RawProjectPrepareCore {
   label?: string;

@@ -462,7 +462,11 @@ async function fixture(
       })),
     runAction: async (_slotId, action, parameters, declaredParameters) => {
       const name =
-        action.kind === 'slot-action' ? action.actionId : `${action.resourceId}.${action.action}`;
+        action.kind === 'resource'
+          ? `${action.resourceId}.${action.action}`
+          : action.kind === 'slot-action'
+            ? action.actionId
+            : action.kind;
       actions.push(name);
       actionCalls.push({ action: name, parameters, declaredParameters: [...declaredParameters] });
       return options.runAction

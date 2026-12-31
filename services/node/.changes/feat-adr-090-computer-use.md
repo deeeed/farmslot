@@ -1,0 +1,3 @@
+- Add `node.computerUse.*`: a run that holds the lease can drive one allowed Mac app through a pinned `cua-driver` (ADR-090). The node checks the app, the window, the focus and the delivery route on each call, and refuses input to a locked screen.
+- Every way a lease can end (release, expiry, idle, revoke, lost gateway, node restart) stops the driver and quits the apps the lease opened.
+- A Mac reports `ready` only after its driver hash, permissions and a manual locked-screen refusal test all pass.

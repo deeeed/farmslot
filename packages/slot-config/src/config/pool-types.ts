@@ -42,6 +42,8 @@ export interface RawPoolJson {
   allowedRoots?: string[];
   /** Automatic slot selection fills machines with a lower value first; omitted is 0. */
   dispatch_priority?: number;
+  /** ADR-090; parsed by `parseComputerUsePolicy`. */
+  computer_use?: { policy?: string };
   /** Most busy slots automatic slot selection keeps on this machine; omitted is no cap. */
   max_concurrent_runs?: number;
   /** ADR-080 Part B: dedicated devices several slots borrow through `$shared`. */

@@ -1,0 +1,1 @@
+- Project configs accept `computer_use` and `node-tool` capability actions. A computer-use provider must claim the whole machine and cannot stay warm after release.
