@@ -1,6 +1,7 @@
 import * as reactNative from 'react-native';
 
 import {
+  connectPersonSession,
   exchangeSignInSecret,
   type GatewayAuthConnectResult,
   hasAuthErrorCode,
@@ -17,6 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isGatewayAuthConnectResult, testGatewayConnection } from './gateway-connection-test';
+import { signInDeviceKeys } from './gateway-device-keys';
 import { pairingWebSocketConnectionError } from './gateway-pairing-errors';
 import {
   type GatewayProfile,
@@ -247,31 +249,34 @@ export async function exchangeCompanionSignIn(
   let result: { grant: PersonSessionGrant; verification: GatewayAuthConnectResult };
   try {
     result = await withSignInSocket(targetUrl, async (request, connectedUrl) => {
+      const keys = await signInDeviceKeys(targetUrl);
       const grant = parsePersonSessionGrant(
         await exchangeSignInSecret(
           reading,
-          (secret) =>
-            request(Methods.AUTH_SESSION_EXCHANGE, {
-              ...secret,
-              deviceName: 'Mobile Companion',
-              deviceKind: 'companion',
-            }),
+          (secret) => {
+            const exchange = (proof: { dpop?: string }) =>
+              request(Methods.AUTH_SESSION_EXCHANGE, {
+                ...secret,
+                deviceName: 'Mobile Companion',
+                deviceKind: 'companion',
+                ...proof,
+              });
+            return keys ? keys.exchange(exchange) : exchange({});
+          },
           connectedUrl,
         ),
       );
       if (!grant) throw new Error('Gateway returned an invalid person session.');
+      const connect = (send: SignInRequest) =>
+        connectPersonSession(grant.session, keys, grant.accessToken, (credential) =>
+          send(Methods.AUTH_CONNECT, { clientKind: 'companion', ...credential }),
+        );
       discard = () =>
         withSignInSocket(targetUrl, async (revokeRequest) => {
-          await revokeRequest(Methods.AUTH_CONNECT, {
-            clientKind: 'companion',
-            token: grant.accessToken,
-          });
+          await connect(revokeRequest);
           await revokeRequest(Methods.AUTH_SESSION_REVOKE, { sessionId: grant.session.id });
         });
-      const verification = await request(Methods.AUTH_CONNECT, {
-        clientKind: 'companion',
-        token: grant.accessToken,
-      });
+      const verification = await connect(request);
       if (
         !isGatewayAuthConnectResult(verification) ||
         verification.principal?.subjectKind !== 'person' ||

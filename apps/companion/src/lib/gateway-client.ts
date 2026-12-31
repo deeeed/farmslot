@@ -49,6 +49,7 @@ import {
 } from './gateway-client-utils';
 import { gatewaySupportsPing } from './gateway-connection-test';
 import { connectionWaitTerminalError } from './gateway-connection-wait';
+import { gatewayDeviceKeys, type SocketAuthenticator } from './gateway-device-keys';
 import {
   type GatewayAuthCredentials,
   type GatewayHttpAuthHeaders,
@@ -202,6 +203,7 @@ export class GatewayClient {
     this.personSession = storage
       ? new PersonSessionClient({
           storage,
+          keys: gatewayDeviceKeys(this.url),
           request: async (method, params, accessToken) => {
             if (accessToken) await this.acceptAccess(accessToken);
             return this.requestRaw(method, params);
@@ -217,10 +219,25 @@ export class GatewayClient {
       : null;
   }
 
+  /** Signs another socket of this app in as this client, such as one for device video. */
+  readonly authenticateSocket: SocketAuthenticator = (send) => {
+    const session = this.personSession;
+    if (session?.session)
+      return session.withAccess((accessToken) => session.connect(accessToken, send));
+    const { token, password } = this.auth;
+    return send({ ...(token ? { token } : {}), ...(password ? { password } : {}) });
+  };
+
   private async acceptAccess(token: string): Promise<GatewayAuthConnectResult> {
-    const result = await this.requestRaw<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
-      clientKind: 'companion',
-      token,
+    if (!this.personSession) throw new PersonSessionEndedError();
+    const socket = this.ws;
+    const result = await this.personSession.connect(token, async (credential) => {
+      // Getting a ticket takes time; it must not reach a socket opened meanwhile.
+      if (socket !== this.ws) throw new Error('Gateway connection changed during sign-in.');
+      return this.requestRaw<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+        clientKind: 'companion',
+        ...credential,
+      });
     });
     this.lastAuthentication = result;
     this.auth.token = token;

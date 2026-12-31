@@ -33,6 +33,7 @@ export const HISTOGRAM_METRICS = {
 export const COUNTER_METRICS = [
   'farmslot_rpc_errors_total',
   'farmslot_http_requests_total',
+  'farmslot_auth_connects_total',
   'farmslot_exec_calls_total',
   'farmslot_exec_seconds_total',
   'farmslot_node_calls_total',
@@ -65,6 +66,8 @@ export interface PerformanceLabels {
   kind?: ExecutionKind;
   cache_source?: 'memory' | 'stored' | 'network' | 'unknown';
   query?: string;
+  client_kind?: 'ui' | 'companion' | 'node';
+  auth_method?: 'none' | 'ticket' | 'person-token' | 'service' | 'node';
 }
 export interface PerformanceHistogram {
   name: PerformanceHistogramName;

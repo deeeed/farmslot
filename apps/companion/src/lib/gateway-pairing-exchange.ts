@@ -1,7 +1,9 @@
 import {
+  connectPersonSession,
   type Frame,
   type GatewayAuthConnectResult,
   type GatewayPairingQrPayload,
+  hasAuthErrorCode,
   Methods,
   type PairingExchangeResult,
   parsePersonSessionGrant,
@@ -11,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isGatewayAuthConnectResult } from './gateway-connection-test';
+import { signInDeviceKeys } from './gateway-device-keys';
 import { pairingWebSocketConnectionError } from './gateway-pairing-errors';
 import { profileFromPairingExchange } from './gateway-pairing-normalization';
 import { sortPairingExchangeUrls } from './gateway-pairing-urls';
@@ -90,9 +93,7 @@ function sendUnauthenticatedPairingExchange(
 ): Promise<GatewayPairingExchange> {
   return new Promise<GatewayPairingExchange>((resolve, reject) => {
     const ws = new WebSocket(url);
-    let requestId = 'pairing-exchange';
-    let candidate: PairedGatewayProfile | undefined;
-    let invitationExpiry: string | undefined;
+    let waiting: { id: string; answer: (response: ResponseFrame) => void } | undefined;
     let settled = false;
     let codeSent = false;
     const interrupted = () =>
@@ -117,19 +118,31 @@ function sendUnauthenticatedPairingExchange(
       reject(Object.assign(error, { codeSent }));
     };
 
+    const request = (method: string, params: unknown, id: string) =>
+      new Promise<unknown>((resolve, reject) => {
+        waiting = {
+          id,
+          answer: (response) => {
+            if (response.ok) resolve(response.payload);
+            else
+              reject(
+                Object.assign(new Error(response.error?.message ?? 'Pairing exchange failed'), {
+                  code: response.error?.code,
+                }),
+              );
+          },
+        };
+        const frame: RequestFrame = { type: 'req', id, method, params };
+        ws.send(JSON.stringify(frame));
+      });
+
     ws.onopen = () => {
       // An open queued behind the connect timeout must not send the code after fallback began.
       if (settled) return;
       clearTimeout(timer);
       timer = setTimeout(() => settleWithError(interrupted()), PAIRING_EXCHANGE_TIMEOUT_MS);
-      const frame: RequestFrame = {
-        type: 'req',
-        id: requestId,
-        method: Methods.PAIRING_EXCHANGE,
-        params: { code },
-      };
       codeSent = true;
-      ws.send(JSON.stringify(frame));
+      redeemPairingCode(url, code, request).then(settleWithResult, settleWithError);
     };
 
     ws.onerror = () => {
@@ -156,82 +169,79 @@ function sendUnauthenticatedPairingExchange(
         return;
       }
 
-      if (frame.type !== 'res' || frame.id !== requestId) return;
-      const response = frame as ResponseFrame;
-      if (!response.ok) {
-        if (
-          requestId === 'pairing-exchange' &&
-          response.error?.code === 'AUTH_PERSON_SESSION_REQUIRED'
-        ) {
-          requestId = 'person-session-exchange';
-          const frame: RequestFrame = {
-            type: 'req',
-            id: requestId,
-            method: Methods.AUTH_SESSION_EXCHANGE,
-            params: { code, deviceName: 'Mobile Companion', deviceKind: 'companion' },
-          };
-          ws.send(JSON.stringify(frame));
-        } else
-          settleWithError(
-            Object.assign(new Error(response.error?.message ?? 'Pairing exchange failed'), {
-              code: response.error?.code,
-            }),
-          );
-        return;
-      }
-      if (requestId === 'pairing-verification') {
-        if (
-          !candidate ||
-          !isGatewayAuthConnectResult(response.payload) ||
-          !response.payload.principal
-        ) {
-          settleWithError(new Error('Update the gateway before saving this pairing credential.'));
-          return;
-        }
-        const verified = response.payload;
-        if (
-          candidate.personSession
-            ? verified.principal?.subjectKind !== 'person' ||
-              verified.principal.id !== candidate.personSession.session.principalId
-            : verified.principal?.subjectKind === 'person'
-        ) {
-          settleWithError(new Error('Pairing did not produce a supported device sign-in.'));
-          return;
-        }
-        settleWithResult({
-          profile: { ...candidate, verification: verified },
-          expiresAt: invitationExpiry,
-        });
-        return;
-      }
-      let verifyToken: string;
-      if (requestId === 'person-session-exchange') {
-        const grant = parsePersonSessionGrant(response.payload);
-        if (!grant) {
-          settleWithError(new Error('Gateway returned an invalid person session.'));
-          return;
-        }
-        candidate = {
-          name: 'Paired Gateway',
-          url,
-          authMode: 'token',
-          personSession: { session: grant.session, refreshToken: grant.refreshToken },
-        };
-        verifyToken = grant.accessToken;
-      } else {
-        const exchanged = response.payload as PairingExchangeResult;
-        candidate = exchanged.profile;
-        invitationExpiry = exchanged.expiresAt;
-        verifyToken = exchanged.profile.secret;
-      }
-      requestId = 'pairing-verification';
-      const verify: RequestFrame = {
-        type: 'req',
-        id: requestId,
-        method: Methods.AUTH_CONNECT,
-        params: { clientKind: 'companion', token: verifyToken },
-      };
-      ws.send(JSON.stringify(verify));
+      if (frame.type !== 'res' || frame.id !== waiting?.id) return;
+      const { answer } = waiting;
+      waiting = undefined;
+      answer(frame);
     };
   });
+}
+
+type PairingRequest = (method: string, params: unknown, id: string) => Promise<unknown>;
+
+/** Spends the code for a credential or a device session, then signs in with it to verify. */
+async function redeemPairingCode(
+  url: string,
+  code: string,
+  request: PairingRequest,
+): Promise<GatewayPairingExchange> {
+  let exchanged: PairingExchangeResult | undefined;
+  try {
+    exchanged = (await request(
+      Methods.PAIRING_EXCHANGE,
+      { code },
+      'pairing-exchange',
+    )) as PairingExchangeResult;
+  } catch (error) {
+    // This code signs a person in, so it buys a device session instead of a credential.
+    if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
+  }
+  const verify = (credential: object) =>
+    request(
+      Methods.AUTH_CONNECT,
+      { clientKind: 'companion', ...credential },
+      'pairing-verification',
+    );
+  if (exchanged) {
+    const verification = verifiedSignIn(await verify({ token: exchanged.profile.secret }));
+    if (verification.principal?.subjectKind === 'person') throw unsupportedSignIn();
+    return { profile: { ...exchanged.profile, verification }, expiresAt: exchanged.expiresAt };
+  }
+  const keys = await signInDeviceKeys(url);
+  const exchange = (proof: { dpop?: string }) =>
+    request(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { code, deviceName: 'Mobile Companion', deviceKind: 'companion', ...proof },
+      'person-session-exchange',
+    );
+  const grant = parsePersonSessionGrant(await (keys ? keys.exchange(exchange) : exchange({})));
+  if (!grant) throw new Error('Gateway returned an invalid person session.');
+  const { session, refreshToken, accessToken } = grant;
+  const verification = verifiedSignIn(
+    await connectPersonSession(session, keys, accessToken, verify),
+  );
+  if (
+    verification.principal?.subjectKind !== 'person' ||
+    verification.principal.id !== session.principalId
+  )
+    throw unsupportedSignIn();
+  return {
+    profile: {
+      name: 'Paired Gateway',
+      url,
+      authMode: 'token',
+      personSession: { session, refreshToken },
+      verification,
+    },
+  };
+}
+
+function verifiedSignIn(value: unknown): GatewayAuthConnectResult {
+  if (!isGatewayAuthConnectResult(value) || !value.principal)
+    throw new Error('Update the gateway before saving this pairing credential.');
+  return value;
+}
+
+function unsupportedSignIn(): Error {
+  return new Error('Pairing did not produce a supported device sign-in.');
 }

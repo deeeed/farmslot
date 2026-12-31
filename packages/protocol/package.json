@@ -209,6 +209,16 @@
       "import": "./dist/visual-card-document.js",
       "default": "./dist/visual-card-document.js"
     },
+    "./dpop": {
+      "types": "./dist/dpop.d.ts",
+      "import": "./dist/dpop.js",
+      "default": "./dist/dpop.js"
+    },
+    "./person-session-keys": {
+      "types": "./dist/person-session-keys.d.ts",
+      "import": "./dist/person-session-keys.js",
+      "default": "./dist/person-session-keys.js"
+    },
     "./client-cache": {
       "types": "./dist/client-cache/index.d.ts",
       "import": "./dist/client-cache/index.js",

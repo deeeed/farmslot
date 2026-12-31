@@ -37,6 +37,16 @@ class FarmslotWebSocketModule : Module() {
 
     Constant("binarySinks") { true }
 
+    Constant("deviceKey") { true }
+
+    AsyncFunction("deviceKeyPublic") { DeviceKey.publicKey() }
+
+    AsyncFunction("deviceKeySign") { text: String -> DeviceKey.sign(text) }
+
+    Function("sha256") { text: String -> DeviceKey.sha256(text) }
+
+    Function("randomId") { DeviceKey.randomId() }
+
     Function("connect") { id: Int, url: String ->
       val request = Request.Builder().url(url).build()
       val connection = Connection(id)

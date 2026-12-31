@@ -22,8 +22,9 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { isCheckoutGatewayUrl } from './onboarding/env-file.js';
-import type { GatewayCredential } from './gateway-client.js';
+import type { GatewayCredential } from './gateway-credential.js';
 import { DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_URL } from './gateway-defaults.js';
+import { deviceKeysPath, storedDeviceSigner } from './gateway-device-key.js';
 
 export type { GatewayAuthMode, GatewayProfile, GatewayProfilesFile };
 
@@ -114,10 +115,12 @@ export interface GatewayTarget {
 export function profileCredential(
   profile: GatewayProfile,
   persist?: (value: PersonSessionAuth | null) => Promise<void>,
+  path = profilesPath(),
 ): GatewayCredential | undefined {
   if (profile.personSession)
     return {
       personSession: profile.personSession,
+      deviceSigner: (session) => storedDeviceSigner(session.id, deviceKeysPath(path)),
       persistPersonSession: async (value) => {
         await persist?.(value);
         if (value) profile.personSession = value;
@@ -134,15 +137,19 @@ export function storedProfileCredential(
   profile: GatewayProfile,
   path = profilesPath(),
 ): GatewayCredential | undefined {
-  const credential = profileCredential(profile, async (value) => {
-    const current = loadProfiles(path);
-    const selected = matchingProfile(current, name, profile);
-    if (selected.personSession?.refreshToken !== profile.personSession?.refreshToken)
-      throw new PersonSessionChangedError();
-    if (value) selected.personSession = value;
-    else delete selected.personSession;
-    saveProfiles(current, path);
-  });
+  const credential = profileCredential(
+    profile,
+    async (value) => {
+      const current = loadProfiles(path);
+      const selected = matchingProfile(current, name, profile);
+      if (selected.personSession?.refreshToken !== profile.personSession?.refreshToken)
+        throw new PersonSessionChangedError();
+      if (value) selected.personSession = value;
+      else delete selected.personSession;
+      saveProfiles(current, path);
+    },
+    path,
+  );
   if (credential && !profile.personSession && profile.secret) {
     const presented = profile.secret;
     credential.forgetLegacyPerson = async () => {

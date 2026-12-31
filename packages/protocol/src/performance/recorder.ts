@@ -53,6 +53,8 @@ const key = (name: string, l: PerformanceLabels) =>
     l.cache_source,
     l.query,
     l.status_class,
+    l.client_kind,
+    l.auth_method,
   ].join('|');
 export class PerformanceRecorder {
   readonly side: PerformanceSide;

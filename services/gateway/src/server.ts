@@ -135,7 +135,6 @@ import {
 import { INPUT_SEQUENCE_INSTANCE } from './runtime/terminal-input-sequence.js';
 import { unsubscribeAll } from './runtime/tmux-stream.js';
 import {
-  authenticateGatewayClient,
   GatewayAuthError,
   type GatewayAuthRuntime,
   requestProtectsPassword,
@@ -149,6 +148,11 @@ import {
   isNodeSubjectSession,
 } from './security/authorization.js';
 import type { CredentialStoreChange } from './security/credential-store.js';
+import {
+  authenticateSocket,
+  recordAuthConnect,
+  type SocketAuthResult,
+} from './security/dpop-connect.js';
 import { nativeOwnerCanUseWorkers } from './security/native-owner.js';
 import { mayAnswerNodeRequest } from './security/node-identity.js';
 import { isGatewayOriginAllowed } from './security/origin.js';
@@ -742,6 +746,7 @@ async function dispatchMessage(
         state,
         resolveRequestIp(req, authRuntime.store.env),
         requestProtectsPassword(req, authRuntime.store.env),
+        req.headers.host,
       );
       sendResponse(state.ws, frame.id, true, result, undefined, undefined, frame.method);
     } catch (error) {
@@ -787,14 +792,14 @@ async function dispatchMessage(
       });
       return;
     }
-    let result: Awaited<ReturnType<typeof authenticateGatewayClient>>;
+    let result: SocketAuthResult;
     try {
-      result = await authenticateGatewayClient({
-        runtime: authRuntime,
-        connectParams: authParams,
-        clientIp: resolveRequestIp(req, authRuntime.store.env),
-      });
+      result = await authenticateSocket(authRuntime, authParams, req);
     } catch (err) {
+      if (err instanceof GatewayMethodError) {
+        const { code, message, details } = err;
+        return sendResponse(state.ws, frame.id, false, undefined, { code, message, details });
+      }
       console.error(`[server] auth.connect failed on ${state.id}: ${(err as Error).message}`);
       sendResponse(state.ws, frame.id, false, undefined, {
         code: 'INTERNAL_ERROR',
@@ -844,7 +849,7 @@ async function dispatchMessage(
       // Capabilities describe this account's existing permission, not a guard exemption.
       gatewayPing = false;
     }
-    console.log(`[auth] ${clientKind} authenticated using ${state.authMode}`);
+    recordAuthConnect(clientKind, result);
     const collectorMethods = resourceCollectorReadMethods();
     sendResponse(state.ws, frame.id, true, {
       ok: true,
@@ -854,6 +859,7 @@ async function dispatchMessage(
       capabilities: {
         httpBearerAuth: !authRuntime.resolver.isSoloMode(),
         personSessions: true,
+        ...(authRuntime.dpop.mode === 'off' ? {} : { wsTickets: 1 }),
         ...personCapabilities(authRuntime.store.snapshot()),
         voiceInstructionFormatting: true,
         voiceStt: getGatewayVoiceSttCapability(),

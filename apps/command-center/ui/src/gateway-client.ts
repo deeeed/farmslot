@@ -20,7 +20,6 @@ import {
   PersonSessionClient,
   PersonSessionCommittedError,
   PersonSessionEndedError,
-  type PersonSessionGrant,
   type PersonSignInSecret,
   readSignInSecret,
   type RequestFrame,
@@ -167,79 +166,8 @@ export function syncBrowserHttpAuthCookie(auth: GatewayAuthCredentials, gatewayU
   )}; Path=/; SameSite=Strict${secure}`;
 }
 
-function revokeUncommittedBrowserGrant(url: string, grant: PersonSessionGrant): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
-    let settled = false;
-    let stage: 'connect' | 'revoke' = 'connect';
-    const settle = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
-      fn();
-    };
-    const timer = setTimeout(
-      () => settle(() => reject(new Error('Timed out revoking uncommitted browser session.'))),
-      5_000,
-    );
-    ws.addEventListener('open', () => {
-      ws.send(
-        JSON.stringify({
-          type: 'req',
-          id: 'revoke-connect',
-          method: Methods.AUTH_CONNECT,
-          params: { clientKind: 'ui', token: grant.accessToken },
-        }),
-      );
-    });
-    ws.addEventListener('message', (event) => {
-      let frame: Frame;
-      try {
-        frame = JSON.parse(String(event.data)) as Frame;
-      } catch {
-        return;
-      }
-      if (frame.type !== 'res') return;
-      const response = frame as ResponseFrame;
-      if (stage === 'connect' && response.id === 'revoke-connect') {
-        if (!response.ok) {
-          settle(() =>
-            reject(new Error(response.error?.message ?? 'Failed to authenticate revoke socket.')),
-          );
-          return;
-        }
-        stage = 'revoke';
-        ws.send(
-          JSON.stringify({
-            type: 'req',
-            id: 'revoke-session',
-            method: Methods.AUTH_SESSION_REVOKE,
-            params: { sessionId: grant.session.id },
-          }),
-        );
-      } else if (stage === 'revoke' && response.id === 'revoke-session') {
-        if (!response.ok) {
-          settle(() =>
-            reject(new Error(response.error?.message ?? 'Gateway refused session revocation.')),
-          );
-          return;
-        }
-        settle(resolve);
-      }
-    });
-    ws.addEventListener('close', () =>
-      settle(() => reject(new Error('Cleanup socket closed before revoking browser session.'))),
-    );
-    ws.addEventListener('error', () =>
-      settle(() => reject(new Error('Cleanup socket failed while revoking browser session.'))),
-    );
-  });
-}
+/** Needed only while a device session starts, so it stays out of the cold start. */
+const deviceSessionModule = () => import('./browser-device-session.js');
 
 export class GatewayClient {
   readonly performance = new PerformanceRecorder('command-center');
@@ -339,8 +267,11 @@ export class GatewayClient {
   private createPersonClient(): PersonSessionClient {
     const boundUrl = this.url;
     const storage = this.personStorage;
-    return new PersonSessionClient({
+    const person: PersonSessionClient = new PersonSessionClient({
       storage,
+      // Plain HTTP pages have no WebCrypto, so they keep an unbound session.
+      keys: async () =>
+        crypto.subtle ? (await deviceSessionModule()).browserPersonKeys(boundUrl) : null,
       request: (method, params) => {
         if (this.url !== boundUrl || storage !== this.personStorage) {
           return Promise.reject(
@@ -362,9 +293,14 @@ export class GatewayClient {
           if (targetUrl !== boundUrl || storage !== this.personStorage) {
             throw new Error('Gateway endpoint changed during sign-in.');
           }
-          const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
-            clientKind: 'ui',
-            token: grant.accessToken,
+          const result = await person.connect(grant.accessToken, async (credential) => {
+            // Getting a ticket takes time; it must not reach a socket opened meanwhile.
+            if (socket !== this.ws || targetUrl !== this.url || storage !== this.personStorage)
+              throw new Error('Gateway connection changed during sign-in.');
+            return this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+              clientKind: 'ui',
+              ...credential,
+            });
           });
           if (!socket || socket !== this.ws || storage !== this.personStorage || this.disposed)
             throw new Error('Gateway connection changed during sign-in.');
@@ -402,33 +338,23 @@ export class GatewayClient {
         } catch (error) {
           storage.discardPending();
           if (uncommitted && !committed && !this.disposed) {
-            try {
-              if (
-                verifiedOnSocket &&
-                socket &&
-                socket === this.ws &&
-                socket.readyState === WebSocket.OPEN
-              ) {
-                await this.rawRequest(Methods.AUTH_SESSION_REVOKE, {
-                  sessionId: grant.session.id,
-                });
-              } else {
-                await revokeUncommittedBrowserGrant(targetUrl, grant);
-              }
-            } catch (revokeError) {
-              const reason = error instanceof Error ? error.message : String(error);
-              throw new AggregateError(
-                [error, revokeError],
-                `${reason} The uncommitted device session could not be revoked: ${
-                  revokeError instanceof Error ? revokeError.message : String(revokeError)
-                }`,
-              );
-            }
+            const { discardGrant } = await deviceSessionModule();
+            throw await discardGrant(
+              error,
+              targetUrl,
+              grant.session,
+              (send) => person.connect(grant.accessToken, send),
+              verifiedOnSocket && socket === this.ws && socket?.readyState === WebSocket.OPEN
+                ? () =>
+                    this.rawRequest(Methods.AUTH_SESSION_REVOKE, { sessionId: grant.session.id })
+                : undefined,
+            );
           }
           throw error;
         }
       },
     });
+    return person;
   }
 
   private insecureBlocked = false;
@@ -631,6 +557,8 @@ export class GatewayClient {
 
   async setAuthCredentials(auth: GatewayAuthCredentials, rememberMe?: boolean): Promise<void> {
     await this.person.restore();
+    // This session can never connect from here again, so a new sign-in may replace it.
+    if (this.lastAuthError?.code === 'AUTH_DPOP_UNAVAILABLE') await this.person.signOut();
     if (this.person.session && (await this.personStorage.load()) !== null)
       throw new Error('Sign out this device before switching accounts.');
     await saveDesktopCredentials(auth, rememberMe, true);
@@ -897,15 +825,26 @@ export class GatewayClient {
     }
   }
 
-  private async runStagedExchange<T>(operation: () => Promise<T>): Promise<T> {
+  /** Exchanges a sign-in secret for a device session, saved only once it is verified. */
+  private async exchangePerson(secret: PersonSignInSecret): Promise<void> {
     const storage = this.personStorage;
     storage.beginValidation();
     try {
-      return await operation();
+      await this.person.exchange({
+        ...secret,
+        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
+        deviceKind: 'command-center',
+      });
     } catch (error) {
       storage.discardPending();
       throw error;
     }
+    this.explicitSignIn = false;
+    this.startPersonRefresh();
+  }
+
+  private startPersonRefresh(): void {
+    this.person.startRefresh((error) => this.failPersonRefresh(error));
   }
 
   private async authenticate(socket: WebSocket): Promise<void> {
@@ -940,21 +879,13 @@ export class GatewayClient {
     if (this.person.session) {
       this.lastAuthPresentedProof = true;
       await this.person.accessToken(true);
-      this.person.startRefresh((error) => this.failPersonRefresh(error));
+      this.startPersonRefresh();
       return;
     }
     if (this.pairingCode) {
       this.lastAuthPresentedProof = true;
-      await this.runStagedExchange(() =>
-        this.person.exchange({
-          code: this.pairingCode!,
-          deviceName: 'Command Center browser',
-          deviceKind: 'command-center',
-        }),
-      );
+      await this.exchangePerson({ code: this.pairingCode });
       this.pairingCode = undefined;
-      this.explicitSignIn = false;
-      this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
     }
     if (this.pendingSignIn) {
@@ -977,19 +908,7 @@ export class GatewayClient {
           PASSWORD_TRANSPORT_INSECURE,
         );
       }
-      const device = {
-        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
-        deviceKind: 'command-center' as const,
-      };
-      await this.runStagedExchange(() =>
-        exchangeSignInSecret(
-          reading,
-          (secret) => this.person.exchange({ ...secret, ...device }),
-          this.url,
-        ),
-      );
-      this.explicitSignIn = false;
-      this.person.startRefresh((error) => this.failPersonRefresh(error));
+      await exchangeSignInSecret(reading, (secret) => this.exchangePerson(secret), this.url);
       return;
     }
     if (this.personStorage.required && !this.explicitSignIn) throw new PersonSessionEndedError();
@@ -1015,15 +934,7 @@ export class GatewayClient {
           'Use a person credential or pairing code to sign in.',
           'AUTH_PERSON_SESSION_REQUIRED',
         );
-      await this.runStagedExchange(() =>
-        this.person.exchange({
-          credential: this.auth.token!,
-          deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
-          deviceKind: 'command-center',
-        }),
-      );
-      this.explicitSignIn = false;
-      this.person.startRefresh((error) => this.failPersonRefresh(error));
+      await this.exchangePerson({ credential: this.auth.token });
       return;
     }
     if (!result.ok) throw new GatewayRequestError('Gateway authentication failed', 'AUTH_FAILED');

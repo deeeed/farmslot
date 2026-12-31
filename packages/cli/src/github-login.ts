@@ -41,7 +41,11 @@ export async function signInWithGitHub(
     const reply = parseGitHubReturn((await page.result).toString());
     if (!reply || 'error' in reply)
       throw new Error(gitHubReturnErrorMessage(reply ? reply.error : 'unavailable'));
-    return await exchangePerson({ url: gatewayUrl }, { github: { code: reply.code, verifier } });
+    return await exchangePerson(
+      { url: gatewayUrl },
+      { github: { code: reply.code, verifier } },
+      { bind: true },
+    );
   } finally {
     page.close();
   }

@@ -15,8 +15,10 @@ import { inlineSecretWork, type SecretWork } from './secret-work.js';
 export const PERSON_ACCESS_LIFETIME_MS = 60 * 60 * 1000;
 export const PERSON_REFRESH_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
-export interface PersonSessionRecord extends PersonDeviceSession {
+export interface PersonSessionRecord extends Omit<PersonDeviceSession, 'keyBound'> {
   refreshSecret: StoredSecret;
+  /** RFC 7638 thumbprint of the only device key this session accepts (ADR-087). */
+  dpopJkt?: string;
   sourceCredentialId?: string;
   /** The linked GitHub identity whose sign-in began this session. */
   externalIdentityId?: string;
@@ -38,6 +40,13 @@ export interface PersonSessionAuthority {
   accessId: string;
 }
 
+/** A key whose proof the gateway checked, for the session this request starts or refreshes. */
+export interface SessionKeyProof {
+  jkt: string;
+  /** Spends the proof. Runs once the caller's secret and key are accepted; throws to refuse. */
+  spend(): void;
+}
+
 export interface PersonSessionMutation<T> {
   next: CredentialStore;
   result: T;
@@ -57,6 +66,7 @@ export function personSessionInfo(record: PersonSessionRecord): PersonDeviceSess
     lastRefreshedAt: record.lastRefreshedAt,
     refreshExpiresAt: record.refreshExpiresAt,
     revokedAt: record.revokedAt,
+    keyBound: record.dpopJkt !== undefined,
   };
 }
 
@@ -135,6 +145,7 @@ export function exchangePersonCredential(
   device: PersonDeviceDescription,
   now: number,
   secrets: SecretWork = inlineSecretWork,
+  key?: SessionKeyProof,
 ): PersonSessionMutation<PersonSessionGrant> {
   const parsed = parseCredentialWire(credential);
   const source = parsed && store.credentials.find((record) => record.id === parsed.credentialId);
@@ -159,6 +170,7 @@ export function exchangePersonCredential(
     now,
     { sourceCredentialId: source.id },
     secrets,
+    key,
   );
 }
 
@@ -171,6 +183,7 @@ export function issuePersonSession(
   now: number,
   source: Pick<PersonSessionRecord, 'sourceCredentialId' | 'externalIdentityId'> = {},
   secrets: SecretWork = inlineSecretWork,
+  key?: SessionKeyProof,
 ): PersonSessionMutation<PersonSessionGrant> {
   const principal = store.principals.find((candidate) => candidate.id === principalId);
   if (principal?.subject.type !== 'person' || (principal.generation ?? 0) !== generation)
@@ -183,6 +196,7 @@ export function issuePersonSession(
       'Choose a device name and supported device kind.',
       'INVALID_PARAMS',
     );
+  key?.spend();
   const id = uniqueId(store.personSessions);
   const refresh = secrets.issue();
   const timestamp = new Date(now).toISOString();
@@ -197,6 +211,7 @@ export function issuePersonSession(
     revokedAt: null,
     refreshSecret: refresh.stored,
     ...source,
+    ...(key ? { dpopJkt: key.jkt } : {}),
   };
   return grantAccess(
     { ...store, personSessions: [...store.personSessions, session] },
@@ -212,6 +227,7 @@ export function refreshPersonSession(
   refreshToken: string,
   now: number,
   secrets: SecretWork = inlineSecretWork,
+  key?: SessionKeyProof,
 ): PersonSessionMutation<PersonSessionGrant> {
   const parsed = parsePersonSessionToken(refreshToken, 'fsr');
   const record = parsed && unendedPersonSession(store, parsed.id, now);
@@ -220,8 +236,12 @@ export function refreshPersonSession(
   const principal = store.principals.find((candidate) => candidate.id === record.principalId);
   const block = principal && authorityBlock(store, principal, now);
   if (block) throw authorityBlockError(block);
+  assertSessionKey(record, key?.jkt);
+  key?.spend();
   const session: PersonSessionRecord = {
     ...record,
+    // The first refresh with a proof binds the session; whoever holds the token first wins.
+    ...(key ? { dpopJkt: key.jkt } : {}),
     lastRefreshedAt: new Date(now).toISOString(),
     refreshExpiresAt: new Date(now + PERSON_REFRESH_LIFETIME_MS).toISOString(),
   };
@@ -235,6 +255,20 @@ export function refreshPersonSession(
     now,
     secrets,
   );
+}
+
+/** Refuses a bound session without its own key. An unbound session accepts any key, or none. */
+export function assertSessionKey(record: PersonSessionRecord, jkt: string | undefined): void {
+  if (record.dpopJkt === undefined || record.dpopJkt === jkt) return;
+  throw jkt === undefined
+    ? new CredentialStoreRefusalError(
+        'This sign-in is bound to a device key. Update this client, or sign in again.',
+        'AUTH_DPOP_REQUIRED',
+      )
+    : new CredentialStoreRefusalError(
+        'This sign-in is bound to another device key. Sign in again.',
+        'AUTH_DPOP_KEY_MISMATCH',
+      );
 }
 
 export function revokePersonSession(

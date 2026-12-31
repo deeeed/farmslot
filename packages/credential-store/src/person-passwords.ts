@@ -9,7 +9,11 @@ import {
 import { hashSecret, hashSecretAsync, sameStoredSecret } from './credential-secret.js';
 import type { CredentialStore, PersonPasswordRecord, StoredSecret } from './credential-store.js';
 import { CredentialStoreRefusalError } from './credential-store-lock.js';
-import { issuePersonSession, type PersonSessionMutation } from './person-sessions.js';
+import {
+  issuePersonSession,
+  type PersonSessionMutation,
+  type SessionKeyProof,
+} from './person-sessions.js';
 import { inlineSecretWork, type SecretWork } from './secret-work.js';
 
 export const PERSON_PASSWORD_MIN_LENGTH = 10;
@@ -19,6 +23,7 @@ export interface PersonPasswordExchange {
   password: string;
   principalId?: string;
   device: PersonDeviceDescription;
+  key?: SessionKeyProof;
 }
 
 /** Hashed once per process: a sign-in naming no password still derives, so timing hides who has one. */
@@ -239,6 +244,7 @@ export function commitVerifiedPersonPassword(
   device: PersonDeviceDescription,
   now: number,
   secrets: SecretWork,
+  key?: SessionKeyProof,
 ): PersonSessionMutation<VerifiedPasswordCommit> {
   const current = currentPasswordRecord(store, verified.principalId);
   if (!current) throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
@@ -256,6 +262,7 @@ export function commitVerifiedPersonPassword(
     now,
     {},
     secrets,
+    key,
   );
   return { next: issued.next, result: { status: 'issued', grant: issued.result } };
 }

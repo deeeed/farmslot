@@ -12,6 +12,7 @@ import { Events, Methods } from '@farmslot/protocol';
  * - `server.ts` `sendResponse`: the results below carry a credential. Refusals and every other result
  *   carry none: `auth.connect` returns a principal summary, `credential.list`, `auth.session.list`,
  *   `node.enrollment.list` and `llm.auth.list` return metadata, and `config.*` drops webhook secrets.
+ *   Connection tickets (ADR-087) leave over HTTP only, never in a frame.
  * - `server.ts` `sendEvent`, `broadcast`, `deliverResourceChanges`: only the event below.
  * - `fleet/node-rpc.ts`: requests to a node carry process environments, file contents and commands, so
  *   none of them are compressed. `node-connect-helpers.ts` sends two constant requests.

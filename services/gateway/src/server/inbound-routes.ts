@@ -1,9 +1,11 @@
 // Requests other services send here: GitHub and Jira webhooks, and the GitHub App's own two routes.
+// Also the key-bound sign-in routes, which clients call before they hold a socket.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { isGitHubIdentityRoute, serveGitHubIdentityRoute } from '../github-identity/http.js';
 import type { GatewayHttpMethod } from '../observability/performance.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
+import { isDpopRoute, serveDpopRoute } from '../security/dpop-http.js';
 import { handleGitHubWebhook, handleJiraWebhook } from '../webhook.js';
 
 export interface InboundRoute {
@@ -24,6 +26,12 @@ export function inboundRoute(
       metric: 'http.github-identity',
       label: 'github-identity',
       serve: () => serveGitHubIdentityRoute(req, res, runtime),
+    };
+  if (isDpopRoute(req, runtime))
+    return {
+      metric: 'http.auth-session',
+      label: 'auth-session',
+      serve: () => serveDpopRoute(req, res, runtime),
     };
   if (req.method !== 'POST') return undefined;
   if (req.url === '/webhook/github')

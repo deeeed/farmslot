@@ -21,12 +21,14 @@ import {
   type StagedPersonExchange,
   verifyAndSavePersonExchange,
 } from '../gateway-auth.js';
+import { deviceKeysPath, removeDeviceKey } from '../gateway-device-key.js';
 import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
   otherHostProfilesNote,
   profileForUrl,
+  profilesPath,
   resolveEnvGatewayUrl,
   saveProfiles,
   storedProfileCredential,
@@ -124,7 +126,7 @@ async function presentCredential(
       stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
     } catch (error) {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
-      stagedPerson = await exchangePerson(profile, { code: opts.code });
+      stagedPerson = await exchangePerson(profile, { code: opts.code }, { bind: true });
     }
   } else if (opts.token) {
     stagedSecret = { authMode: 'token', secret: opts.token };
@@ -140,10 +142,11 @@ async function presentCredential(
     stagedPerson = await withProgress(
       `Signing in to ${name}`,
       () =>
-        exchangePerson(profile, {
-          password,
-          ...(principalId ? { principalId } : {}),
-        }),
+        exchangePerson(
+          profile,
+          { password, ...(principalId ? { principalId } : {}) },
+          { bind: true },
+        ),
       !isMachineMode(output),
     );
   } else if (opts.github)
@@ -228,7 +231,11 @@ export function registerAuthCommands(program: Command): void {
             !isMachineMode(output),
           );
           if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED' && opts.token) {
-            const pending = await exchangePerson(profile, { credential: opts.token });
+            const pending = await exchangePerson(
+              profile,
+              { credential: opts.token },
+              { bind: true },
+            );
             stagedSecret = undefined;
             probe = await verifyAndSavePersonExchange(profile, profiles, pending);
             committedPerson = probe.state === 'authenticated';
@@ -303,6 +310,8 @@ export function registerAuthCommands(program: Command): void {
       const { name } = requireProfile(profiles, profileArg, output);
       const profile = profiles.gateways[name];
       const hadSecret = Boolean(profile.secret || profile.personSession);
+      const sessionId = profile.personSession?.session.id;
+      let revoked: boolean | undefined;
       if (profile.personSession) {
         if (!opts.yes) {
           if (!process.stdin.isTTY || output.json)
@@ -318,7 +327,7 @@ export function registerAuthCommands(program: Command): void {
         }
         const client = personSessionClient(profile, profiles);
         try {
-          await client.signOut();
+          revoked = await client.signOut();
         } finally {
           await client.dispose();
         }
@@ -326,8 +335,18 @@ export function registerAuthCommands(program: Command): void {
       delete profile.secret;
       delete profile.authMode;
       saveProfiles(profiles);
-      if (output.json) output.writeJson({ profile: name, loggedOut: hadSecret });
+      removeDeviceKey(sessionId, deviceKeysPath(profilesPath()));
+      if (output.json)
+        output.writeJson({
+          profile: name,
+          loggedOut: hadSecret,
+          ...(sessionId ? { revoked } : {}),
+        });
       else {
+        if (revoked === false)
+          output.write(
+            `${name}: the gateway did not confirm this sign-out. Revoke the device under Signed-in devices.\n`,
+          );
         output.write(
           hadSecret
             ? `${green('[OK]')} ${name}: credential removed\n`

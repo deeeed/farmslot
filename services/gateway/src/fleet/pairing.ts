@@ -3,7 +3,7 @@ import net from 'node:net';
 import { hostname, type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 import { promisify } from 'node:util';
 
-import { CredentialStoreRefusalError } from '@farmslot/credential-store';
+import { CredentialStoreRefusalError, type SessionKeyProof } from '@farmslot/credential-store';
 import {
   type GatewayListener,
   isTailscaleMagicDnsHostname,
@@ -657,6 +657,7 @@ export async function pairingExchangePersonSession(
   code: string,
   device: PersonDeviceDescription,
   runtime: GatewayAuthRuntime,
+  key?: SessionKeyProof,
 ): Promise<PersonSessionGrant> {
   const record = livePairingRecord(code);
   if (
@@ -675,6 +676,7 @@ export async function pairingExchangePersonSession(
       record.authority.principalId,
       record.principalGeneration ?? 0,
       device,
+      key,
     );
   } catch (error) {
     if (!(error instanceof CredentialStoreRefusalError)) {

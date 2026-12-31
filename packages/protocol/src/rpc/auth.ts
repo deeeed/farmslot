@@ -53,6 +53,10 @@ export interface GatewayAuthConnectParams {
   password?: string;
   clientName?: string;
   protocolVersion?: string;
+  /** A single-use ticket for a key-bound person session, with `dpop` and without `token`. */
+  ticket?: string;
+  /** The proof that this device holds the session's key (ADR-087). */
+  dpop?: string;
 }
 
 export interface GatewayAuthConnectResult {
@@ -72,6 +76,8 @@ export interface GatewayAuthConnectResult {
     /** `leanDeltas` in `native.session.subscribe`; older gateways refuse the parameter. */
     leanConversationDeltas?: 1;
     personSessions?: boolean;
+    /** `auth.connect` takes `ticket` and `dpop`; absent on gateways without key-bound sessions. */
+    wsTickets?: 1;
     /** Present when the gateway serves a GitHub organization, whose login it names. */
     githubSignIn?: { organization: string };
     /** Client shell selection; every RPC still checks current server authority. */
@@ -259,6 +265,8 @@ export interface PersonDeviceSession extends PersonDeviceDescription {
   lastRefreshedAt: string;
   refreshExpiresAt: string;
   revokedAt: string | null;
+  /** Usable only with one device's key (ADR-087). Older gateways leave it out. */
+  keyBound?: boolean;
 }
 
 /** The only person authentication value permitted in persistent client storage. */
@@ -280,7 +288,11 @@ export type PersonSignInSecret =
   | { password: string; principalId?: string }
   | { github: GitHubSignInProof };
 
-export type PersonSessionExchangeParams = PersonDeviceDescription & PersonSignInSecret;
+export type PersonSessionExchangeParams = PersonDeviceDescription &
+  PersonSignInSecret & {
+    /** Binds the new session to the key that signed this proof. */
+    dpop?: string;
+  };
 
 /**
  * Unauthenticated sign-in hint, in `details.signIn` of an `auth.connect` refusal. It names no
@@ -409,6 +421,7 @@ export function parsePersonDeviceSession(value: unknown): PersonDeviceSession | 
     lastRefreshedAt: value.lastRefreshedAt,
     refreshExpiresAt: value.refreshExpiresAt,
     revokedAt: value.revokedAt,
+    ...(typeof value.keyBound === 'boolean' ? { keyBound: value.keyBound } : {}),
   };
 }
 

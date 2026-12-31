@@ -12,14 +12,16 @@ import {
   type StreamFrameV2,
 } from '@farmslot/protocol';
 
+import type { SocketAuthenticator } from '../../lib/gateway-device-keys';
 import { gatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 
 import { DeviceLiveSession, type DeviceLiveState } from './device-live-session';
-import { DeviceStreamSocket, streamAuthParams } from './device-stream-socket';
+import { DeviceStreamSocket } from './device-stream-socket';
 
 const unexpected = () => assert.fail();
 const target = { slotId: 'app-1', resourceId: 'ios-sim' };
 const headers = gatewayHttpAuthHeaders({ token: 'stream-secret' });
+const authenticate: SocketAuthenticator = (send) => send({ token: 'stream-secret' });
 
 function frame(resourceIndex: number, seq: number): Uint8Array {
   return encodeStreamFrameV2({
@@ -69,13 +71,7 @@ async function serve(
   return { url: `ws://127.0.0.1:${address.port}`, requests, upgrades };
 }
 
-test('the credential travels in auth.connect only, for a token and for a password', async (t) => {
-  assert.deepEqual(streamAuthParams(headers), { token: 'stream-secret' });
-  assert.deepEqual(streamAuthParams(gatewayHttpAuthHeaders({ password: 'pä:ss word' })), {
-    password: 'pä:ss word',
-  });
-  assert.deepEqual(streamAuthParams({}), {});
-
+test('the credential travels in auth.connect only', async (t) => {
   const gateway = await serve(t, () => ({ ok: true }));
   const socket = new DeviceStreamSocket(gateway.url, target, {
     onFrame: unexpected,
@@ -83,7 +79,7 @@ test('the credential travels in auth.connect only, for a token and for a passwor
     onClosed: unexpected,
   });
   t.after(() => socket.close());
-  await socket.authenticate(headers);
+  await socket.authenticate(authenticate);
   assert.deepEqual(gateway.requests[0]?.params, {
     clientKind: 'companion',
     token: 'stream-secret',
@@ -106,7 +102,7 @@ test('the keyframe sent right behind the subscribe response is not lost', async 
     onClosed: unexpected,
   });
   t.after(() => socket.close());
-  await socket.authenticate(headers);
+  await socket.authenticate(authenticate);
   await socket.subscribe('grid');
   // The next reply follows both frames on the wire.
   await socket.requestKeyframe();
@@ -124,6 +120,7 @@ test('live video falls back with a reason when the player or the node cannot do 
       const session = new DeviceLiveSession({
         url: gateway.url,
         headers,
+        authenticate,
         target,
         tier: 'grid',
         inject: unexpected,

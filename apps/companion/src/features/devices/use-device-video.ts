@@ -51,6 +51,7 @@ export function useDeviceVideo(
     const attempted = new DeviceLiveSession({
       url: client.gatewayUrl,
       ...latest.current,
+      authenticate: client.authenticateSocket,
       target: { slotId, resourceId },
       native: nativeVideo(),
       inject: (script) => webView.current?.injectJavaScript(script),

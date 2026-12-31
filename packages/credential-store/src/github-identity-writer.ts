@@ -21,7 +21,7 @@ import {
   removeGitHubAppSecrets,
   writeGitHubAppSecrets,
 } from './github-app-secrets.js';
-import { issuePersonSession } from './person-sessions.js';
+import { issuePersonSession, type SessionKeyProof } from './person-sessions.js';
 import { prepareSecretWork } from './secret-work.js';
 
 /** What `farmslot org init` learned from GitHub. */
@@ -77,6 +77,7 @@ export class GitHubIdentityWriter {
   async signIn(
     member: ConfirmedGitHubMember,
     device: PersonDeviceDescription,
+    key?: SessionKeyProof,
   ): Promise<PersonSessionGrant> {
     const secrets = await prepareSecretWork([], 2);
     return mutateCredentialStore(this.runtime, false, (store) =>
@@ -89,6 +90,7 @@ export class GitHubIdentityWriter {
           this.now(),
           { externalIdentityId: identity.id },
           secrets,
+          key,
         ),
       ),
     );

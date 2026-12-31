@@ -1,26 +1,43 @@
+import type { JsonWebKey } from 'node:crypto';
 import os from 'node:os';
 
 // gateway-auth.ts — auth probing + login flows against a gateway (ADR-036).
 // Uses the shared gateway authentication and person-device session contracts.
 import {
   exchangeSignInSecret,
-  type GatewayAuthConnectResult,
   type PairingExchangeResult,
+  type PersonDeviceSession,
   type PersonSessionAuth,
   PersonSessionClient,
-  PersonSessionEndedError,
+  type PersonSessionKeys,
   type PersonSignInSecret,
   type SelfPrincipalSummary,
 } from '@farmslot/protocol';
+import { DPOP_DISCOVERY_PATH, parseGatewayDpopDiscovery } from '@farmslot/protocol/dpop';
+import { GatewayPersonKeys } from '@farmslot/protocol/person-session-keys';
 
 import {
   forgetRejectedPersonCredential,
   GatewayClient,
   GatewayConnectionError,
   type GatewayCredential,
-  GatewayRpcError,
 } from './gateway-client.js';
-import { type GatewayProfile, type GatewayProfilesFile, saveProfiles } from './gateway-profiles.js';
+import { withStoredBinding } from './gateway-credential.js';
+import {
+  deviceKeySigner,
+  deviceKeysPath,
+  newDeviceKey,
+  removeDeviceKey,
+  saveDeviceKey,
+  storedDeviceSigner,
+} from './gateway-device-key.js';
+import { gatewayFetch } from './gateway-errors.js';
+import {
+  type GatewayProfile,
+  type GatewayProfilesFile,
+  profilesPath,
+  saveProfiles,
+} from './gateway-profiles.js';
 
 export const AUTH_PROBE_TIMEOUT_MS = 5_000;
 
@@ -32,6 +49,25 @@ export interface GatewayAuthProbe {
   detail?: string;
   principal?: SelfPrincipalSummary;
   errorCode?: string;
+  /** The gateway takes key-bound sign-ins, as it said on the socket. */
+  wsTickets?: boolean;
+}
+
+/**
+ * Whether the profile's address forwards the HTTP routes of key-bound sign-in. A proxy that passes
+ * only `/ws` keeps people unbound, and locks them out once the gateway requires device keys.
+ */
+export async function deviceKeyRoutesReachable(url: string): Promise<boolean> {
+  try {
+    const response = await gatewayFetch(
+      new URL(DPOP_DISCOVERY_PATH, url.replace(/^ws/iu, 'http')),
+      { redirect: 'error', signal: AbortSignal.timeout(AUTH_PROBE_TIMEOUT_MS) },
+    );
+    return response.ok && parseGatewayDpopDiscovery(await response.json()) !== null;
+  } catch {
+    // Any failure, or a page that is not JSON, means the same to Doctor: not reachable here.
+    return false;
+  }
 }
 
 /**
@@ -44,19 +80,9 @@ export async function probeGatewayAuth(
   credential: GatewayCredential | undefined,
   timeoutMs: number = AUTH_PROBE_TIMEOUT_MS,
 ): Promise<GatewayAuthProbe> {
-  const client = new GatewayClient({
-    url,
-    timeout: timeoutMs,
-    credential: credential?.personSession ? credential : null,
-  });
+  const client = new GatewayClient({ url, timeout: timeoutMs, credential: credential ?? null });
   try {
-    const current = credential?.personSession ? await client.currentCredentials() : credential;
-    const result = await client.call<GatewayAuthConnectResult>('auth.connect', {
-      clientKind: 'ui',
-      clientName: 'farmslot-cli',
-      ...(current?.token ? { token: current.token } : {}),
-      ...(current?.password ? { password: current.password } : {}),
-    });
+    const result = await client.authenticate();
     if (result.principal?.subjectKind === 'person' && credential?.forgetLegacyPerson) {
       await credential.forgetLegacyPerson();
       return {
@@ -67,7 +93,12 @@ export async function probeGatewayAuth(
     }
     return result.authMode === 'none'
       ? { state: 'no-auth', authMode: 'none', principal: result.principal }
-      : { state: 'authenticated', authMode: result.authMode, principal: result.principal };
+      : {
+          state: 'authenticated',
+          authMode: result.authMode,
+          principal: result.principal,
+          ...(result.capabilities?.wsTickets === 1 ? { wsTickets: true } : {}),
+        };
   } catch (err) {
     await forgetRejectedPersonCredential(err, credential);
     const detail = err instanceof Error ? err.message : String(err);
@@ -79,7 +110,7 @@ export async function probeGatewayAuth(
     return {
       state: 'inactive',
       detail,
-      ...(err instanceof GatewayRpcError || err instanceof PersonSessionEndedError
+      ...(err instanceof Error && 'code' in err && typeof err.code === 'string'
         ? { errorCode: err.code }
         : {}),
     };
@@ -127,9 +158,23 @@ export function personSessionClient(
   profile: GatewayProfile,
   profiles: GatewayProfilesFile,
 ): PersonSessionClient {
-  return new PersonSessionClient({
+  let keys: GatewayPersonKeys | null = null;
+  const deviceSigner = ({ id }: PersonDeviceSession) =>
+    storedDeviceSigner(id, deviceKeysPath(profilesPath()));
+  const client: PersonSessionClient = new PersonSessionClient({
+    keys: async (session) => {
+      const signer = session?.keyBound && deviceSigner(session);
+      if (signer)
+        keys ??= new GatewayPersonKeys({
+          url: profile.url,
+          clientKind: 'ui',
+          signer,
+          fetch: gatewayFetch,
+        });
+      return keys;
+    },
     storage: {
-      load: async () => profile.personSession ?? null,
+      load: async () => withStoredBinding(profile.personSession, deviceSigner),
       save: async (value) => {
         if (value) {
           profile.personSession = value;
@@ -146,14 +191,17 @@ export function personSessionClient(
       new GatewayClient({
         url: profile.url,
         timeout: 5_000,
-        credential: accessToken ? { token: accessToken } : null,
+        credential: accessToken ? { token: accessToken, keys: client } : null,
       }).call(method, params),
   });
+  return client;
 }
 
 export interface StagedPersonExchange {
   accessToken: string;
   personSession: PersonSessionAuth;
+  /** Set when the session was bound to a new device key, which is not on disk yet. */
+  bound?: { key: JsonWebKey; keys: PersonSessionKeys };
   /** Revokes the newly issued device session on the gateway when verification fails. */
   discard: () => Promise<void>;
 }
@@ -161,24 +209,37 @@ export interface StagedPersonExchange {
 /**
  * Exchanges a person credential, pairing code, or password for a device session in memory without
  * mutating or writing gateways.json. Call `verifyAndSavePersonExchange` to probe and commit it.
+ * `bind` ties the session to a new device key where the gateway supports it. Only `farmslot login`
+ * asks for that: an older CLI on this machine cannot use a bound session.
  */
 export async function exchangePerson(
   profile: Pick<GatewayProfile, 'url'>,
   input: PersonSignInSecret,
+  { bind = false }: { bind?: boolean } = {},
 ): Promise<StagedPersonExchange> {
   let staged: PersonSessionAuth | null = null;
+  const key = newDeviceKey();
+  const keys = new GatewayPersonKeys({
+    url: profile.url,
+    clientKind: 'ui',
+    signer: deviceKeySigner(key),
+    fetch: gatewayFetch,
+    // Nothing binds a CLI session later, so a passing outage must not leave it unbound for good.
+    bindOrFail: true,
+  });
   const client = new PersonSessionClient({
+    keys: async () => (bind ? keys : null),
     storage: {
       load: async () => staged,
       save: async (value) => {
         staged = value;
       },
     },
-    request: (method, params, accessToken) =>
+    request: (method, params) =>
       new GatewayClient({
         url: profile.url,
         timeout: AUTH_PROBE_TIMEOUT_MS,
-        credential: accessToken ? { token: accessToken } : null,
+        credential: null,
       }).call(method, params),
   });
   const device = {
@@ -193,14 +254,15 @@ export async function exchangePerson(
     );
     if (!staged) throw new Error('Gateway returned an invalid person session.');
     const session: PersonSessionAuth = staged;
+    const bound = session.session.keyBound ? { key, keys } : undefined;
     const discard = async (): Promise<void> => {
       await new GatewayClient({
         url: profile.url,
         timeout: AUTH_PROBE_TIMEOUT_MS,
-        credential: { token: accessToken },
+        credential: { token: accessToken, keys: bound?.keys },
       }).call('auth.session.revoke', { sessionId: session.session.id });
     };
-    return { accessToken, personSession: session, discard };
+    return { accessToken, personSession: session, bound, discard };
   } finally {
     await client.dispose();
   }
@@ -226,7 +288,7 @@ export async function verifyAndSavePersonExchange(
   const saveFn = options.save ?? saveProfiles;
   let probe: GatewayAuthProbe;
   try {
-    probe = await probeFn(profile.url, { token: staged.accessToken });
+    probe = await probeFn(profile.url, { token: staged.accessToken, keys: staged.bound?.keys });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     try {
@@ -271,7 +333,15 @@ export async function verifyAndSavePersonExchange(
   profile.personSession = staged.personSession;
   profile.authMode = 'token';
   delete profile.secret;
+  const keysPath = deviceKeysPath(profilesPath());
+  const { id } = staged.personSession.session;
+  let keyStored = false;
   try {
+    // The key first: a saved session without its key could not be used.
+    if (staged.bound) {
+      saveDeviceKey(id, staged.bound.key, keysPath);
+      keyStored = true;
+    }
     saveFn(profiles);
   } catch (error) {
     if (previousSession !== undefined) profile.personSession = previousSession;
@@ -290,8 +360,11 @@ export async function verifyAndSavePersonExchange(
           discardError instanceof Error ? discardError.message : String(discardError)
         }`,
       );
+    } finally {
+      if (keyStored) removeDeviceKey(id, keysPath);
     }
     throw error;
   }
+  if (previousSession?.session.id !== id) removeDeviceKey(previousSession?.session.id, keysPath);
   return probe;
 }

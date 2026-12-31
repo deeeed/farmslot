@@ -20,6 +20,7 @@ import { GitHubIdentityService, startMembershipMonitor } from '../github-identit
 
 import { CredentialStoreRuntime } from './credential-store.js';
 import { CredentialStoreWriter } from './credential-store-writer.js';
+import { createGatewayDpop, type GatewayDpop } from './dpop.js';
 import { PrincipalResolver } from './principal-resolver.js';
 
 export type GatewayAuthMode = 'none' | 'token' | 'password';
@@ -44,6 +45,7 @@ export interface GatewayAuthRuntime {
   writer: CredentialStoreWriter;
   resolver: PrincipalResolver;
   github: GitHubIdentityService;
+  dpop: GatewayDpop;
   onAuthenticationPoll?: () => void;
   /** Maximum concurrent password scrypt verifications admitted gateway-wide across all clients. */
   maxConcurrentPasswordVerifications?: number;
@@ -169,6 +171,7 @@ export function createGatewayAuthRuntime(
     writer: new CredentialStoreWriter(store, false, now),
     resolver,
     github: new GitHubIdentityService(store, now),
+    dpop: createGatewayDpop(env),
   };
 }
 
@@ -235,18 +238,18 @@ export async function authenticateGatewayClient(params: {
   runtime: GatewayAuthRuntime;
   connectParams: GatewayAuthConnectParams;
   clientIp: string;
+  /** Throws to refuse a valid credential here; the attempt then still counts as failed. */
+  admit?: (authentication?: AuthenticationRef) => Promise<void>;
 }): Promise<GatewayAuthResult> {
   const { limiter } = params.runtime;
-  // A loopback client (the local browser or hosted Command Center connecting to
-  // ws://localhost) already implies same-machine trust — a local process can read the
-  // token file anyway. Rate-limiting it just locks out a *valid* token for the window
-  // after a few stale-token retries share the 127.0.0.1 bucket, so exempt it.
+  // A loopback client already implies same-machine trust: a local process can read the
+  // token file anyway. Rate-limiting it only locks out a *valid* token after a few
+  // stale-token retries share the 127.0.0.1 bucket, so exempt it.
   //
   // Only exempt when we are NOT trusting proxy headers: without proxy trust, clientIp
   // is the real socket peer (unspoofable), so a loopback IP is a genuine local client.
-  // With proxy trust on there is a reverse proxy in front, clientIp comes from
-  // X-Forwarded-For and a remote client could forge 127.0.0.1 — never exempt then, so
-  // brute-force protection stays on for remote callers.
+  // With proxy trust on, clientIp comes from X-Forwarded-For and a remote client could
+  // forge 127.0.0.1, so never exempt then.
   const rateLimitApplies = authRateLimitApplies(params.runtime, params.clientIp);
   if (rateLimitApplies) {
     const rateLimited = limiter.check(params.clientIp);
@@ -286,6 +289,7 @@ export async function authenticateGatewayClient(params: {
           : 'credential_mismatch',
     };
   }
+  await params.admit?.(resolution.authentication);
   limiter.reset(params.clientIp);
   return {
     ok: true,
@@ -467,7 +471,6 @@ export function resolveRequestIp(
 export function sanitizeAuthFailureReason(reason: string | undefined): string {
   if (!reason) return 'unauthorized';
   if (reason.includes('mismatch')) return 'credential_mismatch';
-  if (reason.includes('missing')) return reason;
   return reason;
 }
 
@@ -489,7 +492,7 @@ export function getHttpCredential(
     return undefined;
   }
   if (headerOnly) return undefined;
-  const queryToken = getQueryCredential(req.url, 'token');
+  const queryToken = getQueryToken(req.url);
   if (queryToken) return { value: queryToken, transport: 'token' };
   const cookieToken = getCookieValue(req.headers.cookie, HTTP_AUTH_COOKIE);
   return cookieToken ? { value: cookieToken, transport: 'token' } : undefined;
@@ -499,17 +502,14 @@ export function getHttpCredential(
 // token parameter presents an issued or paired credential.
 // Query secrets are intrinsically more exposed than headers, so the gateway must
 // never log raw req.url and fetch-capable clients keep credentials in headers.
-function getQueryCredential(
-  url: string | undefined,
-  name: 'token' | 'password',
-): string | undefined {
+function getQueryToken(url: string | undefined): string | undefined {
   if (!url) return undefined;
   const queryStart = url.indexOf('?');
   if (queryStart < 0) return undefined;
   const hashStart = url.indexOf('#', queryStart);
   const query = url.slice(queryStart + 1, hashStart >= 0 ? hashStart : undefined);
   const params = new URLSearchParams(query);
-  return nonEmpty(params.get(name) ?? undefined);
+  return nonEmpty(params.get('token') ?? undefined);
 }
 
 function getCookieValue(

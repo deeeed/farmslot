@@ -43,6 +43,10 @@ test("the gateway host's secret files feed the secret-value rule", async (t) => 
   );
   await put(path.join(userHome, '.config', 'litellm', 'api-key'), 'litellm-key-0000\n');
   await put(
+    path.join(path.dirname(stores.profiles), 'gateway-keys.json'),
+    JSON.stringify({ version: 1, keys: { session: { x: 'public-half', d: 'device-key-7777' } } }),
+  );
+  await put(
     path.join(path.dirname(stores.profiles), 'evidence-r2.secret'),
     'SINKACCESSKEY:sink/secret+value\n',
   );
@@ -58,6 +62,7 @@ test("the gateway host's secret files feed the secret-value rule", async (t) => 
     'setup-node-token-4321',
     'automation-token-9999',
     'litellm-key-0000',
+    'device-key-7777',
   ])
     assert.ok(inputs.secretValues.includes(value), value);
 });

@@ -77,7 +77,8 @@ the previous definition put back, started again only if it was running. If the f
 cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`. Until an operator restores or removes that file, `install` refuses to run again.
 
 A reinstall keeps environment values it does not set itself, such as a hand-added
-`FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS`, and prints their names, never their values. It always sets
+`FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS` or `FARMSLOT_GATEWAY_DPOP`
+([device keys](../reference/identity-and-credentials.md#device-keys)), and prints their names, never their values. It always sets
 the port, host, home and `PATH`. The `FARMSLOT_GATEWAY_TLS_*` values follow the certificates found at
 install time, so a removed certificate is dropped.
 

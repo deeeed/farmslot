@@ -92,8 +92,11 @@ export function applyGatewayCors(req: IncomingMessage, res: ServerResponse): boo
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     if (credentialed) res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, DPoP');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
+    // Key-bound sign-in adds a header, so every one of its requests is preflighted.
+    if (req.method === 'OPTIONS') res.setHeader('Access-Control-Max-Age', '600');
   }
   return true;
 }

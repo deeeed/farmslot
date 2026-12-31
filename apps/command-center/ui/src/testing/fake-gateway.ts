@@ -68,6 +68,7 @@ const GLOBAL_KEYS = [
   'history',
   'WebSocket',
   'BroadcastChannel',
+  'crypto',
 ] as const;
 
 /** A test (or suite-level shim) that runs `fn` once the fake is no longer needed. */
@@ -206,6 +207,11 @@ export function installFakeGateway(t: AfterHookHost, principalId = 'operator'): 
     history: { replaceState: () => {} },
     WebSocket: Socket,
     BroadcastChannel: undefined,
+    // Like a plain HTTP page: no `subtle`, so a sign-in here is not bound to a device key.
+    crypto: {
+      getRandomValues: crypto.getRandomValues.bind(crypto),
+      randomUUID: crypto.randomUUID.bind(crypto),
+    },
   };
   for (const key of GLOBAL_KEYS)
     Object.defineProperty(globalThis, key, { configurable: true, value: values[key] });

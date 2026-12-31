@@ -4,6 +4,7 @@ import {
   type Principal,
   type PrincipalSubject,
 } from '@farmslot/protocol';
+import { SHA256_BASE64URL } from '@farmslot/protocol/dpop';
 
 import type {
   CredentialRecord,
@@ -226,6 +227,17 @@ function validSessionId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value);
 }
 
+/** The optional fields: what the session came from, and the device key it is bound to. */
+function validSessionOrigin(value: Record<string, unknown>): boolean {
+  const { sourceCredentialId, externalIdentityId, dpopJkt } = value;
+  return (
+    (sourceCredentialId === undefined ||
+      (typeof sourceCredentialId === 'string' && sourceCredentialId !== '')) &&
+    (externalIdentityId === undefined || validSessionId(externalIdentityId)) &&
+    (dpopJkt === undefined || (typeof dpopJkt === 'string' && SHA256_BASE64URL.test(dpopJkt)))
+  );
+}
+
 function validatePersonSession(
   value: unknown,
   path: string,
@@ -249,9 +261,7 @@ function validatePersonSession(
     (value.revokedAt !== null &&
       (typeof value.revokedAt !== 'string' || !isIsoUtc(value.revokedAt))) ||
     !isStoredSecret(value.refreshSecret) ||
-    (value.sourceCredentialId !== undefined &&
-      (typeof value.sourceCredentialId !== 'string' || !value.sourceCredentialId)) ||
-    (value.externalIdentityId !== undefined && !validSessionId(value.externalIdentityId))
+    !validSessionOrigin(value)
   )
     fail(path, 'personSessions[' + index + '] is invalid');
 }

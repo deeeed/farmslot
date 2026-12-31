@@ -65,6 +65,19 @@ try {
   });
   assert.equal(rateLimited.rateLimited, true);
 
+  // A valid credential refused by `admit` counts as a failure and clears none.
+  const admitLimited = { ...runtime, limiter: new GatewayAuthRateLimiter(2, 60_000) };
+  const refusedByAdmit = () =>
+    authenticateGatewayClient({
+      runtime: admitLimited,
+      connectParams: { clientKind: 'ui', token: secret },
+      clientIp: '7.7.7.7',
+      admit: () => Promise.reject(new Error('refused here')),
+    });
+  await assert.rejects(refusedByAdmit(), /refused here/);
+  await assert.rejects(refusedByAdmit(), /refused here/);
+  assert.equal((await refusedByAdmit()).rateLimited, true);
+
   // Attempts still verifying count against the limit: of three concurrent bad tokens, only the
   // first is admitted.
   const concurrentLimited = { ...runtime, limiter: new GatewayAuthRateLimiter(1, 60_000) };

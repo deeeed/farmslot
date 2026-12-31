@@ -49,6 +49,12 @@ export function readGatewayProfiles(file: string): GatewayProfilesFile {
     : { gateways: {} };
 }
 
+/** The private halves of the CLI's device keys (ADR-087), in `gateway-keys.json` by the profiles. */
+async function deviceKeySecrets(profiles: string): Promise<string[]> {
+  const text = await optionalText(path.join(path.dirname(profiles), 'gateway-keys.json'));
+  return [...(text ?? '').matchAll(/"d"\s*:\s*"([^"]+)"/g)].map((match) => match[1]!);
+}
+
 /**
  * Secret values, users and machines the scrubber removes, read from the gateway host: the
  * provider environment (`<home>/providers.env`), the node token (`<home>/node.secret`, or the
@@ -76,6 +82,7 @@ export async function traceScrubInputs(
   for (const credential of gatewayProfileCredentials(readGatewayProfiles(stores.profiles))) {
     if (credential.length >= 8) secretValues.push(credential);
   }
+  secretValues.push(...(await deviceKeySecrets(stores.profiles)));
   // What this host sends evidence sinks, exported or stored (ADR-082).
   const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
   secretValues.push(...sinkSecrets.filter((value) => value.length >= 8));
