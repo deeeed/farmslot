@@ -1,0 +1,1 @@
+- Switch gateway from the header of every main tab except Settings. The pill shows the current gateway and its connection status.

@@ -47,8 +47,8 @@ export function useSettingsController({
 
   useEffect(() => {
     const value = typeof requestedSheet === 'string' ? requestedSheet : requestedSheet?.[0];
-    if (value === 'quick-asks') {
-      setActiveSheet('quick-asks');
+    if (value === 'quick-asks' || value === 'gateway') {
+      setActiveSheet(value);
       onConsumeRequestedSheet();
     }
   }, [onConsumeRequestedSheet, requestedSheet]);

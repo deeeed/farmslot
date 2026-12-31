@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { registerConnectionIpc } from '../src/connection-ipc.mjs';
+import { createConnections, registerConnectionIpc } from '../src/connection-ipc.mjs';
 import { createConnectionStore } from '../src/connection-profiles.mjs';
 
 const LOCAL = 'ws://127.0.0.1:7777/ws';
@@ -46,6 +46,12 @@ function personSession(letter) {
     },
   };
 }
+
+/** The same device session after a refresh. */
+const refreshed = (letter) => ({
+  ...personSession(letter),
+  refreshToken: `fsr_${letter.repeat(32)}_${'c'.repeat(43)}`,
+});
 
 async function temporaryStore(t) {
   const directory = await mkdtemp(join(tmpdir(), 'farmslot-profiles-'));
@@ -175,37 +181,71 @@ test('a failed write keeps the previous profiles, and later changes still run', 
   assert.equal((await files.saved()).profiles.length, 3);
 });
 
-/** The registered handlers over a real store; `calls` records what the window was asked to do. */
+/** What a window holds: its own connection, and in `calls` what a change asked of it. */
+function windowState(number, connection = null) {
+  const calls = [];
+  return {
+    primary: number === 1,
+    slot: { number },
+    calls,
+    getConnection: () => connection,
+    setConnection: (next) => {
+      connection = next;
+    },
+    resetUi: async ({ reload }) => {
+      calls.push(`reset:${reload}`);
+      return reload;
+    },
+    refreshTray: () => calls.push('tray'),
+    leavePage: async () => calls.push(`leave ${connection?.url}`),
+    openFresh: async () => calls.push(`open ${connection.url}`),
+    forgetRoute: () => calls.push('forget-route'),
+    reloadForCsp: () => calls.push('csp'),
+    checkUiUpdate: () => calls.push('ui-update'),
+    show: async () => calls.push('show'),
+    start: async () => calls.push('start'),
+  };
+}
+
+/** The registered handlers over a real store and the open windows, the first one primary. */
 async function connectionIpc(t) {
   const files = await temporaryStore(t);
   const store = files.open();
   const handlers = new Map();
-  const calls = [];
-  let connection = null;
+  const windows = [windowState(1)];
+  const connections = createConnections({
+    store,
+    windows: () => windows,
+    createWindow: async (id) => {
+      const free = (slot) => windows.every((window) => window.slot.number !== slot);
+      const number = store.loginSlots(id).find(free) ?? [2, 3, 4].find(free);
+      const window = windowState(number, store.get(id, number));
+      windows.push(window);
+      return window;
+    },
+    onProfilesChanged: () => {},
+  });
   registerConnectionIpc(
     { handle: (channel, handler) => handlers.set(channel, handler) },
-    {
-      store,
-      assertSender: (event) => {
-        if (!event.trusted) throw new Error('Untrusted desktop request.');
-      },
-      getConnection: () => connection,
-      setConnection: (next) => {
-        connection = next;
-      },
-      resetUi: async ({ reload }) => {
-        calls.push(`reset:${reload}`);
-        return reload;
-      },
-      refreshTray: () => calls.push('tray'),
-      forgetRoute: () => calls.push('forget-route'),
-      reloadForCsp: () => calls.push('csp'),
-      checkUiUpdate: () => calls.push('ui-update'),
+    connections,
+    (event) => {
+      if (!event.window) throw new Error('Untrusted desktop request.');
+      return event.window;
     },
   );
-  const invoke = async (channel, ...values) =>
-    handlers.get(`desktop:${channel}`)({ trusted: true }, ...values);
-  return { files, store, handlers, calls, invoke };
+  const from =
+    (window) =>
+    async (channel, ...values) =>
+      handlers.get(`desktop:${channel}`)({ window }, ...values);
+  return {
+    files,
+    store,
+    handlers,
+    windows,
+    from,
+    calls: windows[0].calls,
+    invoke: from(windows[0]),
+  };
 }
 
 test('switching gateways replaces the live connection and its route, with no credential of the other', async (t) => {
@@ -214,7 +254,14 @@ test('switching gateways replaces the live connection and its route, with no cre
   const remote = await invoke('save-profile', { name: 'Remote', url: REMOTE });
   calls.length = 0;
   await invoke('switch-profile', remote);
-  assert.deepEqual(calls, ['forget-route', 'reset:false', 'ui-update']);
+  assert.deepEqual(calls, [
+    // The page being left is gone before the window has the next gateway's credential.
+    `leave ${LOCAL}`,
+    'forget-route',
+    'reset:false',
+    `open ${REMOTE}`,
+    'ui-update',
+  ]);
   assert.deepEqual(await invoke('load-connection'), { url: REMOTE, rememberMe: true });
   assert.equal((await invoke('list-profiles')).activeProfileId, remote);
   await assert.rejects(invoke('delete-profile', remote), /Switch to another gateway/);
@@ -226,11 +273,11 @@ test('a token refresh that ends after a switch stays with its own gateway', asyn
   const local = store.list().activeProfileId;
   const remote = await invoke('save-profile', { name: 'Remote', url: REMOTE });
   await invoke('switch-profile', remote);
-  await invoke('save-connection', { url: LOCAL, personSession: personSession('d') });
+  await invoke('save-connection', { url: LOCAL, personSession: refreshed('a') });
   assert.deepEqual(await invoke('load-connection'), { url: REMOTE, rememberMe: true });
   const saved = await files.saved();
   assert.equal(saved.activeProfileId, remote);
-  assert.deepEqual(saved.profiles.find(({ id }) => id === local).personSession, personSession('d'));
+  assert.deepEqual(saved.profiles.find(({ id }) => id === local).personSession, refreshed('a'));
   await invoke('delete-profile', local);
   await assert.rejects(
     invoke('save-connection', { url: LOCAL, personSession: personSession('a') }),
@@ -244,15 +291,12 @@ test('a token refresh that arrives while a switch is being written cannot undo t
   const remote = await invoke('save-profile', { name: 'Remote', url: REMOTE });
   await Promise.all([
     invoke('switch-profile', remote),
-    invoke('save-connection', { url: LOCAL, personSession: personSession('d') }),
+    invoke('save-connection', { url: LOCAL, personSession: refreshed('a') }),
   ]);
   assert.equal((await invoke('load-connection')).url, REMOTE);
   const saved = await files.saved();
   assert.equal(saved.activeProfileId, remote);
-  assert.deepEqual(
-    saved.profiles.find(({ url }) => url === LOCAL).personSession,
-    personSession('d'),
-  );
+  assert.deepEqual(saved.profiles.find(({ url }) => url === LOCAL).personSession, refreshed('a'));
 });
 
 test('connecting to another address keeps the signed-in gateway, and only a verified login is saved', async (t) => {
@@ -276,7 +320,174 @@ test('connecting to another address keeps the signed-in gateway, and only a veri
 
 test('every connection request refuses an untrusted sender', async (t) => {
   const { handlers } = await connectionIpc(t);
-  assert.equal(handlers.size, 7);
+  assert.equal(handlers.size, 8);
   for (const handler of handlers.values())
-    assert.throws(() => handler({ trusted: false }), /Untrusted desktop request/);
+    assert.throws(() => handler({ window: null }), /Untrusted desktop request/);
+});
+
+/** The first window on LOCAL, and a second one opened on REMOTE, each signed in. */
+async function twoWindows(t) {
+  const ipc = await connectionIpc(t);
+  await ipc.invoke('save-connection', { url: LOCAL, personSession: personSession('a') });
+  const local = ipc.store.list().activeProfileId;
+  const remote = await ipc.invoke('save-profile', { name: 'Remote', url: REMOTE });
+  await ipc.invoke('open-profile-window', remote);
+  const [first, second] = ipc.windows;
+  const inSecond = ipc.from(second);
+  await inSecond('save-connection', { url: REMOTE, personSession: personSession('d') });
+  first.calls.length = 0;
+  second.calls.length = 0;
+  return { ...ipc, first, second, inSecond, local, remote };
+}
+
+test('two windows keep their own gateway, credential and active profile', async (t) => {
+  const { invoke, inSecond, first, second, files, local, remote } = await twoWindows(t);
+  assert.deepEqual((await invoke('load-connection')).personSession, personSession('a'));
+  assert.deepEqual((await inSecond('load-connection')).personSession, personSession('d'));
+  const seenByFirst = await invoke('list-profiles');
+  assert.equal(seenByFirst.activeProfileId, local);
+  assert.deepEqual(seenByFirst.openProfileIds, [remote]);
+  const seenBySecond = await inSecond('list-profiles');
+  assert.equal(seenBySecond.activeProfileId, remote);
+  assert.deepEqual(seenBySecond.openProfileIds, [local]);
+  assert.doesNotMatch(JSON.stringify([seenByFirst, seenBySecond]), /fsr_|refreshToken/);
+  // A refresh in one window rotates only its own gateway's credential.
+  await inSecond('save-connection', { url: REMOTE, personSession: personSession('d') });
+  assert.deepEqual(first.calls, []);
+  assert.deepEqual(second.calls, ['tray', 'csp', 'ui-update']);
+  // The next launch still opens the gateway of the first window.
+  assert.equal((await files.saved()).activeProfileId, local);
+});
+
+test('switching the second window leaves the first one and the next launch alone', async (t) => {
+  const { invoke, inSecond, first, store, files, local } = await twoWindows(t);
+  const other = await store.add({ name: 'Droplet', url: 'wss://droplet.example/ws' });
+  await inSecond('switch-profile', other);
+  assert.equal((await inSecond('load-connection')).url, 'wss://droplet.example/ws');
+  assert.equal((await invoke('load-connection')).url, LOCAL);
+  assert.deepEqual(first.calls, []);
+  assert.equal((await files.saved()).activeProfileId, local);
+});
+
+test('a gateway is open in one window: opening or switching to it shows that window', async (t) => {
+  const { invoke, inSecond, first, second, windows, local, remote } = await twoWindows(t);
+  await invoke('open-profile-window', remote);
+  assert.equal(windows.length, 2);
+  assert.deepEqual(second.calls, ['show']);
+  await assert.rejects(inSecond('switch-profile', local), /already open in another window/);
+  await assert.rejects(
+    inSecond('save-connection', { url: LOCAL, token: 'typed', pending: true }),
+    /already open in another window/,
+  );
+  assert.deepEqual(first.calls, ['show', 'show']);
+  assert.equal((await inSecond('load-connection')).url, REMOTE);
+  await assert.rejects(inSecond('delete-profile', local), /Switch to another gateway/);
+});
+
+test('opening one gateway twice at once creates one window', async (t) => {
+  const { invoke, store, windows } = await twoWindows(t);
+  const other = await store.add({ name: 'Droplet', url: 'wss://droplet.example/ws' });
+  await Promise.all([invoke('open-profile-window', other), invoke('open-profile-window', other)]);
+  assert.equal(windows.length, 3);
+  assert.deepEqual(windows[2].calls, ['start', 'show']);
+});
+
+test('a login stays in the window storage that holds its key', async (t) => {
+  const { invoke, inSecond, windows, second, store, files, local, remote } = await twoWindows(t);
+  // LOCAL was signed in from the first window. The second one asks for a login of its own.
+  const other = await store.add({ name: 'Droplet', url: 'wss://droplet.example/ws' });
+  await invoke('switch-profile', other);
+  await inSecond('switch-profile', local);
+  assert.deepEqual(await inSecond('load-connection'), { url: LOCAL, rememberMe: true });
+  await inSecond('save-connection', { url: LOCAL, personSession: personSession('e') });
+  // Signing out there again leaves the first window's login alone, also after a restart.
+  await inSecond('save-connection', { url: LOCAL, personSession: null });
+  assert.deepEqual(store.get(local).personSession, personSession('a'));
+  await inSecond('save-connection', { url: LOCAL, personSession: personSession('e') });
+  const reopened = files.open();
+  await reopened.load();
+  assert.deepEqual(reopened.get(local).personSession, personSession('a'));
+  assert.deepEqual(reopened.get(local, 2).personSession, personSession('e'));
+  assert.deepEqual(reopened.loginSlots(local), [2]);
+  // A new window for REMOTE takes slot 2, which is signed in to it, once that is free.
+  windows.splice(windows.indexOf(second), 1);
+  await invoke('open-profile-window', remote);
+  assert.equal(windows[1].slot.number, 2);
+  assert.deepEqual(windows[1].getConnection().personSession, personSession('d'));
+});
+
+test('a service token works in every window, and a login in one never replaces it', async (t) => {
+  const store = (await temporaryStore(t)).open();
+  await store.save({ url: LOCAL, token: 'service' });
+  const id = store.list().activeProfileId;
+  assert.equal(store.get(id, 2).token, 'service');
+  await store.save({ url: LOCAL, personSession: personSession('d') }, { activate: false, slot: 2 });
+  assert.equal(store.get(id).token, 'service');
+  assert.equal('token' in store.get(id, 2), false);
+});
+
+test('a session-only login of an extra window is never written', async (t) => {
+  const files = await temporaryStore(t);
+  const store = files.open();
+  await store.save({ url: LOCAL, token: 'service' });
+  await store.save(
+    { url: LOCAL, personSession: personSession('d'), rememberMe: false },
+    { activate: false, slot: 2 },
+  );
+  assert.deepEqual(store.get(store.list().activeProfileId, 2).personSession, personSession('d'));
+  assert.doesNotMatch(JSON.stringify(await files.saved()), /fsr_|windowLogins/);
+});
+
+test('a page cannot replace the credential of a gateway its window is not signed in to', async (t) => {
+  const { invoke, inSecond, store, local, remote } = await twoWindows(t);
+  const other = await store.add({ name: 'Droplet', url: 'wss://droplet.example/ws' });
+  await store.save({ url: 'wss://droplet.example/ws', token: 'kept' }, { activate: false });
+  const forged = [
+    { url: 'wss://droplet.example/ws', token: 'forged' },
+    { url: 'wss://droplet.example/ws', personSession: personSession('e') },
+    { url: LOCAL, personSession: refreshed('a') },
+    { url: LOCAL, token: 'forged' },
+  ];
+  for (const value of forged)
+    await assert.rejects(inSecond('save-connection', value), /no longer signed in/);
+  await inSecond('save-connection', { url: LOCAL, personSession: null });
+  assert.equal(store.get(other).token, 'kept');
+  assert.deepEqual(store.get(local).personSession, personSession('a'));
+  assert.deepEqual((await invoke('load-connection')).personSession, personSession('a'));
+  assert.deepEqual(store.get(remote, 2).personSession, personSession('d'));
+});
+
+test('a save still queued when its page is switched away cannot touch the next gateway', async (t) => {
+  const { invoke, store, files } = await connectionIpc(t);
+  await invoke('save-connection', { url: REMOTE, token: 'kept' });
+  const remote = store.list().activeProfileId;
+  const local = await invoke('save-profile', { name: 'Local', url: LOCAL });
+  await invoke('switch-profile', local);
+  const [switched, ...saves] = await Promise.allSettled([
+    invoke('switch-profile', remote),
+    invoke('save-connection', { url: REMOTE, token: 'forged' }),
+    invoke('save-connection', { url: REMOTE, token: 'forged', pending: true }),
+    invoke('save-connection', { url: REMOTE, personSession: personSession('e') }),
+  ]);
+  assert.equal(switched.status, 'fulfilled');
+  assert.deepEqual(
+    saves.map(({ status }) => status),
+    ['rejected', 'rejected', 'rejected'],
+  );
+  assert.equal((await invoke('load-connection')).token, 'kept');
+  assert.doesNotMatch(JSON.stringify(await files.saved()), /forged|fsr_/);
+});
+
+test('a session-only login in the first window keeps what another window remembers', async (t) => {
+  const files = await temporaryStore(t);
+  const store = files.open();
+  await store.save({ url: LOCAL, personSession: personSession('d') }, { activate: false, slot: 2 });
+  await store.save({ url: LOCAL, personSession: personSession('a'), rememberMe: false });
+  const [{ id }] = store.list().profiles;
+  assert.deepEqual(store.get(id).personSession, personSession('a'));
+  assert.doesNotMatch(JSON.stringify(await files.saved()), /person-a/);
+  const reopened = files.open();
+  assert.equal(await reopened.load(), null);
+  assert.deepEqual(reopened.get(id), { url: LOCAL, rememberMe: false });
+  assert.deepEqual(reopened.get(id, 2).personSession, personSession('d'));
 });

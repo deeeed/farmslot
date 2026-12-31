@@ -234,6 +234,41 @@ test('removing a gateway in the Desktop app also forgets what its page kept', as
   assert.equal(store.has(resourceIdentityStorageKey(B)), false);
 });
 
+test('only a Desktop app with gateway windows offers one, and the page then knows which are open', async (t) => {
+  installFakeGateway(t);
+  assert.equal(browserGatewayProfiles.openWindow, undefined);
+  const opened: string[] = [];
+  const bridge = {
+    loadConnection: async () => null,
+    saveConnection: async () => undefined,
+    onResume: () => () => undefined,
+    listProfiles: async () => ({
+      activeProfileId: 'a',
+      profiles: [
+        { id: 'a', name: 'dev', url: A },
+        { id: 'b', name: 'mini', url: B },
+      ],
+      openProfileIds: ['b'],
+    }),
+    saveProfile: async () => 'b',
+    renameProfile: async () => undefined,
+    switchProfile: async () => undefined,
+    deleteProfile: async () => undefined,
+  };
+  window.farmslotDesktop = bridge;
+  assert.equal(gatewayProfiles()?.openWindow, undefined);
+  window.farmslotDesktop = {
+    ...bridge,
+    openProfileWindow: async (id) => {
+      opened.push(id);
+    },
+  };
+  const desktop = gatewayProfiles();
+  await desktop?.openWindow?.('b');
+  assert.deepEqual(opened, ['b']);
+  assert.deepEqual((await desktop?.list())?.openProfileIds, ['b']);
+});
+
 /** A real gateway socket on its own port that records every credential it is shown. */
 async function listen(t: TestContext, principalId: string) {
   const tokens: unknown[] = [];

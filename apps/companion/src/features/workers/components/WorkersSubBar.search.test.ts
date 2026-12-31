@@ -162,6 +162,9 @@ mock.module('../../../store/filters', {
       select({ lastPersistenceError: null }),
   },
 });
+mock.module('../../gateway-switcher/components/GatewaySwitcherPill', {
+  namedExports: { GatewaySwitcherPill: () => null },
+});
 mock.module('../../../components/ConnectionBanner', {
   namedExports: { ConnectionBanner: () => null },
 });

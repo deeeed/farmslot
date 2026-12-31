@@ -79,6 +79,7 @@ export function SettingsScreen({
         scrollY={scrollY}
         showFilterError={false}
         showConnectionBanner={true}
+        showGatewaySwitcher={false}
       />
 
       <Animated.ScrollView

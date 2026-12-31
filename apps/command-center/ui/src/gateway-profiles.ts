@@ -33,6 +33,8 @@ export interface GatewayProfile {
 export interface GatewayProfileList {
   activeProfileId: string | null;
   profiles: GatewayProfile[];
+  /** Gateways that other windows of the Desktop app are on. */
+  openProfileIds?: string[];
 }
 
 /** What the switcher needs from the browser's storage or from the Desktop app. */
@@ -43,6 +45,8 @@ export interface GatewayProfileStore {
   remove(id: string): Promise<void>;
   /** Makes the gateway current for the next document; the caller then opens that document. */
   activate(id: string): Promise<void>;
+  /** Opens the gateway beside this one, or shows its window. Only the Desktop app can. */
+  openWindow?(id: string): Promise<void>;
 }
 
 /** `id` is the address: a browser keeps one device session per address, so one profile each. */
@@ -273,6 +277,7 @@ function desktopGatewayProfiles(): GatewayProfileStore | undefined {
       if (removed) changeStorage((set) => forgetGateway([removed.url], set));
     },
     activate: (id) => switchProfile(id),
+    openWindow: bridge?.openProfileWindow,
   };
 }
 

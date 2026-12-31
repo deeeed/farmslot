@@ -19,6 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { GatewaySwitcherPill } from '../features/gateway-switcher/components/GatewaySwitcherPill';
 import { triggerSelectionHaptic } from '../lib/haptics';
 import { colors, fonts, spacing } from '../lib/theme';
 import { useFilterStore } from '../store/filters';
@@ -70,6 +71,8 @@ export interface CollapsibleHeaderBarProps {
   collapseEnd?: number;
   showConnectionBanner?: boolean;
   showFilterError?: boolean;
+  /** The gateway pill of a top-level screen; a screen with a back button has none. */
+  showGatewaySwitcher?: boolean;
   onPressTitle?: () => void;
   /** Search icon that reopens the hidden sub-bar and focuses its input in one tap. */
   searchTrigger?: CollapsibleSearchTrigger;
@@ -117,6 +120,7 @@ export function CollapsibleHeaderBar({
   collapseEnd = COMPACT_TITLE_REVEAL_END,
   showConnectionBanner = true,
   showFilterError = true,
+  showGatewaySwitcher = !leftSlot,
   onPressTitle,
   searchTrigger,
 }: CollapsibleHeaderBarProps) {
@@ -164,6 +168,7 @@ export function CollapsibleHeaderBar({
       {showConnectionBanner ? <ConnectionBanner compact /> : null}
       <View style={styles.headerBar}>
         {leftSlot ? <View style={styles.sideSlot}>{leftSlot}</View> : null}
+        {showGatewaySwitcher ? <GatewaySwitcherPill /> : null}
         {onPressTitle ? (
           <Pressable
             accessibilityRole="button"

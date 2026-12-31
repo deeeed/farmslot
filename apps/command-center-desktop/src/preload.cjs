@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
   listProfiles: () => ipcRenderer.invoke('desktop:list-profiles'),
   saveProfile: (profile) => ipcRenderer.invoke('desktop:save-profile', profile),
   switchProfile: (id) => ipcRenderer.invoke('desktop:switch-profile', id),
+  // Opens the gateway in a window of its own, or shows the window that already has it.
+  openProfileWindow: (id) => ipcRenderer.invoke('desktop:open-profile-window', id),
   renameProfile: (id, name) => ipcRenderer.invoke('desktop:rename-profile', id, name),
   deleteProfile: (id) => ipcRenderer.invoke('desktop:delete-profile', id),
   openUi: () => ipcRenderer.invoke('desktop:open-ui'),
