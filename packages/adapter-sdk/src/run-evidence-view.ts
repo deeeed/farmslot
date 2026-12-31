@@ -85,6 +85,20 @@ export interface RunEvidenceVideo {
   path: string;
   measured: boolean;
   durationMs?: number;
+  /** The steps a measured recording shows, in playback order. */
+  steps?: RunEvidenceVideoStep[];
+}
+
+/** One step inside one recording. A step can span two recordings, and then has no single cue. */
+export interface RunEvidenceVideoStep {
+  traceIndex: number;
+  nodeId: string;
+  intent: string;
+  ok: boolean;
+  /** Where to seek: the step's start, or its end when it started before the first frame. */
+  seekMs: number;
+  /** From here the recording shows this step, until the next one starts. */
+  startMs: number;
 }
 
 export interface RunEvidenceStepGroup {
@@ -120,12 +134,30 @@ function file(artifact: Pick<EvidenceReviewArtifact, 'artifactPath' | 'name' | '
   return { path: artifact.artifactPath, name: artifact.name, mediaType: artifact.mediaType };
 }
 
+function videoSteps(
+  model: EvidenceReviewModel,
+  timeline: EvidenceReviewModel['recordings'][number],
+): RunEvidenceVideoStep[] {
+  return timeline.markers
+    .flatMap((marker): RunEvidenceVideoStep[] => {
+      const { traceIndex, nodeId, ok } = marker;
+      const start = model.markerSeekMs(timeline.videoPath, traceIndex, 'start');
+      const seekMs = start ?? model.markerSeekMs(timeline.videoPath, traceIndex, 'end');
+      if (seekMs === null) return [];
+      return [
+        { traceIndex, nodeId, intent: marker.intent ?? nodeId, ok, seekMs, startMs: start ?? 0 },
+      ];
+    })
+    .sort((a, b) => a.startMs - b.startMs || a.traceIndex - b.traceIndex);
+}
+
 /** Measured recordings, then retained originals without a timeline: those still play. */
 function videos(model: EvidenceReviewModel): RunEvidenceVideo[] {
   const measured: RunEvidenceVideo[] = model.recordings.map((timeline) => ({
     path: model.artifactPath(timeline.videoPath),
     measured: true,
     durationMs: timeline.durationMs,
+    steps: videoSteps(model, timeline),
   }));
   const seen = new Set(measured.map((video) => video.path));
   const untimed = model.claims

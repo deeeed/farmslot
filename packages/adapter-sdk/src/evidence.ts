@@ -93,6 +93,7 @@ export type {
   RunEvidenceStep,
   RunEvidenceStepGroup,
   RunEvidenceVideo,
+  RunEvidenceVideoStep,
   RunEvidenceView,
   RunEvidenceViewRun,
 } from './run-evidence-view.js';

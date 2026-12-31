@@ -209,13 +209,10 @@ async function proveSize(port: number, url: string, size: (typeof SIZES)[number]
     await session.call('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', ...space });
     await session.call('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
     await reach('Space on Play plays', (s) => s.ms > first.ms + 200);
-    if (first.marks.length > 1) {
-      const second = first.ms + 5_000;
-      await reach(
-        'the subtitle follows playback',
-        (s) => s.subtitle?.trace !== first.subtitle?.trace || s.ms > second,
-      );
-    }
+    await reach(
+      'the subtitle follows playback',
+      (s) => s.subtitle?.trace !== first.subtitle?.trace,
+    );
     if (!(await reach('the clock', () => true)).paused) await click(page, button('play'));
     await reach('paused', (s) => s.paused);
 

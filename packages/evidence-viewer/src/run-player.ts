@@ -7,26 +7,16 @@ import type { RunEvidencePageContext, RunEvidenceSection } from './run-page.js';
 
 type RunEvidenceVideo = RunEvidenceView['videos'][number];
 
-/** The steps this recording shows, in playback order. */
-function recordedSteps(view: RunEvidenceView, video: RunEvidenceVideo) {
-  return view.steps
-    .flatMap(({ cue, ...step }) =>
-      cue && cue.videoPath === video.path ? [{ ...step, startMs: cue.startMs }] : [],
-    )
-    .sort((a, b) => a.startMs - b.startMs || a.traceIndex - b.traceIndex);
-}
-
 function stepPlayer(
-  steps: ReturnType<typeof recordedSteps>,
+  steps: NonNullable<RunEvidenceVideo['steps']>,
   durationMs: number,
   context: RunEvidencePageContext,
 ): string {
   const { escape, formatMs } = context;
   const marks = steps.map((step) => {
-    const intent = step.intent || step.nodeId;
-    const label = `${intent} · ${formatMs(step.startMs)} · ${step.ok ? 'passed' : 'failed'}`;
+    const label = `${step.intent} · ${formatMs(step.seekMs)} · ${step.ok ? 'passed' : 'failed'}`;
     // Steps can sit a pixel apart; Previous/Next step reach them from the keyboard.
-    return `<button type="button" tabindex="-1" class="step-mark${step.ok ? '' : ' failed'}" data-step-ms="${step.startMs}" data-trace-index="${step.traceIndex}" data-intent="${escape(intent)}" title="${escape(label)}" aria-label="${escape(label)}" style="--at:${Math.min(step.startMs / durationMs, 1)}"></button>`;
+    return `<button type="button" tabindex="-1" class="step-mark${step.ok ? '' : ' failed'}" data-step-start="${step.startMs}" data-step-seek="${step.seekMs}" data-trace-index="${step.traceIndex}" data-intent="${escape(step.intent)}" title="${escape(label)}" aria-label="${escape(label)}" style="--at:${Math.min(step.seekMs / durationMs, 1)}"></button>`;
   });
   return `<div class="step-player" data-player="controls" hidden>
   <input type="range" data-player="scrub" min="0" max="${durationMs}" step="any" value="0" aria-label="Recording position">
@@ -36,13 +26,9 @@ function stepPlayer(
 </div>`;
 }
 
-function figure(
-  view: RunEvidenceView,
-  video: RunEvidenceVideo,
-  context: RunEvidencePageContext,
-): string {
+function figure(video: RunEvidenceVideo, context: RunEvidencePageContext): string {
   const { escape } = context;
-  const steps = recordedSteps(view, video);
+  const { steps = [] } = video;
   const media = `<video controls playsinline preload="metadata" data-video-path="${escape(video.path)}" src="${escape(context.fileUrl(video.path))}"></video>`;
   if (steps.length && video.durationMs)
     return `<figure data-step-player><div class="stage">${media}<p class="step-subtitle" data-player="subtitle" hidden></p></div>${stepPlayer(steps, video.durationMs, context)}</figure>`;
@@ -54,7 +40,7 @@ export const player: RunEvidenceSection = {
   render(view, context) {
     if (!view.videos.length)
       return `<section class="player"><p class="empty">${view.run?.status === 'running' ? 'The recording appears when the run ends.' : 'This run kept no recording.'}</p></section>`;
-    return `<section class="player"><div class="recordings">${view.videos.map((video) => figure(view, video, context)).join('')}</div></section>`;
+    return `<section class="player"><div class="recordings">${view.videos.map((video) => figure(video, context)).join('')}</div></section>`;
   },
 };
 
@@ -83,7 +69,7 @@ export const PLAYER_SCRIPT = `
 for(const figure of document.querySelectorAll('figure[data-step-player]')){
 const video=figure.querySelector('video'),part=(name)=>figure.querySelector('[data-player='+name+']');
 const [controls,subtitle,scrub,picker,play,previous,next,toggle,full,time]=['controls','subtitle','scrub','picker','play','previous','next','subtitles','full','time'].map(part);
-const steps=[...figure.querySelectorAll('.step-mark')].map((mark)=>({mark,ms:Number(mark.dataset.stepMs)}));
+const steps=[...figure.querySelectorAll('.step-mark')].map((mark)=>({mark,start:Number(mark.dataset.stepStart),ms:Number(mark.dataset.stepSeek)}));
 let subtitles=true,drawn=null;
 const now=()=>video.currentTime*1000;
 const before=()=>steps.filter((step)=>step.ms<now()-1).at(-1),after=()=>steps.find((step)=>step.ms>now()+1);
@@ -95,7 +81,7 @@ subtitle.className='step-subtitle'+(failed?' failed':'');subtitle.dataset.traceI
 subtitle.replaceChildren(line('strong',failed?'✗ Fail':'✓ Pass'),' ',line('span',mark.dataset.intent),' ',line('small',(index+1)+'/'+steps.length))};
 const draw=()=>{
 /* A seek lands on the nearest clock tick, which can round below the step's own start. */
-const index=steps.filter((step)=>step.ms<=now()+1).length-1;if(index!==drawn){drawn=index;drawStep(index)}
+const index=steps.filter((step)=>step.start<=now()+1).length-1;if(index!==drawn){drawn=index;drawStep(index)}
 subtitle.hidden=!subtitles||index<0;subtitle.setAttribute('aria-live',video.paused?'polite':'off');
 scrub.value=now();const seconds=Math.floor(video.currentTime);time.textContent=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 play.textContent=video.paused?'Play':'Pause';previous.disabled=!before();next.disabled=!after()};

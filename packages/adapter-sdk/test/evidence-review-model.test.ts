@@ -739,6 +739,13 @@ test('identical video bytes retain distinct original clocks and playback identit
   model.cueClip(1);
   assert.equal(model.playbackAt('first.mp4', 2_000).sourceChanged, false);
   assert.equal(model.playbackAt('next.mp4', 1_500).pause, true);
+  // The step has no single cue, but each recording shows its own part of it.
+  const view = runEvidenceView(model);
+  assert.equal(view.steps[0]?.cue, null);
+  assert.deepEqual(
+    view.videos.map(({ steps }) => steps?.map(({ seekMs, startMs }) => [seekMs, startMs])),
+    [[[1_500, 1_500]], [[500, 0]]],
+  );
 });
 
 test('gateway override projection keeps original engine facts and refuses another closure', () => {
@@ -1985,7 +1992,26 @@ test('the run evidence view keeps criteria in run order with each claim and step
       ['Other steps', [0, 2, 4]],
     ],
   );
-  assert.deepEqual(view.videos, [{ path: 'run/video.mp4', measured: true, durationMs: 4_000 }]);
+  const [video] = view.videos;
+  assert.deepEqual(
+    [video?.path, video?.measured, video?.durationMs, view.videos.length],
+    ['run/video.mp4', true, 4_000, 1],
+  );
+  assert.deepEqual(
+    video?.steps?.map(({ traceIndex, intent, seekMs, startMs }) => [
+      traceIndex,
+      intent,
+      seekMs,
+      startMs,
+    ]),
+    [
+      [0, 'Read value 1.', 200, 200],
+      [1, 'Verify value 1.', 400, 400],
+      [2, 'Read value 2.', 1_200, 1_200],
+      [3, 'Verify value 2.', 1_400, 1_400],
+      [4, 'done', 2_800, 2_800],
+    ],
+  );
   // Plain JSON a page or a template can embed as is.
   assert.deepEqual(JSON.parse(JSON.stringify(view)), view);
 });
