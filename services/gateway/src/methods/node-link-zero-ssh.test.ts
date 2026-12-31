@@ -353,11 +353,23 @@ const workerRef = () => ({
   target: runTmux(state.tmuxSock, tmuxEnv, ['display-message', '-p', '-t', SLOT, '#{pane_id}']),
 });
 
+/** The node lists panes at most every 2 s, so a new one appears a little later. */
+async function listed(worker: ReturnType<typeof workerRef>): Promise<void> {
+  const { tmuxWorkerList } = await import('./tmux-workers.js');
+  for (let i = 0; ; i += 1) {
+    const { workers } = await tmuxWorkerList({ machine: worker.nodeId });
+    if (workers.some(({ ref }) => ref.target === worker.target)) return;
+    assert.ok(i < 100, `the node never listed ${worker.target}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 test('worker terminal attach and scroll', async () => {
   const { terminalWorkerScroll, terminalWorkerSubscribe, unsubscribeWorkerTerminalPty } =
     await import('./terminal-worker.js');
   await withoutSsh(async () => {
     const worker = workerRef();
+    await listed(worker);
     const view = screen();
     const { key, ptyHandler } = await terminalWorkerSubscribe(
       { worker, cols: 80, rows: 24 },
