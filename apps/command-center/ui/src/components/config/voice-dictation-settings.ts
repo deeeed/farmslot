@@ -1,5 +1,5 @@
 import { html, LitElement, nothing } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import '../chat/voice/local-voice-model.js';
 
@@ -45,6 +45,8 @@ function missingChoice({ microphones, named }: MicrophoneList, chosen: string) {
 /** Settings → Chat composer: this browser's dictation engine, microphone and English model. */
 @customElement('voice-dictation-settings')
 export class VoiceDictationSettings extends LitElement {
+  /** Set where the page has loaded `microphone-test` and never hides it while it listens. */
+  @property({ type: Boolean }) testable = false;
   @state() private error = '';
   @state() private microphoneError = '';
   @state() private listError = '';
@@ -245,7 +247,11 @@ export class VoiceDictationSettings extends LitElement {
         </div>
       </div>
       ${local ? html`<local-voice-model button-class="cp-btn-sm"></local-voice-model>` : nothing}
-      ${this.renderMicrophones()} ${this.renderShortcut()}`;
+      ${this.renderMicrophones()}
+      ${this.testable
+        ? html`<microphone-test .microphone=${readMicrophoneChoice()}></microphone-test>`
+        : nothing}
+      ${this.renderShortcut()}`;
   }
 }
 

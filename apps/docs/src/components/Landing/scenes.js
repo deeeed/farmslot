@@ -9,6 +9,7 @@ export const SCENES = [
   { id: 'what', caption: 'Use it on any repo' },
   { id: 'watch', caption: 'Watch every agent' },
   { id: 'phone', caption: 'Take it with you' },
+  { id: 'cost', caption: 'Spend fewer tokens' },
   { id: 'reference', caption: 'Follow AudioLab' },
   { id: 'note', caption: 'Why I built it' },
   { id: 'yours', caption: 'Make it yours' },

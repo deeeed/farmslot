@@ -277,6 +277,10 @@ function writeServiceStatus(output: OutputContext, verb: string, status: Gateway
   output.write(`${green(verb)} ${bold(status.label)} ${state}\n`);
   output.write(`  ${dim('plist')}  ${status.installed ? status.plist : dim('not installed')}\n`);
   output.write(`  ${dim('log')}    ${status.log}\n`);
+  if (status.keptEnv?.length)
+    output.write(
+      `  ${dim('env')}    kept from the installed plist: ${status.keptEnv.join(', ')}\n`,
+    );
 }
 
 /**

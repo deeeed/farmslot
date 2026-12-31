@@ -1,0 +1,1 @@
+- Measure a key typed during the attach, and a viewer that stops reading, in the terminal link benchmark.

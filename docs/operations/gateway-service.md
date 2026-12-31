@@ -76,6 +76,11 @@ running installation is then left unchanged. The previous definition is kept at
 the previous definition put back, started again only if it was running. If the failed replacement
 cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`. Until an operator restores or removes that file, `install` refuses to run again.
 
+A reinstall keeps environment values it does not set itself, such as a hand-added
+`FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS`, and prints their names, never their values. It always sets
+the port, host, home and `PATH`. The `FARMSLOT_GATEWAY_TLS_*` values follow the certificates found at
+install time, so a removed certificate is dropped.
+
 `deploy` builds gateway, node and UI from the checkout it runs in, and refuses when the installed
 service runs another checkout. It restarts the service when the gateway was rebuilt, or when the
 running process started before the current build. The gateway reads the UI from disk, so a UI-only
@@ -105,8 +110,15 @@ Bind one private interface instead, such as the machine's Tailscale address:
 farmslot gateway install --port <port> --host "$(tailscale ip -4)"
 ```
 
-A gateway bound to one interface also listens on `127.0.0.1`, so the local CLI, node and browser
-keep working. Everything else has to reach that address: first point each remote node's gateway URL
+A gateway bound to one interface opens `127.0.0.1` first, on the plaintext and the TLS port, so the
+local CLI, node, browser and Tailscale Serve keep working. If the machine does not have the address
+yet, as before Tailscale starts, the gateway keeps serving `127.0.0.1` and retries every 5 seconds.
+Until then `/health` and `gateway.status` list that listener as `waiting`, `farmslot doctor` warns,
+and pairing offers no direct URL for it. This also means `install --host` with a mistyped address
+starts and waits. Any other failure of the plaintext
+port, such as a port in use, still stops the gateway; a TLS failure leaves `ws://` serving.
+
+Everything else has to reach that address: first point each remote node's gateway URL
 at it (`scripts/deploy-node.sh`), then switch. To go back:
 
 ```bash

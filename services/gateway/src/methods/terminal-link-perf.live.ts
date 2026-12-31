@@ -1,7 +1,8 @@
 /**
  * Terminal and node-link performance on an isolated loopback gateway, node and tmux server:
- * probe latency, cold subscribe on a new slot, the first keystroke, and burst output.
- *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only | --interactive-only | --probes-only] [--delay-ms 20]
+ * probe latency, cold subscribe on a new slot, the first keystroke, burst output, and a viewer that
+ * stops reading until its output overflows.
+ *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only] [--interactive-only] [--keys-only] [--slow-viewer-only] [--probes-only] [--delay-ms 20]
  * `--delay-ms` puts that one-way delay on the node's connection, to show the effect of the window.
  */
 import assert from 'node:assert/strict';
@@ -35,6 +36,8 @@ const { values: args } = parseArgs({
     'burst-only': { type: 'boolean' },
     'probes-only': { type: 'boolean' },
     'interactive-only': { type: 'boolean' },
+    'keys-only': { type: 'boolean' },
+    'slow-viewer-only': { type: 'boolean' },
   },
 });
 const machine = 'bench-node';
@@ -44,6 +47,11 @@ const range = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, index) => `${prefix}-${index + 1}`);
 const coldSlots = range('cold', COLD_SLOTS);
 const echoSlots = range('echo', ECHO_SLOTS);
+const keySlots = range('key', 12);
+const SLOW_SLOT = 'slow-1';
+/** Far more than the viewer's limit and both loopback socket buffers hold. */
+const FLOOD_MIB = 24;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = console.log;
 console.log = () => undefined; // The gateway logs each attach; keep the report readable.
 
@@ -212,6 +220,80 @@ async function measureBurst(root: string, source: 'pty' | 'pipe', kib: number, r
   };
 }
 
+/** A key typed as soon as the attach answers, before the input channel had time to get ready. */
+async function measureColdKeys(
+  ui: Awaited<ReturnType<typeof connectUiClient>>,
+  counter: ReturnType<typeof instrumentNodeRpcs>,
+) {
+  const samples: number[] = [];
+  counter.reset();
+  for (const slotId of keySlots) {
+    const target = { slotId, runId: `run-${slotId}` };
+    const waiter = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
+    await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+      ...{ ...target, interactive: true, cols: 120, rows: 40 },
+    });
+    const t0 = performance.now();
+    const seen = waiter.waitFor('<<R:1:z>>');
+    await ui.rpc(Methods.TERMINAL_INPUT, {
+      ...{ ...target, data: 'z', seq: { stream: `cold-${slotId}`, n: 1 } },
+    });
+    samples.push((await seen) - t0);
+    waiter.dispose();
+  }
+  const sent = counter.snapshot();
+  assert.equal(sent['node.link.terminal.write'], keySlots.length);
+  assert.equal(sent['tmux.send'], undefined, 'no key took the slower fallback');
+  return summarize('key typed as the attach resolves', samples);
+}
+
+/** The viewer stops reading while its pane prints; it must stay connected and end on the screen. */
+async function measureSlowViewer(
+  ui: Awaited<ReturnType<typeof connectUiClient>>,
+  state: BenchCleanupState,
+) {
+  const { TERMINAL_RESYNC_MARK } = await import('./terminal-frame.js');
+  const file = path.join(state.root, 'flood.txt');
+  await writeFile(file, `${'0123456789'.repeat(11)}\n`.repeat((FLOOD_MIB * 1024 * 1024) / 111));
+  let received = '';
+  let closeCode: number | undefined;
+  ui.socket.once('close', (code) => (closeCode = code));
+  ui.dataListeners.push((p) => p.slotId === SLOW_SLOT && (received += p.data));
+  await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+    ...{ slotId: SLOW_SLOT, bareSession: true, interactive: true, cols: 120, rows: 40 },
+  });
+  await pause(400);
+  ui.socket.pause();
+  const tmux = (...argv: string[]) => runTmux(state.tmuxSock, state.tmuxEnv, argv);
+  tmux('send-keys', '-t', SLOW_SLOT, `cat ${file}; echo FLOOD-$((40+2))-DONE`, 'Enter');
+  const deadline = Date.now() + 40_000;
+  while (!tmux('capture-pane', '-p', '-t', SLOW_SLOT).includes('FLOOD-42-DONE')) {
+    assert.ok(Date.now() < deadline, 'the pane finishes printing while nobody reads');
+    await pause(50);
+  }
+  await pause(500);
+  const resumedAt = performance.now();
+  ui.socket.resume();
+  let mark = -1;
+  while (mark < 0 || !received.slice(mark).includes('FLOOD-42-DONE')) {
+    assert.equal(closeCode, undefined, 'the viewer stays connected');
+    assert.ok(performance.now() - resumedAt < 10_000, 'the skipped viewer gets the current screen');
+    await pause(5);
+    mark = received.lastIndexOf(TERMINAL_RESYNC_MARK);
+  }
+  const resyncMs = performance.now() - resumedAt;
+  assert.ok(received.length < FLOOD_MIB * 1024 * 1024, 'the overflow was skipped, not queued');
+  await ui.rpc(Methods.TERMINAL_SNAPSHOT, { slotId: SLOW_SLOT });
+  assert.equal(closeCode, undefined, 'the same connection still answers');
+  return {
+    printedMiB: FLOOD_MIB,
+    receivedMiB: Number((received.length / 1024 / 1024).toFixed(2)),
+    resyncs: received.split(TERMINAL_RESYNC_MARK).length - 1,
+    resumeToScreenMs: Math.round(resyncMs),
+    disconnected: closeCode !== undefined,
+  };
+}
+
 /** Subscribe, keystroke and probe timings. */
 async function measureInteractive(
   ui: Awaited<ReturnType<typeof connectUiClient>>,
@@ -285,7 +367,10 @@ async function main() {
   try {
     for (const dir of ['pool', 'projects', 'runs', 'home', 'native', 'repo'])
       await mkdir(path.join(root, dir), { recursive: true });
-    const slots = [...coldSlots, ...echoSlots].map((id) => ({ id, session: id }));
+    const slots = [...coldSlots, ...echoSlots, ...keySlots, SLOW_SLOT].map((id) => ({
+      id,
+      session: id,
+    }));
     await writePoolFile(root, machine, slots, { include: [{ nodeId: machine }] });
     const statusPath = path.join(root, 'farm-status.json');
     await writeFile(
@@ -295,12 +380,13 @@ async function main() {
           slot: id,
           slot_epoch: 1,
           status: 'ready',
-          ...(id.startsWith('echo') ? { current_run_id: `run-${id}` } : {}),
+          ...(/^(echo|key)-/.test(id) ? { current_run_id: `run-${id}` } : {}),
         })),
       }),
     );
     const echo = `${process.execPath} -e '${FRAMED_ECHO_SCRIPT}'`;
-    const panes = echoSlots.map((id) =>
+    const runSlots = [...echoSlots, ...keySlots];
+    const panes = runSlots.map((id) =>
       runTmux(tmuxSock, tmuxEnv, [
         ...['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', id],
         echo,
@@ -309,7 +395,7 @@ async function main() {
     const runtime = await startBenchRuntime(
       state,
       machine,
-      echoSlots.map((id, index) => makeBenchRun(`run-${id}`, id, id, panes[index]!)),
+      runSlots.map((id, index) => makeBenchRun(`run-${id}`, id, id, panes[index]!)),
       statusPath,
       { nodeDelayMs: Number(args['delay-ms']) },
     );
@@ -320,14 +406,20 @@ async function main() {
     state.ui = ui;
     const report: Record<string, unknown> = { delayMs: Number(args['delay-ms']) };
 
+    const parts = ['burst', 'interactive', 'keys', 'slow-viewer', 'probes'] as const;
+    const only = parts.filter((part) => args[`${part}-only`]);
+    const wants = (part: (typeof parts)[number]) => only.length === 0 || only.includes(part);
     if (args['probes-only']) report.probes = await measureProbes(echoSlots[0]!, counter, syncs);
-    else if (!args['burst-only']) await measureInteractive(ui, counter, syncs, report);
-    if (!args['interactive-only'] && !args['probes-only']) {
+    else if (wants('interactive')) await measureInteractive(ui, counter, syncs, report);
+    if (wants('burst')) {
       report.burst256 = await measureBurst(root, 'pty', 256, 25);
       report.burst2048 = await measureBurst(root, 'pty', 2048, 5);
       report.burstPipe256 = await measureBurst(root, 'pipe', 256, 25);
       report.burstPipe2048 = await measureBurst(root, 'pipe', 2048, 5);
     }
+    // Last: a node carries 32 attachments, and the ones above have been left by now.
+    if (wants('keys')) report.coldKey = await measureColdKeys(ui, counter);
+    if (wants('slow-viewer')) report.slowViewer = await measureSlowViewer(ui, state);
     const text = JSON.stringify(report, null, 2);
     if (args.out) await writeFile(args.out, text);
     log(text);

@@ -145,7 +145,7 @@ export async function connectUiClient(gwUrl: string, token: string) {
       ws.send(JSON.stringify({ type: 'req', id, method, params }));
     });
   await rpc(Methods.AUTH_CONNECT, { token, clientKind: 'ui' });
-  return { rpc, dataListeners, close: () => ws.terminate() };
+  return { rpc, dataListeners, socket: ws, close: () => ws.terminate() };
 }
 
 export function instrumentNodeRpcs(nodeWs: WebSocket) {

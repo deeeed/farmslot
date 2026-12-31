@@ -5,6 +5,7 @@ import styles from './reference.module.css';
 import sceneStyles from './styles.module.css';
 
 const AUDIOLAB_URL = 'https://github.com/deeeed/audiolab';
+const BENCHMARK_URL = `${AUDIOLAB_URL}/tree/main/benchmarks/stt`;
 
 /** Marks anything that shows AudioLab, the project Farmslot works on in the demos. */
 export function ReferenceBadge({ children }) {
@@ -79,29 +80,81 @@ export function What() {
   );
 }
 
+const COST_PAGE = '/docs/deep-dives/runner-token-maxing';
+
+const COSTS = [
+  {
+    title: 'You pay a flat rate',
+    body: 'Unused quota disappears at the reset. See what is left on each account, then give it more work.',
+    link: { to: `${COST_PAGE}#see-what-is-left`, label: 'Check your quota' },
+  },
+  {
+    title: 'You pay per token',
+    body: 'Every check that explores the app again is on the bill. Write a recipe once and replay it after each change.',
+    link: { to: `${COST_PAGE}#flat-rate-or-api-prices`, label: 'Keep an API bill down' },
+  },
+  {
+    title: 'You want a cheaper model',
+    body: 'Give both models the same task in Evals and compare the results. This part is still alpha.',
+    link: { to: `${COST_PAGE}#match-the-model-to-the-work`, label: 'Match the model to the work' },
+  },
+];
+
+export function Cost() {
+  return (
+    <section id="cost" className={sceneStyles.scene}>
+      <h2>Pay a model once to find the way.</h2>
+      <p className={sceneStyles.lead}>
+        An agent that explores your app spends tokens on every step. A recipe saves those steps, and
+        Farmslot replays them in the real app without a model.
+      </p>
+      <ul className={clsx(styles.cases, styles.costs)}>
+        {COSTS.map(({ title, body, link }) => (
+          <li key={title}>
+            <h3>{title}</h3>
+            <p>{body}</p>
+            <Link to={link.to}>{link.label}</Link>
+          </li>
+        ))}
+      </ul>
+      <p className={sceneStyles.note}>
+        Writing a recipe costs tokens, and so does an agent that reads the result. You save when you
+        reuse it. A replay uses a model only if you put a command in the recipe that calls one.
+      </p>
+    </section>
+  );
+}
+
 const CASES = [
   {
     title: 'Speaker colors',
     status: 'Recorded',
     body: 'A recipe reads the waveform colors off the screen and checks they hold during playback.',
-    link: { to: '#real', label: 'Watch the replay' },
+    links: [{ to: '#real', label: 'Watch the replay' }],
   },
   {
     title: 'Text to speech that kept crashing',
     status: 'Merged',
     body: 'Long text crashed the app. The fix passed the same recipe on an iPhone 12 and a Pixel 6a.',
-    link: { to: `${AUDIOLAB_URL}/pull/578`, label: 'Read the pull request' },
+    links: [{ to: `${AUDIOLAB_URL}/pull/578`, label: 'Read the pull request' }],
   },
   {
     title: 'TinyASR',
-    status: 'Next',
-    body: 'A new speech recognition package, with a demo screen in the playground app.',
+    status: 'Released',
+    body: 'Speech recognition that runs on the device, on npm as @siteed/tinyasr.rn. A benchmark compares it with other engines, with 40 results from two phones, a Mac and Chrome.',
+    links: [
+      { to: `${AUDIOLAB_URL}/pull/588`, label: 'Read the benchmark pull request' },
+      { to: `${AUDIOLAB_URL}/pull/592`, label: 'See the package release' },
+    ],
   },
   {
-    title: 'audio-playground UX',
-    status: 'Next',
-    body: 'Visible changes to the AudioLab demo app, each with before and after proof.',
-    link: { to: 'https://deeeed.github.io/audiolab/playground/', label: 'Try the app today' },
+    title: 'Playground app',
+    status: 'Merged',
+    body: 'New screens try TinyASR and run the speech benchmark on a phone. The live web app is an older build without them.',
+    links: [
+      { to: `${AUDIOLAB_URL}/pull/588`, label: 'See what merged' },
+      { to: 'https://deeeed.github.io/audiolab/playground/', label: 'Open the live app' },
+    ],
   },
 ];
 
@@ -116,15 +169,25 @@ export function Reference() {
         prove their work.
       </p>
       <ul className={styles.cases}>
-        {CASES.map(({ title, status, body, link }) => (
+        {CASES.map(({ title, status, body, links }) => (
           <li key={title}>
-            <span className={clsx(styles.status, status !== 'Next' && styles.done)}>{status}</span>
+            <span className={styles.status}>{status}</span>
             <h3>{title}</h3>
             <p>{body}</p>
-            {link ? <a href={link.to}>{link.label}</a> : null}
+            {links.map(({ to, label }) => (
+              <a key={to} href={to}>
+                {label}
+              </a>
+            ))}
           </li>
         ))}
       </ul>
+      <p className={sceneStyles.note}>
+        The benchmark checks itself too. It publishes a result only if the word error rate is within
+        1.5 percentage points of the reference. The{' '}
+        <Link to={BENCHMARK_URL}>clip list, scorer and results</Link> are public, so you can run it
+        yourself.
+      </p>
     </section>
   );
 }

@@ -8,6 +8,8 @@ export const VOICE_RECORDING_MIME_CANDIDATES = [
 ] as const;
 
 export interface MediaTrackLike {
+  /** The device's own name, also when the system default chose it. */
+  readonly label?: string;
   stop(): void;
 }
 
@@ -42,13 +44,17 @@ export interface VoiceCaptureDeps<TStream extends MediaStreamLike = MediaStream>
 }
 
 /** A microphone paired with a recorder that accepts its stream. */
-export interface VoiceCapture {
+export interface VoiceCapture<TStream extends MediaStreamLike = MediaStreamLike> {
   selectMimeType(acceptedMimeTypes?: readonly string[]): string | null;
   /** `null` when `isCurrent` turned false while the browser asked for permission. */
-  open(
-    mimeType: string,
-    isCurrent: () => boolean,
-  ): Promise<{ stream: MediaStreamLike; recorder: MediaRecorderLike } | null>;
+  open(mimeType: string, isCurrent: () => boolean): Promise<OpenedMicrophone<TStream> | null>;
+}
+
+export interface OpenedMicrophone<TStream extends MediaStreamLike = MediaStreamLike> {
+  stream: TStream;
+  recorder: MediaRecorderLike;
+  /** The name of the device that really opened; empty when the browser gives none. */
+  microphone: string;
 }
 
 const MIC_AUDIO: MediaTrackConstraints = {
@@ -147,7 +153,7 @@ function pairCapture<TStream extends MediaStreamLike>(
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<TStream>,
   recorderFactory: VoiceRecorderFactory<TStream>,
   microphoneChoice: () => string = readMicrophoneChoice,
-): VoiceCapture {
+): VoiceCapture<TStream> {
   /** The chosen microphone, or the system default while that one is not connected. */
   const openMicrophone = async (isCurrent: () => boolean): Promise<TStream | null> => {
     const chosen = microphoneChoice();
@@ -170,15 +176,17 @@ function pairCapture<TStream extends MediaStreamLike>(
         stopMediaStream(stream);
         return null;
       }
+      const microphone = stream.getTracks()[0]?.label ?? '';
       try {
         try {
           return {
             stream,
+            microphone,
             recorder: recorderFactory.create(stream, { mimeType, audioBitsPerSecond: 32_000 }),
           };
         } catch {
           // Some browsers refuse the bit rate; their default still records.
-          return { stream, recorder: recorderFactory.create(stream, { mimeType }) };
+          return { stream, microphone, recorder: recorderFactory.create(stream, { mimeType }) };
         }
       } catch (error) {
         stopMediaStream(stream);
@@ -189,6 +197,10 @@ function pairCapture<TStream extends MediaStreamLike>(
 }
 
 /** `null` when this browser cannot record. */
+export function resolveVoiceCapture(): VoiceCapture<MediaStream> | null;
+export function resolveVoiceCapture<TStream extends MediaStreamLike>(
+  deps: VoiceCaptureDeps<TStream>,
+): VoiceCapture | null;
 export function resolveVoiceCapture<TStream extends MediaStreamLike = MediaStream>(
   deps: VoiceCaptureDeps<TStream> = {},
 ): VoiceCapture | null {

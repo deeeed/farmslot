@@ -115,7 +115,7 @@ SSH is only for bootstrap/upgrade or an explicit audited operator fallback. A fa
 
 Both ends ping the connection every 10 seconds (`FARMSLOT_NODE_HEARTBEAT_MS`) and close it after two silent intervals, which detects a silent drop within 40 seconds. Received bytes and draining output count as an answer.
 
-The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline node cannot silently revert to SSH. `"0"` keeps the older transport for terminals and task copies; fixture sync to a remote slot needs the link and refuses without it. It does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
+The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline node cannot silently revert to SSH. `"0"` keeps the older transport for terminals and task copies; fixture sync to a remote slot and the program check before a run prepares one need the link and refuse without it. It does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
 
 Before enabling an operation, its real adapter must pass:
 

@@ -50,7 +50,7 @@ import {
 import { normalizeRunner } from '../../runners/registry.js';
 import { withSlotSources } from '../../sources/runtime.js';
 
-import { slotCheckResult } from './check-result.js';
+import { nodeConnectedDetail, nodeProbeFailureDetail, slotCheckResult } from './check-result.js';
 import { ignoreFixtureMatches, skillsFixtureMatches } from './fixture-content.js';
 import { checkCommitSigning, loadGitIdentity } from './git-identity.js';
 import { checkProjectPrerequisites } from './prerequisites.js';
@@ -108,18 +108,17 @@ async function slotCheckWithSources(
     slotId: params.slotId,
     machine: slotVars.machine,
     platform: slotVars.platform,
-    host: slotVars.sshTarget,
     repo: slotVars.remoteRepo,
     project: slotVars.projectName,
     session: slotVars.session,
     port: slotVars.resourceVars.port ?? '',
   });
 
-  // ── 1. SSH / connectivity ──
-  const sshStep = await checkSSH(slotVars);
-  checks.push(sshStep);
-  emitStep(emit, sshStep);
-  if (sshStep.status === 'fail') {
+  // ── 1. Node link ──
+  const linkStep = await checkNodeLink(slotVars);
+  checks.push(linkStep);
+  emitStep(emit, linkStep);
+  if (linkStep.status === 'fail') {
     aborted = true;
   }
 
@@ -227,23 +226,23 @@ async function slotCheckWithSources(
 
 // ─── Individual check functions ───
 
-async function checkSSH(vars: SlotVars): Promise<CheckStep> {
+async function checkNodeLink(vars: SlotVars): Promise<CheckStep> {
+  const name = 'node-link';
   if (isLocal(vars.host, vars.machine)) {
-    return { name: 'ssh', status: 'pass', detail: `LOCAL (${vars.machine})` };
+    return { name, status: 'pass', detail: `LOCAL (${vars.machine})` };
   }
-  const node = `node ${vars.machine}`;
   try {
     const result = await execOnSlot(vars, 'echo ok');
     if (result.exitCode === 0 && result.stdout.trim() === 'ok') {
-      return { name: 'ssh', status: 'pass', detail: `Connected to ${node}` };
+      return { name, status: 'pass', detail: nodeConnectedDetail(vars.machine) };
     }
-    return { name: 'ssh', status: 'fail', detail: `Cannot reach ${node}` };
-  } catch (err) {
     return {
-      name: 'ssh',
+      name,
       status: 'fail',
-      detail: `Cannot reach ${node}: ${(err as Error).message}`,
+      detail: `Node ${vars.machine} answered but could not run a command (exit ${result.exitCode})`,
     };
+  } catch (err) {
+    return { name, status: 'fail', detail: nodeProbeFailureDetail(vars.machine, err) };
   }
 }
 

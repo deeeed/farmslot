@@ -1,0 +1,2 @@
+- Keep hand-added environment values when `farmslot gateway install` replaces an installed service, and print their names.
+- Warn in `farmslot doctor` while a gateway listener waits for its network address.

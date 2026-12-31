@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { NodeLinkAuthority } from '@farmslot/protocol';
 
-import { appliedNodeLinkCursor, NodeLinkReplay } from './replay.js';
+import { appliedNodeLinkCursor, NodeLinkReplay, resetPayload } from './replay.js';
 
 const authority: NodeLinkAuthority = {
   requester: { principalId: 'operator', generation: 1 },
@@ -26,6 +26,11 @@ test('bounded indexed replay expires explicitly and source replacement returns a
     snapshot: 'current snapshot',
     cursor: journal.cursor,
   });
+  const expired = journal.after(initial);
+  assert(!Array.isArray(expired));
+  const { payload, json, bytes } = resetPayload('command "1"', expired);
+  assert.equal(json, JSON.stringify(payload));
+  assert.equal(bytes, Buffer.byteLength(json));
   const before = journal.cursor;
   const frame = journal.append('latest');
   assert.deepEqual(journal.resume(before), {

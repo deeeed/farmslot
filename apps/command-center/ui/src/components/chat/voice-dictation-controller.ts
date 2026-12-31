@@ -43,6 +43,8 @@ export type VoiceDictationTarget = 'draft' | 'new-prompt';
 export interface RecordedVoice {
   audio: Blob;
   durationMs: number;
+  /** The name of the device that recorded it. */
+  microphone: string;
   engine: VoiceEngineId;
   /** The engine as it was made ready before the microphone opened. */
   transcribe: VoiceTranscriber<Blob>;
@@ -81,6 +83,7 @@ interface ActiveRecording {
   keep: KeepRecording;
   stream: MediaStreamLike;
   recorder: MediaRecorderLike;
+  microphone: string;
   mimeType: string;
   chunks: Blob[];
   startedAtMs: number;
@@ -235,7 +238,7 @@ export class VoiceDictationController<
       return;
     }
     if (!opened) return;
-    const { stream, recorder } = opened;
+    const { stream, recorder, microphone } = opened;
     const chunks: Blob[] = [];
     recorder.ondataavailable = ({ data }) => {
       if (data.size > 0) chunks.push(data);
@@ -259,7 +262,7 @@ export class VoiceDictationController<
     );
     this.recording = {
       ...wanted,
-      ...{ stream, recorder, chunks, startedAtMs, timer },
+      ...{ stream, recorder, microphone, chunks, startedAtMs, timer },
       mimeType: recorder.mimeType || mimeType,
     };
     this.startedAtMs = startedAtMs;
@@ -298,7 +301,7 @@ export class VoiceDictationController<
           ? `Too large for the gateway, which takes ${formatByteLimit(engine.maxBytes)}. Transcribe it locally.`
           : undefined;
       recording.keep({
-        ...{ audio, durationMs, transcribe },
+        ...{ audio, durationMs, transcribe, microphone: recording.microphone },
         engine: engine.id,
         interruption: interruption ?? failure ?? tooLarge,
       });

@@ -2,6 +2,8 @@ import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 
+import { navigateHash } from '../../../utils/url-state.js';
+
 import { LocalVoiceModelController, TINYASR_ENGLISH_SIZE } from './tinyasr-model.js';
 import { type VoiceClip, voiceClipStageLabel } from './voice-clip.js';
 import { voiceClipPlayer } from './voice-clip-player.js';
@@ -84,7 +86,10 @@ export class VoiceClipBubble extends LitElement {
           () => voiceClips.transcribeLocally(id, { download }),
           !gateway,
         )
-      : nothing}`;
+      : nothing}
+    ${this.button('voice-clip-microphone-settings', 'Microphone settings', () =>
+      navigateHash('#config/settings?section=chat-composer'),
+    )}`;
   }
 
   protected override render() {
@@ -102,6 +107,11 @@ export class VoiceClipBubble extends LitElement {
         role=${failed ? 'alert' : 'status'}
         >${voiceClipStageLabel(clip)}</span
       >
+      ${failed && !clip.transcript && clip.microphone
+        ? html`<span class="voice-clip-microphone" data-testid="voice-clip-microphone"
+            >Recorded with: ${clip.microphone}</span
+          >`
+        : nothing}
       ${measured && clip.progress !== null
         ? html`<progress max="1" .value=${clip.progress} aria-hidden="true"></progress>`
         : nothing}

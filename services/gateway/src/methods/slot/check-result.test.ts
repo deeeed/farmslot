@@ -4,8 +4,14 @@ import test from 'node:test';
 import type { SlotStatus } from '@farmslot/protocol';
 
 import type { SlotVars } from '../../core/index.js';
+import {
+  nodeLinkOffline,
+  NodeRequestNotAcceptedError,
+  NodeRpcTimeoutError,
+  NodeTransportUnavailableError,
+} from '../../fleet/node-transport-errors.js';
 
-import { slotCheckResult } from './check-result.js';
+import { nodeProbeFailureDetail, slotCheckResult } from './check-result.js';
 
 const slotVars: SlotVars = {
   slotId: 'mobile-fixture',
@@ -59,7 +65,7 @@ test('a failing live devserver probe overrides a cached OK, dispatchable slot', 
   const { ready, failures, result } = slotCheckResult(
     slotVars,
     [
-      { name: 'ssh', status: 'pass', detail: 'LOCAL' },
+      { name: 'node-link', status: 'pass', detail: 'LOCAL' },
       { name: 'device', status: 'pass', detail: 'Simulator booted' },
       { name: 'devserver', status: 'fail', detail: 'DevServer not running' },
       { name: 'health', status: 'pass', detail: 'Health - Wallet' },
@@ -89,6 +95,29 @@ test('failing device and health probes mark their cached fields', () => {
   assert.equal(result.slot.health.device, 'FAIL');
   assert.equal(result.slot.health.cdp, 'FAIL');
   assert.equal(result.slot.dispatchable, false);
+});
+
+test('an offline node marks the health field released clients read', () => {
+  const { result } = slotCheckResult(
+    slotVars,
+    [{ name: 'node-link', status: 'fail', detail: 'Node offline' }],
+    cachedReady,
+  );
+  assert.equal(result.slot.health.ssh, 'FAIL');
+  assert.equal(result.slot.dispatchable, false);
+});
+
+test('only a node without a connection is reported offline', () => {
+  const detail = (error: unknown) => nodeProbeFailureDetail('m', error);
+  assert.match(detail(nodeLinkOffline('m', false)), /^Node offline: Node m is offline/u);
+  assert.match(detail(nodeLinkOffline('m', true)), /^Node offline: /u);
+  for (const error of [
+    new NodeRpcTimeoutError('m', 5_000),
+    new NodeRequestNotAcceptedError('m', 'draining'),
+    new NodeTransportUnavailableError('m', 'connection-replaced', 'replaced'),
+    new Error('refused'),
+  ])
+    assert.equal(detail(error), `Node check failed on m: ${error.message}`);
 });
 
 test('a warning alone keeps cached health but is not dispatchable', () => {

@@ -17,6 +17,26 @@ export interface RetainedFrame<Payload> {
   bytes: number;
 }
 
+/** What a reader that fell behind gets instead of frames, measured once as it is sent. */
+export interface ReplayReset<Payload> {
+  reset: Extract<NodeLinkResumeResult<Payload>, { kind: 'reset' }>;
+  json: string;
+  bytes: number;
+}
+
+/** The reset addressed to its command, written around the text it was measured as. */
+export function resetPayload<Payload>(
+  commandId: string,
+  { reset, json, bytes }: ReplayReset<Payload>,
+) {
+  const head = `{"commandId":${JSON.stringify(commandId)},`;
+  return {
+    payload: { commandId, ...reset },
+    json: head + json.slice(1),
+    bytes: Buffer.byteLength(head) + bytes - 1,
+  };
+}
+
 /** The producer indexes each committed unit once; resume never scans a journal. */
 export class NodeLinkReplay<Payload> {
   private readonly frames = new Map<number, RetainedFrame<Payload>>();
@@ -31,6 +51,7 @@ export class NodeLinkReplay<Payload> {
     readonly streamId: string,
     target: NodeLinkTarget,
     authority: NodeLinkAuthority,
+    /** Builds a new value each time; the reset keeps it as it is. */
     private readonly snapshot: () => Payload,
     private readonly limit = NODE_LINK_LIMITS.streamBytes,
   ) {
@@ -50,6 +71,14 @@ export class NodeLinkReplay<Payload> {
 
   /** The journal keeps `payload`; the caller must not change it afterwards. */
   append(payload: Payload): NodeLinkStreamFrame<Payload> {
+    const frame = this.tryAppend(payload, this.limit);
+    if (!frame)
+      throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Stream unit requires bounded producer chunks.');
+    return frame;
+  }
+
+  /** Appends nothing when the serialized frame is larger than `maxBytes`. */
+  tryAppend(payload: Payload, maxBytes: number): NodeLinkStreamFrame<Payload> | undefined {
     const frame: NodeLinkStreamFrame<Payload> = {
       ...this.cursor,
       offset: this.offset + 1,
@@ -59,8 +88,7 @@ export class NodeLinkReplay<Payload> {
     };
     const json = JSON.stringify(frame);
     const bytes = Buffer.byteLength(json);
-    if (bytes > this.limit)
-      throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Stream unit requires bounded producer chunks.');
+    if (bytes > maxBytes) return undefined;
     this.offset++;
     this.frames.set(this.offset, { frame, json, bytes });
     this.bytes += bytes;
@@ -77,14 +105,12 @@ export class NodeLinkReplay<Payload> {
 
   resume(cursor: NodeLinkCursor): NodeLinkResumeResult<Payload> {
     const next = this.after(cursor);
-    if (!Array.isArray(next)) return next;
+    if (!Array.isArray(next)) return next.reset;
     return { kind: 'replay', frames: next.map(({ frame }) => frame), cursor: this.cursor };
   }
 
   /** The retained frames after `cursor`, or the reset a reader that fell behind needs. */
-  after(
-    cursor: NodeLinkCursor,
-  ): RetainedFrame<Payload>[] | Extract<NodeLinkResumeResult<Payload>, { kind: 'reset' }> {
+  after(cursor: NodeLinkCursor): RetainedFrame<Payload>[] | ReplayReset<Payload> {
     if (cursor.streamId !== this.streamId || cursor.incarnation !== this.incarnation)
       return this.reset('source-replaced');
     if (!Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.offset > this.offset)
@@ -101,21 +127,21 @@ export class NodeLinkReplay<Payload> {
     return frames;
   }
 
-  private reset(
-    reason: 'expired' | 'gap' | 'source-replaced',
-  ): Extract<NodeLinkResumeResult<Payload>, { kind: 'reset' }> {
+  private reset(reason: 'expired' | 'gap' | 'source-replaced'): ReplayReset<Payload> {
     const reset = {
       kind: 'reset' as const,
       reason,
-      snapshot: structuredClone(this.snapshot()),
+      snapshot: this.snapshot(),
       cursor: this.cursor,
     };
-    if (Buffer.byteLength(JSON.stringify(reset)) > NODE_LINK_LIMITS.frameBytes)
+    const json = JSON.stringify(reset);
+    const bytes = Buffer.byteLength(json);
+    if (bytes > NODE_LINK_LIMITS.frameBytes)
       throw new NodeLinkFailure(
         'SNAPSHOT_TOO_LARGE',
         'Source cannot supply a bounded resynchronization snapshot.',
       );
-    return reset;
+    return { reset, json, bytes };
   }
 }
 

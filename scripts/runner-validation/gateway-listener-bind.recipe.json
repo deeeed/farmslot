@@ -1,0 +1,25 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Gateway listener bind",
+  "description": "Real compiled gateways on spare ports: loopback first, a missing remote address waited for, a taken port fatal, pairing from the open sockets, and gateway install over a hand-edited plist through launchd.",
+  "workflow": {
+    "entry": "build",
+    "nodes": {
+      "build": {
+        "action": "command",
+        "cmd": "node scripts/build-dist-atomic.mjs . @farmslot/gateway",
+        "timeout_ms": 300000,
+        "intent": "The proof runs the compiled gateway of this checkout.",
+        "next": "listener-bind"
+      },
+      "listener-bind": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/listener-bind.mts \"$FARMSLOT_LISTENER_PROOF_OUTPUT\"",
+        "timeout_ms": 180000,
+        "intent": "Loopback serves whatever happens to the remote address, only the configured interface is exposed, and reinstalling keeps hand-added settings without printing their values.",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

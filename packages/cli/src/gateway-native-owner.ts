@@ -6,11 +6,11 @@ import { checkoutEnvHasNativeOwner } from './onboarding/init.js';
 import { repoRoot } from './onboarding/workspace.js';
 import {
   gatewayPlistPath,
-  plistString,
   sameRealPath,
   type ServiceHost,
   systemServiceHost,
 } from './gateway-service.js';
+import { plistString } from './plist-xml.js';
 
 /**
  * Whether the gateway of this farm home names its native owner, rather than inferring the sole

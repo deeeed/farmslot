@@ -11,11 +11,11 @@ import {
   type GatewayServiceConfig,
   GatewayServiceError,
   parseGatewayPlist,
-  plistString,
   releaseInstallClaim,
   renderGatewayPlist,
 } from './gateway-service.js';
 import { type FakeLaunchd, fakeLaunchd } from './gateway-service.test-support.js';
+import { plistEnvironment, plistString } from './plist-xml.js';
 import { fixtureCheckout } from './prod-runtime.test-support.js';
 
 function config(root: string, home: string, port = 7777, host = '0.0.0.0'): GatewayServiceConfig {
@@ -68,6 +68,59 @@ test('install writes a launchd job for the compiled gateway and starts it', asyn
     host: '0.0.0.0',
     log: join(home, 'logs', 'gateway.log'),
   });
+});
+
+test('reinstall keeps values an operator added, but not a removed certificate', async (t) => {
+  const { checkout, home, service } = setup(t);
+  await service.install({
+    ...config(checkout.root, home),
+    env: { FARMSLOT_GATEWAY_TLS_CERT: '/old.pem', FARMSLOT_POOL_DIR: '/pool/old' },
+  });
+  writeFileSync(
+    service.plist,
+    readFileSync(service.plist, 'utf8').replace(
+      '<key>FARMSLOT_HOME</key>',
+      '<key>FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS</key>\n\t<string>1</string>\n\t<key>NOTE</key>\n\t<string>a &amp; &lt;b&gt;</string>\n\t<key>FARMSLOT_HOME</key>',
+    ),
+  );
+  const status = await service.install({
+    ...config(checkout.root, home, 7777, '100.64.0.1'),
+    env: { FARMSLOT_POOL_DIR: '/pool/new' },
+  });
+  assert.deepEqual(status.keptEnv, ['FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS', 'NOTE']);
+  const env = plistEnvironment(readFileSync(service.plist, 'utf8'));
+  assert.equal(env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS, '1');
+  assert.equal(env.NOTE, 'a & <b>');
+  assert.equal(env.GATEWAY_HOST, '100.64.0.1');
+  assert.equal(env.FARMSLOT_POOL_DIR, '/pool/new');
+  assert.equal(env.FARMSLOT_GATEWAY_TLS_CERT, undefined);
+});
+
+test('reinstall ignores commented-out settings and refuses ones it cannot read', async (t) => {
+  const { checkout, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  const edit = (added: string) =>
+    writeFileSync(
+      service.plist,
+      readFileSync(service.plist, 'utf8').replace(
+        '<key>FARMSLOT_HOME</key>',
+        `${added}<key>FARMSLOT_HOME</key>`,
+      ),
+    );
+  edit('<!-- <key>OFF</key><string>1</string> --><key>ON</key><!-- why --><string>1</string>');
+  assert.deepEqual((await service.install(config(checkout.root, home))).keptEnv, ['ON']);
+  const readable = readFileSync(service.plist, 'utf8');
+  for (const [from, to] of [
+    ['<key>ON</key>', '<key>NUMBER</key><integer>1</integer><key>ON</key>'],
+    ['<key>ON</key>', '<key >ON</key>'],
+    ['<dict>\n        <key>GATEWAY_PORT', '<dict >\n        <key>GATEWAY_PORT'],
+  ]) {
+    const unreadable = readable.replace(from, to);
+    assert.notEqual(unreadable, readable);
+    writeFileSync(service.plist, unreadable);
+    await assert.rejects(service.install(config(checkout.root, home)), /cannot read every/);
+    assert.equal(readFileSync(service.plist, 'utf8'), unreadable);
+  }
 });
 
 test('install refuses a missing or stale compiled gateway and a port another process holds', async (t) => {

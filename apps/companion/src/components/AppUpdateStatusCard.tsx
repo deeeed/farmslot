@@ -5,6 +5,7 @@ import type { AppUpdateStatus } from '../hooks/useAppUpdates';
 import { type NativeUpdateState, useCompanionUpdates } from '../hooks/useNativeUpdate';
 import { useManualWhatsNewPayload } from '../hooks/useWhatsNewRuntime';
 import { colors, fonts, radii, spacing } from '../lib/theme';
+import { formatLastChecked } from '../store/companion-update-check-model';
 
 import { WhatsNewModal } from './WhatsNewModal';
 
@@ -37,16 +38,20 @@ export interface AppUpdateStatusCardProps {
 }
 
 export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps) {
-  const { ota: updateState, native: nativeUpdate, checkNow } = useCompanionUpdates();
+  const {
+    ota: updateState,
+    native: nativeUpdate,
+    status,
+    checking,
+    canCheck,
+    lastCheckedAt,
+    checkNow,
+  } = useCompanionUpdates();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const whatsNewPayload = useManualWhatsNewPayload();
-  const busy =
-    updateState.status === 'checking' ||
-    updateState.status === 'downloading' ||
-    updateState.status === 'restarting';
-  const canCheck = updateState.status !== 'disabled' && !busy;
-  const canRestart = updateState.status === 'downloaded' && !busy;
-  const color = statusColor(updateState.status);
+  const downloading = status === 'downloading';
+  const canRestart = status === 'downloaded';
+  const color = statusColor(status);
 
   return (
     <View style={styles.card}>
@@ -57,11 +62,14 @@ export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps
         </View>
         <View style={[styles.pill, { borderColor: color + '88' }]}>
           <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text style={[styles.pillText, { color }]}>{STATUS_LABEL[updateState.status]}</Text>
+          <Text style={[styles.pillText, { color }]}>{STATUS_LABEL[status]}</Text>
         </View>
       </View>
 
       <Text style={styles.message}>{updateState.message}</Text>
+      <Text style={styles.lastChecked} testID="app-update-last-checked">
+        {formatLastChecked(lastCheckedAt)}
+      </Text>
       <View style={styles.metaGrid}>
         <UpdateDetail label="Channel" value={updateState.channel ?? 'unknown'} />
         <UpdateDetail label="Runtime" value={updateState.runtimeVersion ?? 'unknown'} />
@@ -78,11 +86,16 @@ export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps
       <View style={styles.buttonRow}>
         <Pressable
           style={[styles.button, !canCheck && styles.disabledButton]}
-          onPress={checkNow}
+          onPress={() => void checkNow()}
           disabled={!canCheck}
+          accessibilityRole="button"
+          accessibilityState={{ busy: checking || downloading, disabled: !canCheck }}
+          testID="app-update-check-button"
         >
-          {busy && updateState.status !== 'restarting' ? <ActivityIndicator color="#fff" /> : null}
-          <Text style={styles.buttonText}>Check Now</Text>
+          {checking || downloading ? <ActivityIndicator color="#fff" /> : null}
+          <Text style={styles.buttonText}>
+            {downloading ? 'Downloading…' : checking ? 'Checking…' : 'Check Now'}
+          </Text>
         </Pressable>
         {canRestart ? (
           <Pressable
@@ -193,6 +206,11 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: fonts.sizeSm,
     lineHeight: 18,
+    marginBottom: spacing.md,
+  },
+  lastChecked: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
     marginBottom: spacing.md,
   },
   metaGrid: {

@@ -56,6 +56,7 @@ test('fresh status suggests prepare for live cold slots', () => {
   );
   assert.match(output, /farmslot slot prepare macwork-ff-1/u);
   assert.doesNotMatch(output, /STALE STATUS/u);
+  assert.match(output, /LINK/u);
 });
 
 test('slots without declared fixtures are not counted as stale', () => {

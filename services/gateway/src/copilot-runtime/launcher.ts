@@ -290,15 +290,21 @@ function formatCliGatewayHost(rawHost: string | undefined): string {
 
 /**
  * Resolve the gateway WebSocket URL Co-Pilot's CLI commands should target.
- * Prefers the gateway's actual bound listen address (host + port) when known, normalizing only
- * wildcard bind addresses (`0.0.0.0`, `::`) to `localhost` while preserving explicit loopback
- * (`127.0.0.1`, `::1`) and non-loopback binds verbatim.
+ * Prefers the gateway's open loopback listener, which works while a remote interface is down, then
+ * its actual bound listen address (host + port) when known, normalizing only wildcard bind
+ * addresses (`0.0.0.0`, `::`) to `localhost` while preserving explicit loopback (`127.0.0.1`,
+ * `::1`) and non-loopback binds verbatim.
  */
 export function copilotLocalGatewayUrl(port?: string | number, host?: string): string {
   const snapshot = port === undefined && host === undefined ? getGatewayListenSnapshot() : null;
   const resolvedPort =
     String(snapshot?.port ?? port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
-  const resolvedHost = formatCliGatewayHost(snapshot?.host ?? host ?? process.env.GATEWAY_HOST);
+  const loopback = snapshot?.listeners?.find(
+    ({ tls, scope, state }) => !tls && scope === 'loopback' && state === 'listening',
+  );
+  const resolvedHost = formatCliGatewayHost(
+    loopback?.host ?? snapshot?.host ?? host ?? process.env.GATEWAY_HOST,
+  );
   return `ws://${resolvedHost}:${resolvedPort}`;
 }
 
