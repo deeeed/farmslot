@@ -1,10 +1,10 @@
 import Link from '@docusaurus/Link';
-import clsx from 'clsx';
 
 import styles from './reference.module.css';
 import sceneStyles from './styles.module.css';
 
 const AUDIOLAB_URL = 'https://github.com/deeeed/audiolab';
+const BENCHMARK_URL = `${AUDIOLAB_URL}/tree/main/benchmarks/stt`;
 
 /** Marks anything that shows AudioLab, the project Farmslot works on in the demos. */
 export function ReferenceBadge({ children }) {
@@ -84,24 +84,31 @@ const CASES = [
     title: 'Speaker colors',
     status: 'Recorded',
     body: 'A recipe reads the waveform colors off the screen and checks they hold during playback.',
-    link: { to: '#real', label: 'Watch the replay' },
+    links: [{ to: '#real', label: 'Watch the replay' }],
   },
   {
     title: 'Text to speech that kept crashing',
     status: 'Merged',
     body: 'Long text crashed the app. The fix passed the same recipe on an iPhone 12 and a Pixel 6a.',
-    link: { to: `${AUDIOLAB_URL}/pull/578`, label: 'Read the pull request' },
+    links: [{ to: `${AUDIOLAB_URL}/pull/578`, label: 'Read the pull request' }],
   },
   {
     title: 'TinyASR',
-    status: 'Next',
-    body: 'A new speech recognition package, with a demo screen in the playground app.',
+    status: 'Released',
+    body: 'Speech recognition that runs on the device, on npm as @siteed/tinyasr.rn. A benchmark compares it with other engines, with 40 results from two phones, a Mac and Chrome.',
+    links: [
+      { to: `${AUDIOLAB_URL}/pull/588`, label: 'Read the benchmark pull request' },
+      { to: `${AUDIOLAB_URL}/pull/592`, label: 'See the package release' },
+    ],
   },
   {
-    title: 'audio-playground UX',
-    status: 'Next',
-    body: 'Visible changes to the AudioLab demo app, each with before and after proof.',
-    link: { to: 'https://deeeed.github.io/audiolab/playground/', label: 'Try the app today' },
+    title: 'Playground app',
+    status: 'Merged',
+    body: 'New screens try TinyASR and run the speech benchmark on a phone. The live web app is an older build without them.',
+    links: [
+      { to: `${AUDIOLAB_URL}/pull/588`, label: 'See what merged' },
+      { to: 'https://deeeed.github.io/audiolab/playground/', label: 'Open the live app' },
+    ],
   },
 ];
 
@@ -116,15 +123,25 @@ export function Reference() {
         prove their work.
       </p>
       <ul className={styles.cases}>
-        {CASES.map(({ title, status, body, link }) => (
+        {CASES.map(({ title, status, body, links }) => (
           <li key={title}>
-            <span className={clsx(styles.status, status !== 'Next' && styles.done)}>{status}</span>
+            <span className={styles.status}>{status}</span>
             <h3>{title}</h3>
             <p>{body}</p>
-            {link ? <a href={link.to}>{link.label}</a> : null}
+            {links.map(({ to, label }) => (
+              <a key={to} href={to}>
+                {label}
+              </a>
+            ))}
           </li>
         ))}
       </ul>
+      <p className={sceneStyles.note}>
+        The benchmark checks itself too. It publishes a result only if the word errors are within
+        1.5 points of the reference. The{' '}
+        <Link to={BENCHMARK_URL}>clip list, scorer and results</Link> are public, so you can run it
+        yourself.
+      </p>
     </section>
   );
 }

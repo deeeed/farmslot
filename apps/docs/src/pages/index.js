@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { useState } from 'react';
 
 import { Clip, CopyCommand, Hud, RealRun, useScrollIndex } from '../components/Landing/parts';
+import { Cost } from '../components/Landing/cost';
 import { Reference, ReferenceBadge, What } from '../components/Landing/reference';
 import { VIEWS } from '../components/Landing/scenes';
 import { Stage } from '../components/Landing/Stage';
@@ -150,7 +151,9 @@ function Phone() {
       <div>
         <h2>The real thing fits in your pocket.</h2>
         <p className={styles.lead}>
-          The same agents, proof and decisions, on iOS and Android. Type, or just talk.
+          Start a chat in your terminal. Continue it in the browser, the Mac app, or the phone app
+          for iOS and Android. It is the same session, with the same approvals. On the phone, type
+          or just talk.
         </p>
         <Link className={styles.secondary} to={COMPANION_INSTALL_DOCS_PATH}>
           Get the phone app
@@ -242,6 +245,7 @@ export default function Home() {
         <What />
         <Watch />
         <Phone />
+        <Cost />
         <Reference />
         <Note />
         <Yours />

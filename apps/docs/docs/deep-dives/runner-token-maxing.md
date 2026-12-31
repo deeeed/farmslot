@@ -23,6 +23,16 @@ _Demo data._
 
 You choose which runner takes which work. Farmslot does not balance quotas for you, but [Co-Pilot](../products/chat-and-lanes.md#co-pilot) can suggest a runner that has quota left.
 
+## Flat rate or API prices
+
+On a flat subscription, the waste is quota you never use. Queue more work before the reset.
+
+At API prices, the waste is paying a model to do the same thing twice. Three habits keep the bill down.
+
+- Replay a recipe to check the app again, instead of asking an agent to explore it.
+- Start clear, well-specified work on a cheaper model. Prove the result in the real app, whichever model wrote it.
+- Keep the strong model for unclear bugs, design, and the first version of a hard recipe.
+
 ## Match the model to the work
 
 | Work                         | Good fit                          |
