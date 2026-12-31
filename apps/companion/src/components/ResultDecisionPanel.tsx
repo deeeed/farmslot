@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   resultDecisionActionReady,
@@ -8,6 +8,8 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { baseStyles, colors, fonts, radii, spacing } from '../lib/theme';
+
+import { VoiceTextInput } from './VoiceTextInput';
 
 /**
  * A run held `needs-decision` (ADR-065 Amendment 7): why it stopped, its findings or
@@ -61,11 +63,11 @@ export function ResultDecisionPanel({
             style={styles.action}
           >
             {action.available && action.requiresReason ? (
-              <TextInput
+              <VoiceTextInput
+                voiceField={`result:${view.decisionId}:reason`}
                 testID="companion-result-accept-reason"
                 accessibilityLabel="Why accept this result"
                 placeholder="Why accept this result"
-                placeholderTextColor={colors.textMuted}
                 value={reason}
                 onChangeText={setReason}
                 multiline

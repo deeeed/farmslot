@@ -1,13 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
-  Pressable,
-  Text,
-  TextInput,
-  useColorScheme,
-  View,
-} from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, Text, useColorScheme, View } from 'react-native';
 
 import { acceptanceClaimField } from '@farmslot/protocol';
 import {
@@ -23,6 +15,7 @@ import { fonts } from '../lib/theme';
 
 import { useViewState } from './view-state';
 import { VisualClaimJudgment } from './VisualClaimJudgment';
+import { VoiceTextInput } from './VoiceTextInput';
 
 function ClaimState({
   claim,
@@ -235,13 +228,14 @@ export function AcceptanceClaimList({
                 </Text>
               ) : null}
               {claim.draft ? (
-                <TextInput
+                <VoiceTextInput
                   testID={`criterion-note-${claim.id}`}
                   accessibilityLabel={claim.draft.choice === 'skip' ? 'Skip reason' : 'Note'}
                   value={claim.draft.note}
                   editable={!disabled && !busy && !submitting}
                   onChangeText={(note) => drafts.choose(claim.id, claim.draft!.choice, note)}
                   style={{ ...button, color: palette.text, flex: 1 }}
+                  containerStyle={{ width: '100%' }}
                   returnKeyType="done"
                 />
               ) : null}

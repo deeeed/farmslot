@@ -1,0 +1,2 @@
+- You can now dictate into prose fields, not only the chat composer: answers and notes on cards, queued follow-ups, the first message of a new chat, review and acceptance reasons, visual review notes, backlog titles and notes, and Quick Ask prompts. Tap the microphone next to the field, then Transcribe. The text is added to what you typed, and nothing is sent.
+- Only one recording runs at a time. Starting one elsewhere stops the one before and transcribes it into the field or chat it belongs to.

@@ -108,7 +108,6 @@ export function GateBlockers({
   const renderSheet = (blocker: PublicationBlocker) => {
     const action = blocker.actions.find((entry) => entry.kind === sheet?.kind);
     if (acceptingFindings || !sheet || !action || sheet.kind !== action.kind) return null;
-    const change = (text: string) => setSheet({ ...sheet, text });
     if (sheet.kind !== 'another-round' || !payload?.reviewRoundBudget) return null;
     const round = anotherReviewRoundView(payload.reviewRoundBudget, sheet.text);
     return (
@@ -123,7 +122,8 @@ export function GateBlockers({
         canConfirm={round.canConfirm}
         busy={disabled}
         testID="companion-blocker-round"
-        onChange={change}
+        voiceField={`gate:${decision.id}:another-round`}
+        onChange={(text) => setSheet({ ...sheet, text })}
         onConfirm={() => void send(() => onAnotherRound(sheet.text))}
         onCancel={() => setSheet(null)}
       />

@@ -29,6 +29,7 @@ import { observeSourcesCacheProof } from '../farmslot/sources-cache-proof';
 import { ClipBanner } from '../features/clipboard/ClipBanner';
 import { QuickActionsProvider } from '../features/quick-actions/QuickActionsProvider';
 import { QuickActionsRoot } from '../features/quick-actions/QuickActionsRoot';
+import { VoiceDictationProvider } from '../features/voice-fields/VoiceDictationProvider';
 import { initNotifications } from '../lib/notifications';
 import { startOperatorLists } from '../lib/operator-lists';
 import {
@@ -316,7 +317,9 @@ function WorkspaceProviders({ children }: { children: React.ReactNode }) {
           : undefined
       }
     >
-      <OfflineShown.Provider value={true}>{children}</OfflineShown.Provider>
+      <OfflineShown.Provider value={true}>
+        <VoiceDictationProvider>{children}</VoiceDictationProvider>
+      </OfflineShown.Provider>
     </RecipeBridgeProvider>
   );
 }

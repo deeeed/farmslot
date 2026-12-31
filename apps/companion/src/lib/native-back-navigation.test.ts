@@ -85,6 +85,9 @@ mock.module('../features/quick-actions/QuickActionsProvider', {
 mock.module('../features/quick-actions/QuickActionsRoot', {
   namedExports: { QuickActionsRoot: Empty },
 });
+mock.module('../features/voice-fields/VoiceDictationProvider', {
+  namedExports: { VoiceDictationProvider: Pass },
+});
 mock.module('../features/fleet-health/FleetHealthScreen', {
   namedExports: { FleetHealthScreen: Empty },
 });

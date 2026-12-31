@@ -3,7 +3,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   useColorScheme,
   useWindowDimensions,
   View,
@@ -24,6 +23,7 @@ import {
 import { gateClaimsHeight, publicationGateColors, skeletonTokens } from '@farmslot/theme';
 
 import { AcceptanceClaimList } from '../../../components/AcceptanceClaimList';
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import type {
   GateReviewAction,
   GateReviewSummary,
@@ -387,7 +387,8 @@ export function GateActions({
           <Text style={[gateActionStyles.label, { color: palette.text }]}>
             Reason for evidence policy attestation
           </Text>
-          <TextInput
+          <VoiceTextInput
+            voiceField={`gate:${decision.id}:attestation`}
             testID="companion-evidence-attestation-reason"
             accessibilityLabel="Reason for evidence policy attestation"
             multiline
@@ -435,7 +436,8 @@ export function GateActions({
               ? 'Reason for accepting findings and attesting evidence'
               : 'Reason for accepting these findings'}
           </Text>
-          <TextInput
+          <VoiceTextInput
+            voiceField={`gate:${decision.id}:accept-findings`}
             testID="companion-accept-findings-reason"
             accessibilityLabel={
               view.combinedApproval

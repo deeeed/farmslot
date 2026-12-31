@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { NativeSessionEvent, NativeSessionResponse } from '@farmslot/protocol';
 
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 export function NativeRequestCard({
@@ -90,11 +91,11 @@ export function NativeRequestCard({
                   </Pressable>
                 );
               })}
-              <TextInput
+              <VoiceTextInput
+                voiceField={`request:${request.id}:${question.id}`}
                 testID={`companion-native-custom-answer-${index}`}
                 accessibilityLabel={`Custom answer: ${question.prompt}`}
                 placeholder="Custom answer"
-                placeholderTextColor="#888"
                 editable={!locked}
                 style={styles.input}
                 value={customAnswers[question.id] ?? ''}

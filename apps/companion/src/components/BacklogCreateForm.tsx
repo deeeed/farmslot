@@ -32,11 +32,11 @@ import { colors, fonts, radii, spacing } from '../lib/theme';
 import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { useConnectionStore } from '../store/connection';
 import { useFilterStore } from '../store/filters';
-import { useFleetStore } from '../store/fleet';
 import { heldConnectionCurrent } from '../store/held-connection';
 
 import { FormSheetHeader } from './FormSheetHeader';
 import { ResourceReadStatus } from './ResourceReadStatus';
+import { useEnabledProjectSlots } from './use-enabled-project-slots';
 
 const FLOW_OPTIONS: readonly { value: FlowType; label: string }[] = [
   { value: 'fix-bug', label: 'Fix bug' },
@@ -53,6 +53,9 @@ function csv(value: string): string[] | undefined {
     .filter(Boolean);
   return entries.length ? [...new Set(entries)] : undefined;
 }
+
+const voiceField = (item: BacklogItem | undefined, name: string) =>
+  `backlog:${item?.id ?? 'new'}:${name}`;
 
 export function BacklogCreateForm({
   item,
@@ -78,7 +81,6 @@ export function BacklogCreateForm({
       [...(projectsObservation.data?.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     [projectsObservation.data],
   );
-  const fleetSlots = useFleetStore((state) => state.fleet?.slots);
   const [templateOptions, setTemplateOptions] = useState<ConfigTemplateOptionsResult['options']>(
     [],
   );
@@ -131,14 +133,7 @@ export function BacklogCreateForm({
   const prepareProfiles = Object.entries(selectedProject?.prepare?.profiles ?? {}).map(
     ([value, profile]) => ({ value, label: profile.label ?? value }),
   );
-  const slotOptions = useMemo(
-    () =>
-      (fleetSlots ?? [])
-        .filter((slot) => slot.project === project && slot.enabled !== false)
-        .map((slot) => slot.slot)
-        .sort(),
-    [fleetSlots, project],
-  );
+  const slotOptions = useEnabledProjectSlots(project);
 
   const templateQuery = useMemo(
     () =>
@@ -323,6 +318,7 @@ export function BacklogCreateForm({
           value={title}
           onChangeText={setTitle}
           placeholder="What needs to change?"
+          voiceField={voiceField(item, 'title')}
         />
         <PlanningChoices
           label="Source"
@@ -354,6 +350,7 @@ export function BacklogCreateForm({
           value={notes}
           onChangeText={setNotes}
           placeholder="Context, expected result, or evidence"
+          voiceField={voiceField(item, 'notes')}
           multiline
         />
         <PlanningField

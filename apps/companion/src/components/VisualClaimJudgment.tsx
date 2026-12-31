@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, useColorScheme, View } from 'react-native';
 
 import type { EvidenceReviewJudgmentRow } from '@farmslot/adapter-sdk/evidence';
 import { validVisualJudgmentReason } from '@farmslot/protocol';
 import { publicationGateColors } from '@farmslot/theme';
 
 import { visualJudgmentAvailable } from '../lib/visual-claim-review';
+
+import { VoiceTextInput } from './VoiceTextInput';
 
 /** Shared by the gate and Compare by AC. Only Issue asks a person for prose. */
 export function VisualClaimJudgment({
@@ -78,7 +80,7 @@ export function VisualClaimJudgment({
       ) : row.reviewKind || row.pending ? (
         <>
           {issue || delegated ? (
-            <TextInput
+            <VoiceTextInput
               accessibilityLabel={`Issue reason for ${row.claim.id}`}
               placeholder="Reason"
               placeholderTextColor={palette.secondary}

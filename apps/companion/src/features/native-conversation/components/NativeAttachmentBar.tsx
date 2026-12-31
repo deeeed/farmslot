@@ -37,6 +37,7 @@ import {
 } from '../../../lib/native-pickers';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { resolveAttachmentImageUri } from '../../../lib/universal-visual-feedback';
+import { activeMic } from '../active-mic';
 
 export interface NativeAttachmentPayloadInput {
   filename: string;
@@ -518,6 +519,7 @@ export function NativeAttachmentPickerModal({
     setStatusError('');
     try {
       if (!recordingRef.current) {
+        await activeMic.take({ yieldMic: discardActiveRecording });
         const perm = await ensureMicrophonePermission();
         if (closed()) return;
         if (!perm.granted) {
