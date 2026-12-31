@@ -1941,14 +1941,6 @@
       "lines": 199,
       "complexity": 2
     },
-    "packages/cli/src/onboarding/add.ts::projectAddLocked": {
-      "lines": 353,
-      "complexity": 70
-    },
-    "packages/cli/src/onboarding/add.ts::registerProject": {
-      "lines": 157,
-      "complexity": 26
-    },
     "packages/cli/src/onboarding/doctor.ts::githubAccountsSection": {
       "lines": 130,
       "complexity": 30

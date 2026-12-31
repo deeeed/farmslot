@@ -10,6 +10,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
+import type { ProjectOperationErrorCode } from '@farmslot/protocol';
+
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   type GatewayInstance,
@@ -20,24 +22,19 @@ import {
 } from '../gateway-service.js';
 import { plistString } from '../plist-xml.js';
 
-import {
-  AddError,
-  assertProjectOwnership,
-  repairRegisteredProjectLinks,
-  resolvePackSource,
-  syncPackProjects,
-} from './add.js';
+import type { AddProgress } from './add.js';
 import { refreshTaskCliSnapshot, updateHome } from './cli-snapshot.js';
 import { applyMigrations, loadMigrations } from './migrations.js';
-import { hashPackDir, projectName, validatePackDir } from './pack.js';
+import { AddError, PackOperationError } from './pack-error.js';
+import { updateInstalledPack } from './pack-update.js';
 import { readPool, writePool } from './pool-config.js';
 import {
   ONBOARDING_LOCK_FILE,
   readState,
   withWorkspaceLockAsync,
   type Workspace,
-  workspacePoolDir,
   workspacePoolFile,
+  type WorkspaceState,
   writeState,
 } from './workspace.js';
 
@@ -68,6 +65,13 @@ export const UI_BUILD_ARGS = ['workspace', '@farmslot/command-center-ui', 'build
 const NODE_SERVICE_PLIST = /^com\.farmslot\.node(\.[A-Za-z0-9_-]+)?\.plist$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const GATEWAY_INSTANCES: GatewayInstance[] = ['prod', 'dev'];
+
+/** Refusals about one pack, which leave it installed as it was. */
+const HOLDS_ONE_PACK: ReadonlySet<ProjectOperationErrorCode> = new Set([
+  'LOCAL_CONFLICT',
+  'PROJECT_BUSY',
+  'SOURCE_REFUSED',
+]);
 
 export interface UpdateProgress {
   step: (label: string, detail?: string) => void;
@@ -142,6 +146,8 @@ export interface UpdateResult extends ProdRuntimeResult {
   commit: string;
   migrationsApplied: string[];
   packsSynced: string[];
+  /** Packs left at their installed version until the operator acts, each with why. */
+  packsHeld: Array<{ pack: string; code: ProjectOperationErrorCode; reason: string }>;
 }
 
 export interface ProdRuntimeDeps {
@@ -400,82 +406,25 @@ async function updateLocked(
 
   // 4. Re-sync packs whose content changed.
   const packsSynced: string[] = [];
-  const packs = { ...state.packs };
-  for (const [name, packState] of Object.entries(packs)) {
-    const packDir = resolvePackSource(packState.source, ws, stdio);
-    const { pack, errors } = validatePackDir(packDir, workspacePoolDir(ws, state));
-    if (!pack) throw new AddError(`pack ${name} is invalid:\n  - ${errors.join('\n  - ')}`);
-    const hash = hashPackDir(packDir);
-    if (hash === packState.hash) {
-      for (const proj of pack.projects) {
-        const repaired = repairRegisteredProjectLinks(proj, packDir, ws, state, name);
-        if (repaired)
-          progress.info(`restored ${repaired} relative pack link(s) in ${projectName(proj)}`);
-      }
-      progress.info(`pack ${name} unchanged`);
-      continue;
+  const packsHeld: UpdateResult['packsHeld'] = [];
+  const packProgress: AddProgress = {
+    step: (s) => progress.step(s.label, s.detail),
+    info: progress.info,
+    childOutputToStderr: progress.childOutputToStderr,
+  };
+  let synced: WorkspaceState = state;
+  for (const name of Object.keys(state.packs)) {
+    try {
+      const result = updateInstalledPack(name, ws, synced, packProgress);
+      synced = result.state;
+      if (result.changed) packsSynced.push(name);
+    } catch (error) {
+      // The operator decides these; the rest of the update does not depend on them.
+      if (!(error instanceof PackOperationError) || !HOLDS_ONE_PACK.has(error.code)) throw error;
+      packsHeld.push({ pack: name, code: error.code, reason: error.message });
+      progress.info(`pack ${name} held: ${error.message}`);
     }
-    if (pack.hooks?.sync) {
-      sh(
-        'bash',
-        ['-c', pack.hooks.sync],
-        packDir,
-        {
-          FARMSLOT_WORKSPACE: ws.root,
-          FARMSLOT_DIR: ws.farmslotDir,
-          FARMSLOT_REPOS_DIR: ws.reposDir,
-        },
-        stdio,
-      );
-    }
-    // Ownership is authoritative against the PRE-claim state: a project newly
-    // added to the pack must not silently adopt another pack's dir or destroy
-    // a pre-existing unowned one.
-    for (const proj of pack.projects) {
-      const projName = projectName(proj);
-      assertProjectOwnership(projName, name, { ...state, packs }, join(ws.projectsDir, projName));
-    }
-    // Claim ownership of any newly added project dirs BEFORE copying them, and
-    // keep the old hash until the sync succeeds — a failed sync retries on the
-    // next update, and the follow-up `project add` never sees unowned dirs.
-    packs[name] = {
-      ...packState,
-      projects: [...new Set([...packState.projects, ...pack.projects.map(projectName)])],
-    };
-    writeState(ws, { ...state, packs });
-    // Apply content changes now — stamping the hash without re-copying would
-    // strand them (the next add would see noop). Structural changes (new
-    // slots/repos) escalate to repair on the next project add.
-    syncPackProjects(
-      pack,
-      packDir,
-      ws,
-      { ...state, packs },
-      {
-        step: (s) => progress.step(s.label, s.detail),
-        info: progress.info,
-        childOutputToStderr: progress.childOutputToStderr,
-      },
-    );
-    // A partial install marks the pack hash empty so the follow-up `project add`
-    // repairs the half-built slots. `update` only refreshes pack content — it
-    // can't complete a slot build — so it must preserve that empty marker rather
-    // than stamp the real hash (which would make the next add a no-op and strand
-    // the half-built slot).
-    packs[name] = { ...packs[name], hash: packState.hash === '' ? '' : hash };
-    packsSynced.push(name);
-    progress.step(
-      `pack ${name} re-synced (project defs re-registered)`,
-      `slot/repo additions need: farmslot project add ${packState.source}`,
-    );
   }
-
-  writeState(ws, {
-    ...state,
-    packs,
-    // Dedup: a downgraded-then-remigrated pool must not accumulate duplicates.
-    pool_migrations: { applied: [...new Set([...state.pool_migrations.applied, ...applied])] },
-  });
 
   // 5. Rebuild the prod runtime and restart a running gateway service onto it.
   const runtime = await refreshProdRuntime(
@@ -490,5 +439,5 @@ async function updateLocked(
     progress,
   );
 
-  return { branch, commit, migrationsApplied: applied, packsSynced, ...runtime };
+  return { branch, commit, migrationsApplied: applied, packsSynced, packsHeld, ...runtime };
 }

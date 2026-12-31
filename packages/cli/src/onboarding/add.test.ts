@@ -29,10 +29,10 @@ import {
   projectAdd,
   registerProject,
   repairRegisteredProjectLinks,
-  resolvePackSource,
   syncPackProjects,
 } from './add.js';
 import type { PackJson, PackProject } from './pack.js';
+import { stagePackSource } from './pack-stage.js';
 import type { PoolConfig } from './pool-config.js';
 import { type Workspace, workspaceAt, type WorkspaceState } from './workspace.js';
 
@@ -203,7 +203,8 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   // a .sample template, a soon-to-be-removed pack file, and a .gitignore that
   // marks .js.env as operator-owned.
   const projSrc = join(packDir, 'projects', 'app-farm');
-  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  // An ignored unreadable file is not compared, so it fails the copy, after the delete.
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\nunreadable.sh\n');
   mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
   writeFileSync(
     join(projSrc, 'project.json'),
@@ -295,7 +296,8 @@ test('incomplete or pre-replacement stage never overwrites an intact operator fi
   const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
   const noop = { step: () => {}, info: () => {} };
   const projSrc = join(packDir, 'projects', 'app-farm');
-  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  // An ignored unreadable file is not compared, so it fails the copy, after the delete.
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\nunreadable.sh\n');
   mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
   writeFileSync(
     join(projSrc, 'project.json'),
@@ -344,7 +346,8 @@ test('interrupted-stage replay refuses a symlinked project root and preserves th
   const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
   const noop = { step: () => {}, info: () => {} };
   const projSrc = join(packDir, 'projects', 'app-farm');
-  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  // An ignored unreadable file is not compared, so it fails the copy, after the delete.
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\nunreadable.sh\n');
   mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
   writeFileSync(
     join(projSrc, 'project.json'),
@@ -398,7 +401,7 @@ test('replay and normal restore publish preserved secrets atomically with their 
   const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
   const noop = { step: () => {}, info: () => {} };
   const projSrc = join(packDir, 'projects', 'app-farm');
-  gitPack(packDir, '');
+  gitPack(packDir, 'unreadable.sh\n');
   mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
   writeFileSync(
     join(projSrc, 'project.json'),
@@ -1345,7 +1348,7 @@ function createCloneProgressFixture(t: test.TestContext) {
   const barePack = join(root, 'team-pack.git');
   git('clone', '-q', '--bare', packSrc, barePack);
 
-  const packUrl = 'https://example.test/team-pack.git';
+  const packUrl = 'https://example.test/acme/team-pack.git';
   const shimDir = join(root, 'bin');
   const logFile = join(root, 'git-clone.log');
   mkdirSync(shimDir, { recursive: true });
@@ -1357,8 +1360,12 @@ function createCloneProgressFixture(t: test.TestContext) {
 
   const prevPath = process.env.PATH ?? '';
   process.env.PATH = `${shimDir}:${prevPath}`;
+  const prevProtocols = process.env.GIT_ALLOW_PROTOCOL;
+  process.env.GIT_ALLOW_PROTOCOL = 'https:ssh:file';
   t.after(() => {
     process.env.PATH = prevPath;
+    if (prevProtocols === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
+    else process.env.GIT_ALLOW_PROTOCOL = prevProtocols;
   });
 
   const makeWs = (name: string): Workspace => {
@@ -1371,13 +1378,15 @@ function createCloneProgressFixture(t: test.TestContext) {
     }
     return ws;
   };
-  return { packSrc, packUrl, fullRef, logFile, makeWs };
+  return { packSrc, packUrl, fullRef, logFile, makeWs, staging: join(root, 'staging') };
 }
 
-test('projectAdd and resolvePackSource emit pre-clone info and gate --progress on stderr TTY in human mode', async (t) => {
-  const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
+test('projectAdd and stagePackSource emit pre-clone info and gate --progress on stderr TTY in human mode', async (t) => {
+  const { packSrc, packUrl, fullRef, logFile, makeWs, staging } = createCloneProgressFixture(t);
   const humanInfos: string[] = [];
-  resolvePackSource(packUrl, makeWs('ws-human-pack'), 'inherit', (msg) => humanInfos.push(msg));
+  stagePackSource(packUrl, undefined, makeWs('ws-human-pack'), staging, 'inherit', (msg) =>
+    humanInfos.push(msg),
+  );
   await projectAdd(
     packSrc,
     makeWs('ws-human-blobless'),
@@ -1408,10 +1417,12 @@ test('projectAdd and resolvePackSource emit pre-clone info and gate --progress o
   );
 });
 
-test('projectAdd and resolvePackSource stay --quiet without pre-clone info in JSON mode', async (t) => {
-  const { packSrc, packUrl, fullRef, logFile, makeWs } = createCloneProgressFixture(t);
+test('projectAdd and stagePackSource stay --quiet without pre-clone info in JSON mode', async (t) => {
+  const { packSrc, packUrl, fullRef, logFile, makeWs, staging } = createCloneProgressFixture(t);
   const jsonInfos: string[] = [];
-  resolvePackSource(packUrl, makeWs('ws-json-pack'), [0, 2, 2], (msg) => jsonInfos.push(msg));
+  stagePackSource(packUrl, undefined, makeWs('ws-json-pack'), staging, [0, 2, 2], (msg) =>
+    jsonInfos.push(msg),
+  );
   await projectAdd(
     packSrc,
     makeWs('ws-json-blobless'),

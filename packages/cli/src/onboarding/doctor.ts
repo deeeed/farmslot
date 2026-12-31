@@ -54,6 +54,7 @@ import {
   packParitySection,
   type PackParityVisibilityOptions,
 } from './pack-parity.js';
+import { packVersionChecks } from './pack-status.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
 import { CLI_DEPENDENCY_BUILD_ARGS, PROD_RUNTIME_PACKAGES } from './update.js';
@@ -324,6 +325,7 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
     });
   }
   checks.push(...packDoctorChecks(ws.root, ws.projectsDir, state.packs, slotIds));
+  checks.push(...packVersionChecks(state.packs));
   return { title: 'Packs', checks };
 }
 

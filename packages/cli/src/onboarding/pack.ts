@@ -30,6 +30,8 @@ import {
 import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
 import { parseProjectRequires } from '@farmslot/slot-config';
 
+import { withoutUrlCredentials } from './pack-source.js';
+
 export interface PackProject {
   /** Project dir inside the pack, e.g. "projects/example-app-farm". Basename = project name. */
   dir: string;
@@ -338,7 +340,10 @@ export function packDoctorChecks(
         problems.length === 0
           ? `${pack.projects.length} project(s), ${pack.slots.length} slot(s)`
           : problems.join('; '),
-      hint: problems.length === 0 ? undefined : `re-run: farmslot project add ${pack.source}`,
+      hint:
+        problems.length === 0
+          ? undefined
+          : `re-run: farmslot project add ${withoutUrlCredentials(pack.source)}`,
     });
   }
   checks.push(...packAutoUpdateDoctorChecks(workspaceRoot, packs));

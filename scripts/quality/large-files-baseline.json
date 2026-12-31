@@ -255,7 +255,7 @@
     "packages/cli/src/commands/up.ts": 1335,
     "packages/cli/src/gateway-client.ts": 581,
     "packages/cli/src/gateway-service.ts": 864,
-    "packages/cli/src/onboarding/add.ts": 1510,
+    "packages/cli/src/onboarding/add.ts": 1388,
     "packages/cli/src/onboarding/doctor.ts": 1034,
     "packages/cli/src/onboarding/pack-parity.ts": 592,
     "packages/cli/src/onboarding/uninstall.ts": 698,
