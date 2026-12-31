@@ -310,7 +310,7 @@ checkouts remain outside this pass. Automated restore is not part of this change
 
 ### Archive expiry
 
-[ADR-039 Amendment 13](../adr/039-run-portable-bundles.md#amendment-13-2027-01-01-opt-in-run-archive-expiry).
+[ADR-039 Amendment 13](../adr/039-amendment-13-archive-expiry.md).
 `runBundleRetention.archiveRetentionDays` defaults to `0`, which keeps archives forever. A
 positive number turns expiry on; 30 is the recommended value. A negative or non-numeric value
 makes every reader of the settings file refuse.

@@ -394,7 +394,7 @@ does not decide which is right.
 [adr039-am3]: ../adr/039-run-portable-bundles.md#amendment-3-2026-10-29-permanent-run-history-and-movable-storage
 [adr039-am4]: ../adr/039-run-portable-bundles.md#amendment-4-2026-11-01-run-end-episode-capture
 [adr039-am7]: ../adr/039-run-portable-bundles.md#amendment-7-2026-11-09-recreatable-run-storage-is-deleted-not-archived
-[adr039-am13]: ../adr/039-run-portable-bundles.md#amendment-13-2027-01-01-opt-in-run-archive-expiry
+[adr039-am13]: ../adr/039-amendment-13-archive-expiry.md
 [adr039-am8]: ../adr/039-run-portable-bundles.md#amendment-8-2026-11-13-seven-day-retention-for-runs-not-on-an-open-pr
 [adr068-am7]: ../adr/068-project-recipe-binding-and-conformance.md#amendment-7-task-initialization-after-prepare-2026-10-31
 [adr071-am1]: ../adr/071-gateway-change-notifications.md#amendment-1-2026-10-20-persistent-client-store
