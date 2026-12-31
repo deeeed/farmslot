@@ -348,7 +348,6 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
   for (const o of outcomes) {
     if (o.torn) deleteActiveResource(slotId, o.resourceId);
   }
-  const notStopped = outcomes.filter((o) => !o.torn).map((o) => o.resourceId);
 
   let storageDeleted: string[] = [];
   const storageSkippedReason: Record<string, string> = {};
@@ -395,7 +394,6 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
     cleaned,
     skipped,
     ...(hasReasons ? { skippedReason } : {}),
-    ...(notStopped.length > 0 ? { notStopped } : {}),
     ...(storageDeleted.length > 0 ? { storageDeleted } : {}),
     ...(hasStorageReasons ? { storageSkippedReason } : {}),
   };

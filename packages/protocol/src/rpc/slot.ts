@@ -279,7 +279,6 @@ export interface SlotCleanupResult {
   cleaned: string[]; // resource IDs whose shutdown hooks fired
   skipped: string[]; // resource IDs that did not run (no hook, already stopped, etc.)
   skippedReason?: Record<string, string>; // resourceId -> reason
-  notStopped?: string[]; // skipped resource IDs that may still be running
   storageDeleted?: string[]; // stale worker-side task/runtime cache directories removed
   storageSkippedReason?: Record<string, string>; // path/key -> reason
 }

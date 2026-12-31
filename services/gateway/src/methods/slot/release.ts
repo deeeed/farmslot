@@ -131,6 +131,7 @@ import {
   detachRunsForReleasedSlot,
   markCompletionFailureDiscarded,
 } from './release-run-ownership.js';
+import { stopReleasedSlotResources } from './release-stop-resources.js';
 import {
   activePrepareAborts,
   applySelectedApp,
@@ -156,6 +157,8 @@ export interface SlotReleaseOptions {
   restartRunId?: string;
   machineTransitionHeld?: boolean;
   expectedSlotEpoch?: number;
+  /** Also stop the simulator, dev server and other resources; one that survives holds the slot. */
+  stopResources?: boolean;
   prepareStopTimeoutMs?: number;
   prepareStopHeartbeatMs?: number;
   /** Internal continuation of a fleet recovery's existing fence, never public force authority. */
@@ -192,6 +195,7 @@ function releaseCoalesceKey(params: SlotReleaseParams, options?: SlotReleaseOpti
     restartRunId: options?.restartRunId ?? null,
     machineTransitionHeld: options?.machineTransitionHeld ?? false,
     expectedSlotEpoch: options?.expectedSlotEpoch ?? null,
+    stopResources: options?.stopResources ?? false,
     workspaceRecovery: options?.workspaceRecovery?.id ?? null,
     skipRecycle: options?.workspaceRecovery?.skipRecycle ?? false,
   });
@@ -957,8 +961,8 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
-      // Reported as a step; a claim that stays does not hold the slot.
-      await releaseSlotDeviceClaims(params.slotId, releasingRunId, { step, owns: stillOwned });
+      const stop = { step, assertClaim: assertReleaseClaim, all: options?.stopResources };
+      await reap(() => stopReleasedSlotResources(params.slotId, releasingRunId, stop));
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }

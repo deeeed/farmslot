@@ -85,7 +85,7 @@ When launching an interactive session directly from `#fleet` on a farm slot:
 4. **Explicit prompt-first release (`slot.releaseManual` / `slot.release`):**
    - Closing a manually reserved slot session **always asks the user** rather than silently changing slot state:
      - **Default choice: `Keep held`** — clearly explaining _"Keeping this slot held preserves your workspace state, but blocks automated dispatch and queues from using `<slotId>` until you release it."_
-     - **Release actions:** 1-click **`Release slot` (`ready`)** when the working tree is clean on baseline, or **`Park & release`** / **`Reset & release`** (`slot.release`) when uncommitted changes or a feature branch exist. **`Reset & release`** first stops the slot's resources (simulator, dev server, browser) while the slot is still held; one that does not stop keeps it held, with the reason.
+     - **Release actions:** 1-click **`Release slot` (`ready`)** when the working tree is clean on baseline, or **`Park & release`** / **`Reset & release`** (`slot.release`) when uncommitted changes or a feature branch exist. **`Reset & release`** also stops the slot's resources (simulator, dev server, browser), under the release's own claim and before any file is removed; one that does not stop keeps it held, with the reason.
    - Orphan reconciliation: if the linked session is already `closed`, `#fleet` clearly shows the manual hold with a 1-click **`Release manual hold`** button (never silently discarding user edits!).
 
 ### 3.3 Fleet & Workspace UI Discoverability

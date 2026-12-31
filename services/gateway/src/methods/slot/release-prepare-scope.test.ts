@@ -12,6 +12,7 @@ import {
   cancelledRunHoldReason,
   cancelledRunSlotHold,
   releaseCancelledRunSlot,
+  type ResourceDefinition,
   type Run,
 } from '@farmslot/protocol';
 
@@ -54,6 +55,10 @@ let claimAfterReap = false;
 let cdpPort: string | undefined;
 /** Set on a slot with an iOS simulator: what the agent-device claim program answers. */
 let claimResult: Record<string, unknown> | undefined;
+/** The slot's project resources, the ids whose health hook still answers, and borrowed devices. */
+let resources: Record<string, ResourceDefinition> = {};
+let stillHealthy = new Set<string>();
+let borrowedDevice = false;
 /** The browser session a cancelled run left on the slot's CDP port: pid -> survives SIGKILL. */
 let browserSession: Map<number, boolean>;
 /** Every slot command, to show what a release ran (and that it never asked who uses the checkout). */
@@ -336,6 +341,20 @@ mock.module('../../fleet/slot-storage-cleanup.js', {
     },
   },
 });
+const realResources = await import('../../fleet/resource-manager.js');
+mock.module('../../fleet/resource-manager.js', {
+  namedExports: {
+    ...realResources,
+    resolveSlotResources: async () =>
+      Object.entries(resources).map(([id, definition]) => ({ id, definition, status: 'running' })),
+    executeResourceControl: async (_slotId: string, id: string) => {
+      assert.equal(slotRow.phase, 'releasing', 'a stop runs under the release fence');
+      events.push(`stop:${id}`);
+      return { ok: true };
+    },
+    executeResourceHealth: async (_slotId: string, id: string) => ({ ok: stillHealthy.has(id) }),
+  },
+});
 const realTmux = await import('../../core/tmux.js');
 mock.module('../../core/tmux.js', {
   namedExports: { ...realTmux, resolveTmuxSession: async () => 'mm-1' },
@@ -353,6 +372,7 @@ mock.module('../runtime-capabilities.js', {
       settledStatus: async () => ({ catalog: [], leases: [] }),
       withSlotResourceShutdown: async (...args: unknown[]) => {
         const shutdown = args[4] as () => Promise<unknown>;
+        if (args[3] && borrowedDevice) return { ok: false, reason: 'slot mm-2 uses this device' };
         return { ok: true, value: await shutdown() };
       },
     }),
@@ -411,6 +431,9 @@ afterEach(async () => {
 beforeEach(async () => {
   fixtureRuns = [];
   claimResult = undefined;
+  resources = {};
+  stillHealthy = new Set();
+  borrowedDevice = false;
   recycleStartsRuntime = false;
   ownedSupport = false;
   recycledRuntime = undefined;
@@ -532,6 +555,105 @@ for (const outcome of ['free', 'held'] as const)
     assert(events.indexOf('device-claims') < events.indexOf('task-clean'));
     assert.equal(slotRow.lifecycle, 'ready');
   });
+
+const resource = (id: string, type: ResourceDefinition['type']): ResourceDefinition => ({
+  type,
+  label: id,
+  streamable: false,
+  controllable: true,
+  hooks: { shutdown: `__stop_${id}__`, health: `__health_${id}__` },
+});
+
+test('a full reset stops the device claim and every resource under its own fence before the task goes', async () => {
+  resources = {
+    'dev-server': resource('dev-server', 'dev-server'),
+    'ios-sim': resource('ios-sim', 'device'),
+    // Connected for good: a no-op shutdown on a device leaves nothing to stop.
+    phone: {
+      ...resource('phone', 'device'),
+      hooks: { shutdown: 'true', health: '__health_phone__' },
+    },
+  };
+  stillHealthy = new Set(['phone', 'dev-server', 'ios-sim']);
+  claimResult = { outcome: 'free', stopped: ['4242'] };
+  slotRow.task_file = '.task/dev/proof/TASK.md';
+  const params = { slotId: SLOT_ID, forceReset: true };
+
+  // An ordinary release frees the claim and keeps the resources warm.
+  assert.equal((await slotRelease(params, emit)).released, true);
+  assert.deepEqual(
+    events.filter((event) => event.startsWith('stop:')),
+    [],
+  );
+
+  events = [];
+  stillHealthy = new Set(['phone']);
+  slotRow.task_file = '.task/dev/proof/TASK.md';
+  const options = { stopResources: true, expectedSlotEpoch: 1 };
+  assert.equal((await slotRelease(params, emit, options)).released, true);
+  const stops = events.filter((event) => /^(?:stop:|device-claims|task-clean)/u.test(event));
+  assert.deepEqual(stops.slice(0, 3), ['device-claims', 'stop:ios-sim', 'stop:dev-server']);
+  assert(stops.indexOf('task-clean') > 2);
+  assert.equal(slotRow.lifecycle, 'ready');
+});
+
+for (const [name, survivor, arrange] of [
+  [
+    'the agent-device daemon',
+    /agent-device: daemon 4242 also holds another device/u,
+    () =>
+      (claimResult = {
+        outcome: 'held',
+        stopped: [],
+        detail: 'daemon 4242 also holds another device',
+      }),
+  ],
+  [
+    'a dev server',
+    /dev-server: post-verify still running/u,
+    () => (stillHealthy = new Set(['dev-server'])),
+  ],
+  [
+    'a simulator another slot borrows',
+    /ios-sim: slot mm-2 uses this device/u,
+    () => (borrowedDevice = true),
+  ],
+] as const)
+  test(`a full reset keeps the slot held and its files when ${name} stays`, async () => {
+    resources = {
+      'dev-server': resource('dev-server', 'dev-server'),
+      'ios-sim': resource('ios-sim', 'device'),
+    };
+    arrange();
+    slotRow.task_file = '.task/dev/proof/TASK.md';
+    await assert.rejects(
+      slotRelease({ slotId: SLOT_ID, forceReset: true }, emit, { stopResources: true }),
+      survivor,
+    );
+    assert.equal(slotRow.lifecycle, 'held');
+    assert.match(String(slotRow.held_reason), survivor);
+    assert.equal(events.includes('stop:ios-sim'), !borrowedDevice);
+    for (const event of ['task-clean', 'storage-clean', 'reset'])
+      assert.equal(events.includes(event), false, event);
+  });
+
+test('a full reset stops nothing once the slot moved past its reservation', async () => {
+  resources = { 'ios-sim': resource('ios-sim', 'device') };
+  slotRow = {
+    ...slotRow,
+    slot_epoch: 2,
+    lifecycle: 'held',
+    manual_reservation: { sessionId: 'b' },
+  };
+  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, emit, {
+    stopResources: true,
+    expectedSlotEpoch: 1,
+  });
+  assert.equal(result.released, false);
+  assert.match(result.reason ?? '', /moved past epoch 1/u);
+  assert.deepEqual(events, []);
+  assert.equal(slotRow.lifecycle, 'held');
+});
 
 test('named discard retains a held result before removing its task and performs Close', async () => {
   const run = await heldResultForDiscard();
