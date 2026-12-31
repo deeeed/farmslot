@@ -26,7 +26,7 @@ import { dirname, join, resolve } from 'node:path';
 import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
 
 import { alive, parseLsofListeners, processStartTime } from './gateway-host-probes.js';
-import { carriedEnvironment, plistString, xml } from './plist-xml.js';
+import { carriedEnvironment, carriedPath, plistString, xml } from './plist-xml.js';
 import { compiledEntryPath, serviceBuildState } from './prod-runtime.js';
 
 export type GatewayInstance = 'prod' | 'dev';
@@ -335,8 +335,13 @@ export class GatewayService {
 
   private async replace(requested: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
-    const carried = carriedEnvironment(previous, serviceEnvironment(requested));
-    const config = { ...requested, env: { ...carried, ...requested.env } };
+    const fresh = serviceEnvironment(requested);
+    const carried = carriedEnvironment(previous, fresh);
+    const PATH = carriedPath(previous, fresh.PATH);
+    const config: GatewayServiceConfig = {
+      ...requested,
+      env: { ...carried, PATH, ...requested.env },
+    };
     const build = serviceBuildState(config.root, 'gateway');
     if (build !== 'current')
       throw new GatewayServiceError(

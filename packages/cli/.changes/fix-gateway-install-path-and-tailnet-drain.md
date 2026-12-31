@@ -1,0 +1,1 @@
+- `farmslot gateway install` keeps the installed plist's `PATH` entries, in their order, behind the directory of the node it runs. Directories an operator added, such as `~/.npm-global/bin`, no longer disappear on a reinstall.

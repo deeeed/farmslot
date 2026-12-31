@@ -35,6 +35,18 @@ export function plistEnvironment(text: string): Record<string, string> {
 }
 
 /**
+ * PATH for an install that replaces `installed`: the job's own node directory first, then the
+ * installed entries in their order, so one an operator put ahead of a default stays ahead, then
+ * the defaults not named yet. `own` is the PATH a fresh install writes, node directory first.
+ */
+export function carriedPath(installed: string | null, own: string): string {
+  if (installed === null) return own;
+  const [nodeDir, ...defaults] = own.split(':');
+  const kept = (plistEnvironment(installed).PATH ?? '').split(':');
+  return [...new Set([nodeDir, ...kept, ...defaults])].filter(Boolean).join(':');
+}
+
+/**
  * Environment of the installed gateway plist that the install command does not set itself (`own`),
  * such as values an operator added by hand. TLS values belong to the command, so a removed
  * certificate also leaves the plist.

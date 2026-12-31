@@ -416,6 +416,11 @@ async function reinstall() {
     env: { ...kept, FARMSLOT_GATEWAY_TLS_CERT: '/removed/cert.pem' },
   });
   await writeFile(plist, installed, { mode: 0o600 });
+  // An operator's PATH: their own tool directories ahead of Homebrew.
+  const nodeDir = path.dirname(process.execPath);
+  const ownDirs = ['.npm-global/bin', '.local/bin'].map((name) => path.join(dir, name));
+  const operatorPath = [...ownDirs, '/opt/homebrew/bin', nodeDir, '/usr/bin'].join(':');
+  execFileSync('plutil', ['-replace', 'EnvironmentVariables.PATH', '-string', operatorPath, plist]);
   // Rewritten by Apple's own tool, as after a PlistBuddy edit.
   execFileSync('plutil', ['-convert', 'xml1', plist]);
 
@@ -452,6 +457,12 @@ async function reinstall() {
   assert.equal(env.FARMSLOT_GATEWAY_TLS_CERT, undefined, 'a removed certificate is dropped');
   const job = launchd.print();
   assert(job.includes('FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS => 1'), 'launchd has the value');
+  assert.deepEqual(
+    env.PATH?.split(':').slice(0, 4),
+    [nodeDir, ...ownDirs, '/opt/homebrew/bin'],
+    'the installed PATH order survives behind the node the job runs',
+  );
+  assert(job.includes(`PATH => ${env.PATH}\n`), 'launchd has the PATH');
   const listen = await health('127.0.0.1', port);
   assert.deepEqual(states(listen.listeners), ['ws 127.0.0.1 listening', `ws ${remote} listening`]);
   return { kept: Object.keys(kept) };
