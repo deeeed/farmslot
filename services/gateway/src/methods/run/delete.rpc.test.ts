@@ -3,7 +3,7 @@ process.env.NODE_TEST_CONTEXT = '1';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,12 @@ import {
 const home = mkdtempSync(path.join(tmpdir(), 'run-delete-rpc-'));
 // The bundle store, its settings and the archive root all resolve under this home.
 process.env.FARMSLOT_HOME = home;
+process.env.FARMSLOT_PROJECTS_DIR = path.join(home, 'projects');
+mkdirSync(path.join(home, 'projects', 'run-delete'), { recursive: true });
+writeFileSync(
+  path.join(home, 'projects', 'run-delete', 'project.json'),
+  JSON.stringify({ name: 'run-delete' }),
+);
 
 await import('../../runtime/mock-pty.test-support.js');
 const { archiveRun, createRun, deleteRun, getRun, persistRunNow, runsDirectory, updateRun } =
