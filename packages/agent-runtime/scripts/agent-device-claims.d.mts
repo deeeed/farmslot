@@ -36,6 +36,8 @@ export interface SimulatorClaimResult {
   stopped: number[];
   /** Why it is held or skipped; for a free simulator, the detached XCTest runner that was stopped. */
   detail?: string;
+  /** Skipped because the installed agent-device could not list its claims: one may be left. */
+  uninspected?: true;
 }
 
 export function main(request: SimulatorClaimRequest): Promise<SimulatorClaimResult>;

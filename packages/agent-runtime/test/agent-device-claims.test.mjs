@@ -365,12 +365,13 @@ test('nothing is inspected or stopped where that is not possible', async (t) => 
   const slot = fixture(t);
   slot.setClaims();
   assert.match((await slot.free({ simulator: 'twin' })).detail, /no single simulator/);
-  assert.match(
-    (await slot.free({ providerRoot: path.join(slot.root, 'absent') })).detail,
-    /not installed/,
-  );
+  const missing = await slot.free({ providerRoot: path.join(slot.root, 'absent') });
+  assert.match(missing.detail, /not installed/);
+  assert.equal(missing.uninspected, undefined);
   const old = fixture(t, { cli: 'console.log("{}"); process.exit(1);' });
-  assert.match((await old.free()).detail, /agent-device 0\.21\.45 at .* reported no claims/);
+  const unread = await old.free();
+  assert.match(unread.detail, /agent-device 0\.21\.45 at .* reported no claims/);
+  assert.equal(unread.uninspected, true);
 });
 
 test('Linux is skipped: a claim there records no start time ps can confirm', async (t) => {

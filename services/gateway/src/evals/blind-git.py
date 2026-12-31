@@ -201,6 +201,42 @@ remote_key() {
   esac
   return 1
 }
+# The snapshot's own history is not the worker's to read. Two forms pass. One names commits and
+# describes none: only %H and %h, and no option this list does not know.
+hashes_only() {
+  [ "$1" = log ] || return 1
+  shift
+  value=
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --format=*|--pretty=*)
+        value=$(printf %s "${arg#*=}" | sed -e 's/^t\\{0,1\\}format://' -e 's/%[Hh]//g' -e 's/ /_/g')
+        [ -z "$(printf %s "$value" | tr -d _)" ] || return 1
+        value=1 ;;
+      -[0-9]*|--no-show-signature|--no-patch|-s|--no-decorate|--no-color|--all|--reverse) ;;
+      -*) return 1 ;;
+    esac
+  done
+  [ -n "$value" ]
+}
+# The other is a range, which runs with every snapshot commit excluded (without_snapshot).
+names_range() {
+  case "$1" in reflog) return 1 ;; esac
+  shift
+  range=
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --bound*|-g|--walk-reflogs) return 1 ;;
+      --not|^*) range=1 ;;
+      -*|..|../*|*/..|*/../*) ;;
+      *..*) range=1 ;;
+    esac
+  done
+  [ -n "$range" ]
+}
+history=
 changes_remote() {
   while :; do
     case "${1-}" in
@@ -225,6 +261,11 @@ changes_remote() {
       done
       return 1 ;;
     config) shift ;;
+    log|reflog|shortlog|whatchanged)
+      if hashes_only "$@"; then return 1; fi
+      if names_range "$@"; then history=range; else history=refused; fi
+      command_words=$#
+      return 1 ;;
     *) return 1 ;;
   esac
   # One name alone is a read; a value, an action option or an action word writes. Only the name,
@@ -256,11 +297,42 @@ changes_remote() {
   [ -n "$renames" ] && [ -n "$renamed" ]
 }
 if changes_remote "$@"; then refuse "$@"; fi
+refuse_history() {
+  echo 'Git history is unavailable in this blind eval trial. Use git status or git diff; git log needs a range such as <base>..HEAD.' >&2
+  exit 1
+}
+[ "$history" != refused ] || refuse_history
+# Runs the history command with every snapshot commit excluded, whatever its range says.
+without_snapshot() {
+  before=$(($# - command_words))
+  position=0
+  set -f
+  IFS=$(printf ' \\n_')
+  IFS=${IFS%_}
+  for arg in "$@"; do
+    if [ $position = 0 ]; then set --; fi
+    if [ $position = $before ]; then
+      shallow=$("$real" "$@" rev-parse --path-format=absolute --git-path shallow) || refuse_history
+      snapshot=$("$real" "$@" rev-list --max-parents=0 --all HEAD) || refuse_history
+      if [ -f "$shallow" ]; then snapshot="$snapshot $(cat "$shallow")"; fi
+      [ -n "$snapshot" ] || refuse_history
+      set -- "$@" "$arg"
+      for commit in $snapshot; do set -- "$@" "^$commit"; done
+    else
+      set -- "$@" "$arg"
+    fi
+    position=$((position + 1))
+  done
+  exec "$real" "$@"
+}
 set -f
 IFS=:
 for dir in $PATH; do
   real=${dir:-.}/git
-  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef GIT_WRAPPER_PATH ]; then exec "$real" "$@"; fi
+  if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef GIT_WRAPPER_PATH ]; then
+    if [ -n "$history" ]; then without_snapshot "$@"; fi
+    exec "$real" "$@"
+  fi
 done
 echo 'git: command not found' >&2
 exit 127

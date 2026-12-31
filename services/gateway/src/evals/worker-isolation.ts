@@ -17,6 +17,8 @@ This run is an isolated blind eval task. The farm set these rules for this trial
 
 - ${BLIND_EVAL_NO_COMMIT_RULE}
 - Keep the prepared base commit: never merge, rebase or fetch newer history. Where a step expects a clean checkout, a new commit or a commit range, use the working tree against the base commit.
+- Never browse Git history (\`git log\`, \`git reflog\`, \`git shortlog\`, or \`git show\` and \`git blame\` to read earlier commits). \`git status\`, \`git diff\` and \`git log <base>..HEAD\` on your own work are fine.
+- Write scratch files under \`$TMPDIR\` or this task's directory, never \`/tmp\`. This applies to shell redirections, scripts and file tools alike.
 - Never read, list or search a sibling \`*-ref/\` checkout or any other product repository, even if a task input, \`MM_HARNESS_REF_*\` or \`mm-harness config get references.*\` names one. Use only this checkout and the recipe libraries this task provides.
 - Never read, change or remove \`/tmp/capture-helper-*\`. Every slot on this host shares those files.
 - Never run \`pkill\`, \`killall\` or \`kill\` on a host process you did not start yourself. If a shared tool stays busy, retry it, then record the blocker.

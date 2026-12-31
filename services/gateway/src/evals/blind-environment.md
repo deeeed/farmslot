@@ -565,6 +565,9 @@ socket is `/tmp/mmh-cdp-*.sock` and a trial's client does not find it. Network c
 A command that names `/tmp` explicitly reads and writes the shared directory, where
 other runs leave bundles, help output and screenshots. Use `$TMPDIR`.
 
+The worker's brief says so too, because a Codex worker and any worker in a terminal pane have no
+guard, only the redirected `TMPDIR`.
+
 For Pi, boundary preparation writes `extensions/farmslot-blind-tmp-guard.js` in the trial's
 Pi home. It refuses a `bash`, `read`, `write`, `edit`, `grep`, `find` or `ls` call that names
 `/tmp` or `/private/tmp` outside `$TMPDIR` with `Operation not permitted: host /tmp is blocked
@@ -601,6 +604,18 @@ checkout, with `Operation not permitted: *-ref checkouts are blocked in blind ev
 links, globs, exported variables and `cd` in a command, match the name of any `*-ref` directory
 beside the checkout, and refuse a recursive search that starts above one. A `*-ref` directory
 inside the checkout or `$TMPDIR` stays usable. The text-matching limits above apply.
+
+## Git history
+
+The trial's repository is a shallow snapshot, so its history never holds the answer. The `git` in
+`boundary/bin` still refuses `log`, `reflog`, `shortlog` and `whatchanged`, for every runner, with
+`Git history is unavailable in this blind eval trial`. Two forms pass. Hash-only output
+(`--format=%H`, with no option the wrapper does not know) identifies HEAD for tools. A range
+(`<base>..HEAD`, `HEAD --not <base>`) of any of them but `reflog` runs with every snapshot commit
+excluded, so a range that does not leave the snapshot out shows nothing of it. `status`, `diff`,
+`show` and every other command reach real Git. A refusal is not recorded as an attempt and does
+not void the trial. A worker that runs Git by its absolute path, or through an alias, is not
+refused.
 
 ## Pinned harness
 

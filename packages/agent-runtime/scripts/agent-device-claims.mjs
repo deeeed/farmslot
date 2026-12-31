@@ -263,7 +263,7 @@ export async function main(request) {
   const udid = await simulatorUdid(request.simulator);
   if (!udid) return answer('skipped', `no single simulator matches ${request.simulator}`);
   const { cliPath, claims, reason } = await claimsCli(candidates);
-  if (!cliPath) return answer('skipped', reason);
+  if (!cliPath) return { ...answer('skipped', reason), uninspected: true };
 
   const heldBy = (claims) =>
     claims.filter((claim) => claim?.deviceId.toLowerCase() === udid.toLowerCase());

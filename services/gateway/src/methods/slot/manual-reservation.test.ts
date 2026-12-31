@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import type {
   NativeSessionInfo,
   Principal,
+  SlotReleaseManualParams,
   SlotReleaseParams,
   SlotStatus,
 } from '@farmslot/protocol';
@@ -14,6 +15,7 @@ import type {
 import type { SlotVars } from '../../core/config.js';
 
 import type { SlotManualReservationDeps } from './manual-reservation.js';
+import type { SlotReleaseOptions } from './release.js';
 
 const stateDirectory = await mkdtemp(path.join(os.tmpdir(), 'slot-manual-reservation-'));
 const previousStatusFile = process.env.FARMSLOT_TEST_STATUS_FILE;
@@ -634,6 +636,56 @@ test('slot.releaseManual returns a clean slot to ready, refuses mismatched expec
   assert.equal(afterRelease?.lifecycle, 'ready');
   assert.equal(afterRelease?.phase, null);
   assert.equal(afterRelease?.manual_reservation, null);
+});
+
+test('slot.releaseManual binds its release to the reservation and stops resources only for a full reset', async () => {
+  await withStatusFixture([
+    {
+      slot: 'local-demo-1',
+      machine: 'localhost',
+      project: 'demo',
+      enabled: true,
+      lifecycle: 'held',
+      phase: null,
+      agent: 'idle',
+      slot_epoch: 7,
+      current_run_id: null,
+      manual_reservation: {
+        sessionId: 'sess-owner-1',
+        executionNodeId: 'local',
+        principalId: 'principal-admin',
+        claimedAt: '2026-12-07T09:00:00.000Z',
+      },
+    },
+  ]);
+  const optionsFor = async (params: Partial<SlotReleaseManualParams>) => {
+    let seen: SlotReleaseOptions | undefined;
+    const result = await slotReleaseManual(
+      { slotId: 'local-demo-1', expectedSessionId: 'sess-owner-1', ...params },
+      ADMIN_PRINCIPAL,
+      () => {},
+      baseDeps({
+        releaseSlot: async (_params, _emit, options) => {
+          seen = options;
+          return { released: true };
+        },
+      }),
+    );
+    assert.equal(result.released, true);
+    return seen;
+  };
+  const bound = { expectedSlotEpoch: 7, expectedManualSession: 'sess-owner-1' };
+  assert.deepEqual(await optionsFor({ forceReset: true }), {
+    ...bound,
+    stopResources: true,
+  });
+  // Parking, a plain delegated release and a warm reset keep the resources.
+  for (const params of [
+    { keepWork: true },
+    { delegateRelease: true },
+    { forceReset: true, keepWarm: true },
+  ])
+    assert.deepEqual(await optionsFor(params), { ...bound, stopResources: false });
 });
 
 test('checkWorkspaceBaselineClean rejects feature branches and unpushed ahead commits using shell-quoted paths', async () => {

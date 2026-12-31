@@ -135,7 +135,11 @@ test('a claim that stays and an unreachable node are reported, never thrown', as
   answer = () => Promise.reject(new Error('node offline'));
   assert.equal(await releaseSlotDeviceClaims('mm-1', 'run-a'), 'node offline');
   answer = () => ({ outcome: 'skipped', stopped: [], detail: 'agent-device is not installed' });
+  assert.equal(await releaseSlotDeviceClaims('mm-1', 'run-a', { strict: true }), null);
+  // Only a full reset must know: elsewhere an old agent-device that lists no claims is no news.
+  answer = () => ({ outcome: 'skipped', stopped: [], detail: 'no claims', uninspected: true });
   assert.equal(await releaseSlotDeviceClaims('mm-1', 'run-a'), null);
+  assert.equal(await releaseSlotDeviceClaims('mm-1', 'run-a', { strict: true }), 'no claims');
 });
 
 test('another slot that leases the simulator keeps its daemon', async () => {

@@ -440,6 +440,13 @@ export async function slotReleaseManual(
         keepWarm: params.keepWarm,
       },
       emit,
+      {
+        // Only this reservation: one that a concurrent release ended leaves nothing to reset.
+        expectedSlotEpoch: Number(row.slot_epoch) || 0,
+        expectedManualSession: reservation.sessionId,
+        // slot.release keeps simulators and dev servers warm; a full reset stops them.
+        stopResources: !!params.forceReset && !params.keepWork && !params.keepWarm,
+      },
     );
     return {
       released: delegated.released,
