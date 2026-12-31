@@ -227,6 +227,7 @@ async function microphoneTest(context) {
   const flatAfterMs = Date.now() - since;
   assert.ok(flatAfterMs > 1_500 && flatAfterMs < 4_000, `silence after ${flatAfterMs} ms`);
   assert.equal(flat.level, 0);
+  assert.ok(waiting.below > 0);
   assert.equal(flat.below, waiting.below, 'the advice moves nothing below it');
   assert.match(flat.advice, /muted.*virtual device such as BlackHole/);
   await drive.shot('10-test-silent-390');
@@ -257,11 +258,14 @@ async function microphoneTest(context) {
   await go(context, chat);
   await drive.reach(ready, 'the chat', 30_000);
   await released(page, 5, 'leaving Settings');
-  // The chat's own settings can be collapsed, which would hide a microphone that is open.
-  await drive.click(`named('SUMMARY','Chat composer settings')`);
-  const inChat = await drive.reach((s) => s.microphones.length, 'the settings in the chat');
-  assert.equal(inChat.test.button, '');
-  await drive.click(`named('SUMMARY','Chat composer settings')`);
+  // A chat can show these settings in a panel that collapses, which would hide an open microphone.
+  await page.evaluate(
+    `void (window.inChat=document.body.appendChild(Object.assign(document.createElement('dispatch-preferences-section'),{composerOnly:true})))`,
+  );
+  const inChat = await drive.reach((s) => s.microphones.length, 'the settings in a chat');
+  assert.equal(await page.evaluate(`Boolean(customElements.get('microphone-test'))`), true);
+  assert.equal(inChat.test.button, '', 'no test in a chat');
+  await page.evaluate('window.inChat.remove()');
   await go(context, SETTINGS);
   await drive.click(`ids('cc-voice-microphone')[0]`);
   return {
