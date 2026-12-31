@@ -31,7 +31,12 @@ export function useSettingsController({
   onConsumeRequestedSheet,
 }: UseSettingsControllerInput) {
   const appEnvironment = useMemo(() => getCompanionEnvironment(), []);
-  const { ota: updateState, checkedUpToDate, checkNow } = useCompanionUpdates();
+  const {
+    ota: updateState,
+    status: updateStatus,
+    checkedUpToDate,
+    checkNow,
+  } = useCompanionUpdates();
   const whatsNewPayload = useManualWhatsNewPayload();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
@@ -70,10 +75,9 @@ export function useSettingsController({
     () =>
       formatDiagnosticsRowSummary({
         appVersion: appEnvironment.appVersion,
-        updateStatus:
-          updateState.status === 'idle' && checkedUpToDate ? 'up-to-date' : updateState.status,
+        updateStatus: updateStatus === 'idle' && checkedUpToDate ? 'up-to-date' : updateStatus,
       }),
-    [appEnvironment.appVersion, checkedUpToDate, updateState.status],
+    [appEnvironment.appVersion, checkedUpToDate, updateStatus],
   );
 
   const updateSubtitle = useMemo(
@@ -127,10 +131,10 @@ export function useSettingsController({
     accentColor: appEnvironment.appAccentColor,
     hasWhatsNew: Boolean(whatsNewPayload),
     onOpenWhatsNew: () => setWhatsNewVisible(true),
-    updateStatus: isStoreScreenshotMode ? 'disabled' : updateState.status,
+    updateStatus: isStoreScreenshotMode ? 'disabled' : updateStatus,
     updateSubtitle,
     updateCheckedUpToDate: checkedUpToDate,
-    onCheckUpdate: checkNow,
+    onCheckUpdate: () => void checkNow(),
     onRestartUpdate: () => void updateState.reloadDownloadedUpdate(),
     highlightConnectionSetup: gateway.highlightConnectionSetup,
     onPrimaryAction: openGatewaySheet,

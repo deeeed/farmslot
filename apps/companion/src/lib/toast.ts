@@ -1,5 +1,8 @@
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
+/** `bottom` answers a tap in place, near the thumb; notices from elsewhere stay at the top. */
+export type ToastPlacement = 'top' | 'bottom';
+
 export interface ToastInput {
   title: string;
   message?: string;
@@ -7,6 +10,8 @@ export interface ToastInput {
   tone?: ToastTone;
   /** Milliseconds before the toast hides itself; defaults by tone. */
   durationMs?: number;
+  /** Defaults to `top`. */
+  placement?: ToastPlacement;
 }
 
 export interface Toast {
@@ -14,6 +19,7 @@ export interface Toast {
   title: string;
   message?: string;
   tone: ToastTone;
+  placement: ToastPlacement;
 }
 
 export interface ToastTimers<Handle> {
@@ -71,7 +77,13 @@ export function createToastController<Handle>(timers: ToastTimers<Handle>): Toas
   return {
     show(input) {
       const tone = input.tone ?? 'info';
-      const toast: Toast = { id: nextId++, title: input.title, message: input.message, tone };
+      const toast: Toast = {
+        id: nextId++,
+        title: input.title,
+        message: input.message,
+        tone,
+        placement: input.placement ?? 'top',
+      };
       const next = [...toasts, toast];
       const overflow = next.slice(0, Math.max(0, next.length - MAX_VISIBLE_TOASTS));
       drop(overflow.map((entry) => entry.id));

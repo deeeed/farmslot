@@ -12,6 +12,7 @@ import {
   shouldSkipAutoReloadForAttempt,
   type UpdateRestartAttempt,
 } from '../store/app-updates-model';
+import type { OtaCheckOutcome } from '../store/companion-update-check-model';
 
 export type { AppUpdateStatus };
 
@@ -37,7 +38,7 @@ export interface AppUpdatesState {
   lastError: string | null;
   checkedUpToDate: boolean;
   bannerVisible: boolean;
-  checkUpdates: (options?: CheckUpdatesOptions) => Promise<void>;
+  checkUpdates: (options?: CheckUpdatesOptions) => Promise<OtaCheckOutcome>;
   reloadDownloadedUpdate: () => Promise<void>;
   dismissBanner: () => void;
   resetDismissal: () => void;
@@ -49,8 +50,52 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Resolves once no OTA check is running. */
+function otaCheckSettled(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!useAppUpdatesStore.getState().inFlightCheck) return resolve();
+    const unsubscribe = useAppUpdatesStore.subscribe((state) => {
+      if (state.inFlightCheck) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The server offered an update, but everything it holds is already here. */
+function settleWithoutNewBundle(hasDownloadedUpdate: boolean): OtaCheckOutcome {
+  const store = useAppUpdatesStore.getState();
+  if (hasDownloadedUpdate) {
+    store.setStatusAndMessage('downloaded', 'Update already downloaded. Tap Restart to apply.');
+    return 'ready';
+  }
+  store.setCheckedUpToDate(true);
+  store.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
+  return 'up-to-date';
+}
+
+function settleFailedOtaCheck(
+  error: unknown,
+  { silent, hasDownloadedUpdate }: { silent: boolean; hasDownloadedUpdate: boolean },
+): OtaCheckOutcome {
+  console.warn('[app-updates] OTA update check failed:', error);
+  const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
+  const store = useAppUpdatesStore.getState();
+  store.setLastError(errorDetail);
+  if (silent) {
+    // Silent background checks fail softly without raising a red Settings badge.
+    store.setManualStatus(hasDownloadedUpdate ? 'downloaded' : 'idle');
+  } else if (hasDownloadedUpdate) {
+    store.setStatusAndMessage('downloaded', errorDetail);
+  } else {
+    store.setCheckedUpToDate(false);
+    store.setStatusAndMessage('error', errorDetail);
+  }
+  return hasDownloadedUpdate ? 'ready' : 'error';
 }
 
 /** Narrow status-only hook for navigation chrome (e.g. tab badges) without subscribing to banner/message fields. */
@@ -224,14 +269,16 @@ export function useAppUpdates(): AppUpdatesState {
   }, [downloadedUpdateId, restartWithUpdate, updatesState.downloadedUpdate]);
 
   const checkUpdates = useCallback(
-    async (options: CheckUpdatesOptions = {}) => {
+    async (options: CheckUpdatesOptions = {}): Promise<OtaCheckOutcome> => {
+      // A background poll can start just before the tap; its answer is silent, so ask again after it.
+      if (!options.silent) await otaCheckSettled();
       const store = useAppUpdatesStore.getState();
       if (!updatesEnabled) {
         store.setManualStatus('disabled');
         if (!options.silent) {
           store.setMessage('OTA updates are disabled for this runtime.');
         }
-        return;
+        return 'disabled';
       }
       if (
         store.inFlightCheck ||
@@ -239,7 +286,7 @@ export function useAppUpdates(): AppUpdatesState {
         status === 'downloading' ||
         status === 'restarting'
       ) {
-        return;
+        return 'busy';
       }
 
       const hasDownloadedUpdate = Boolean(
@@ -248,7 +295,7 @@ export function useAppUpdates(): AppUpdatesState {
         store.manualStatus === 'downloaded',
       );
       if (options.silent && hasDownloadedUpdate) {
-        return;
+        return 'ready';
       }
 
       // Record check start timestamp so periodic 15-minute polls stay on cadence
@@ -279,7 +326,7 @@ export function useAppUpdates(): AppUpdatesState {
               nextStore.setMessage(`Already up to date on ${Updates.channel ?? 'this channel'}.`);
             }
           }
-          return;
+          return hasDownloadedUpdate ? 'ready' : 'up-to-date';
         }
 
         nextStore.setStatusAndMessage('downloading', 'Downloading OTA update…');
@@ -330,33 +377,15 @@ export function useAppUpdates(): AppUpdatesState {
           if (shouldAutoReload) {
             await restartWithUpdate(summary.updateId ?? undefined);
           }
-          return;
+          return 'ready';
         }
 
-        const idleStore = useAppUpdatesStore.getState();
-        if (hasDownloadedUpdate) {
-          idleStore.setStatusAndMessage(
-            'downloaded',
-            'Update already downloaded. Tap Restart to apply.',
-          );
-        } else {
-          idleStore.setCheckedUpToDate(false);
-          idleStore.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
-        }
+        return settleWithoutNewBundle(hasDownloadedUpdate);
       } catch (error) {
-        console.warn('[app-updates] OTA update check failed:', error);
-        const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
-        const errorStore = useAppUpdatesStore.getState();
-        errorStore.setLastError(errorDetail);
-        if (options.silent) {
-          // Silent background checks fail softly without raising a red Settings badge.
-          errorStore.setManualStatus(hasDownloadedUpdate ? 'downloaded' : 'idle');
-        } else if (hasDownloadedUpdate) {
-          errorStore.setStatusAndMessage('downloaded', errorDetail);
-        } else {
-          errorStore.setCheckedUpToDate(false);
-          errorStore.setStatusAndMessage('error', errorDetail);
-        }
+        return settleFailedOtaCheck(error, {
+          silent: Boolean(options.silent),
+          hasDownloadedUpdate,
+        });
       } finally {
         useAppUpdatesStore.getState().setInFlightCheck(false);
       }

@@ -10,6 +10,9 @@ import { ConfirmSheet } from './ConfirmSheet';
 import { ModalFeedbackContext } from './modal-feedback-slot';
 import { ToastHost } from './ToastHost';
 
+/** The tab bar and an update banner above it, whose Restart a bottom toast must not cover. */
+const ROOT_BOTTOM_CLEARANCE = 124;
+
 export const feedbackOutlets = createFeedbackOutletRegistry(() => {
   toastController.clear();
   confirmController.reset();
@@ -34,7 +37,7 @@ export function FeedbackOutlet({ base = false }: { base?: boolean }) {
   return (
     <View pointerEvents="box-none" style={styles.layer} accessibilityViewIsModal={confirming}>
       <ConfirmSheet />
-      <ToastHost />
+      <ToastHost bottomClearance={base ? ROOT_BOTTOM_CLEARANCE : 0} />
     </View>
   );
 }
