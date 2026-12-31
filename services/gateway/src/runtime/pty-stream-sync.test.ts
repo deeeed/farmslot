@@ -1,30 +1,25 @@
-// Local terminal PTYs on a real, private tmux server.
+// Local terminal PTYs on the test runner's private tmux server.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 
+// run-tsx-tests.mjs points TMUX_TMPDIR at this server, so pty-stream uses it too, and ends it.
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
 const works = (command: string, ...args: string[]) => spawnSync(command, args).status === 0;
-const skip = !works('tmux', '-T', 'sync', '-V') && 'tmux 3.2 or later is not installed';
-// tmux socket paths are short, so not under os.tmpdir().
-const dir = realpathSync(mkdtempSync('/tmp/fs-pty-sync-'));
-process.env.TMUX_TMPDIR = dir;
-delete process.env.TMUX;
-delete process.env.TMUX_PANE;
+const skip = !tmuxSandbox
+  ? 'needs the private tmux server of scripts/quality/run-tsx-tests.mjs'
+  : !works('tmux', '-T', 'sync', '-V') && 'tmux 3.2 or later is not installed';
 
 const tmux = (...args: string[]) => {
-  const result = spawnSync('tmux', args, { encoding: 'utf8' });
+  const result = spawnSync('tmux', ['-S', tmuxSandbox!, ...args], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 };
-after(() => {
-  spawnSync('tmux', ['kill-server']);
-  rmSync(dir, { recursive: true, force: true });
-});
 
 test('a local terminal gets each repaint marked as one update', { skip }, async (t) => {
   const { subscribePty } = await import('./pty-stream.js');
   tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '80', '-y', '24', 'exec cat');
+  t.after(() => tmux('kill-session', '-t', '=work'));
   tmux('new-window', '-d', '-t', 'work', '-n', 'second', 'exec cat');
   const paneId = tmux('display-message', '-p', '-t', 'work:0.0', '#{pane_id}');
   const attachments = {
