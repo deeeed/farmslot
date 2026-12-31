@@ -44,6 +44,7 @@ import {
 } from '@farmslot/recipe-runner/runtime/artifact-owner';
 import { processIdentity, readOperationRunDir } from '@farmslot/recipe-runner/runtime/operation';
 
+import { CORE_ACTION_MANIFEST } from '../src/core-action-manifest.js';
 import { validateRecipeArtifactDirectory } from '../src/harness/artifact-validation.js';
 import {
   CALL_TIMINGS_FILE,
@@ -5126,8 +5127,12 @@ describe('call artifacts', () => {
   };
 
   // A platform with an app log, so the engine writes its diagnostics too.
-  async function loggedCall(action: string, inputs: string[], artifacts?: string) {
-    const target = checkout();
+  async function loggedCall(
+    action: string,
+    inputs: string[],
+    artifacts?: string,
+    target = checkout(),
+  ) {
     const log = path.join(tempRoot('recipe-cli-call-log-'), 'app.log');
     fs.writeFileSync(log, 'app started\n');
     const registry = createAdapterRegistry();
@@ -5198,6 +5203,31 @@ describe('call artifacts', () => {
     assert.ok(view.steps.some((step) => step.nodeId === 'call'));
   });
 
+  for (const name of ['recipe.json', 'acceptance-status.json']) {
+    test(`keeps an action's artifact named ${name}, and the call validates`, async () => {
+      const target = checkout();
+      fs.writeFileSync(path.join(target, name), '{"mine":true}');
+      const manifest = path.join(tempRoot('recipe-cli-core-manifest-'), 'actions.json');
+      const actions = { ...CORE_ACTION_MANIFEST.actions, 'shop.ping': PING_ACTION };
+      fs.writeFileSync(manifest, JSON.stringify({ ...CORE_ACTION_MANIFEST, actions }));
+      const { call, dir } = await loggedCall(
+        'index_artifacts',
+        [`artifacts=["${name}"]`, '--action-manifest', manifest],
+        undefined,
+        target,
+      );
+      assert.equal(call.value, 0, call.stdout.join('\n') + call.stderr.join('\n'));
+      assert.deepEqual(
+        files(dir),
+        ['artifact-manifest.json', name, 'summary.json', 'trace.json'].sort(),
+      );
+      if (name === 'recipe.json') assert.deepEqual(read(dir, name), { mine: true });
+      const validation = await validateRecipeArtifactDirectory(dir, {});
+      assert.deepEqual(validation.recipe.findings, []);
+      assert.equal(validation.status, 'pass');
+    });
+  }
+
   for (const [shape, nodes] of [
     [
       'two-step',
@@ -5226,28 +5256,41 @@ describe('call artifacts', () => {
         ),
       );
       assert.equal(run.value, 0, run.stderr.join('\n'));
-      const claimFiles = ['recipe.json', 'recipe-invocation.json', 'acceptance-status.json'];
-      const manifest = read(artifacts, 'artifact-manifest.json');
-      assert.ok(Array.isArray(manifest.artifacts));
-      manifest.artifacts = manifest.artifacts.filter(
-        (entry: { path: string }) => !claimFiles.includes(entry.path),
-      );
-      for (const file of claimFiles) fs.rmSync(path.join(artifacts, file));
-      const summary = read(artifacts, 'summary.json');
-      delete summary.recipeSelection;
-      for (const call of [{}, { action: 'shop.ping' }]) {
+      const claimFiles = [
+        'recipe.json',
+        'recipe-resolution.json',
+        'recipe-invocation.json',
+        'acceptance-status.json',
+      ];
+      const provenance = ['execution-provenance.json', 'evidence-manifest.json'];
+      const { recipeSelection: _selection, ...summary } = read(artifacts, 'summary.json');
+      const untimed = { action: 'shop.ping' };
+      const timed = { ...untimed, timings: { wallMs: 1 } };
+      for (const [stripped, call] of [
+        [claimFiles, {}],
+        [claimFiles, untimed],
+        [claimFiles, timed],
+        // With no run record left, only the missing call timings tell it from a call.
+        [provenance, untimed],
+      ] as const) {
+        const manifest = read(artifacts, 'artifact-manifest.json');
+        assert.ok(Array.isArray(manifest.artifacts));
+        manifest.artifacts = manifest.artifacts.filter(
+          (entry: { path: string }) => !stripped.includes(entry.path),
+        );
+        for (const file of stripped) fs.rmSync(path.join(artifacts, file), { force: true });
+        fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
         fs.writeFileSync(
           path.join(artifacts, 'summary.json'),
           JSON.stringify({ ...summary, call }),
         );
-        fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
         const validation = await validateRecipeArtifactDirectory(artifacts, {});
         assert.ok(
           validation.recipe.findings.some(
             (finding) =>
               finding.severity === 'error' && /retained claim package/u.test(finding.message),
           ),
-          JSON.stringify(call),
+          JSON.stringify({ stripped, call }),
         );
       }
     });
@@ -5265,37 +5308,62 @@ describe('call artifacts', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8'), /hunter3/u);
   });
 
-  test('an evidence page read during the trim shows the trimmed package', async (t) => {
-    const { dir } = await loggedCall('shop.ping', ['mode=fast']);
-    // Put back a file the trim removes, then remove it once the page has listed the folder.
-    const proof = path.join(dir, 'recipe.json');
-    const manifest = path.join(dir, 'artifact-manifest.json');
-    fs.writeFileSync(proof, '{}');
-    const readdir = fsPromises.readdir;
-    const listing = t.mock.method(
-      fsPromises,
-      'readdir',
-      async (...args: Parameters<typeof readdir>) => {
-        const entries = await readdir(...args);
-        if (args[0] === dir && fs.existsSync(proof)) {
-          const body = fs.readFileSync(manifest);
-          fs.rmSync(manifest);
-          fs.rmSync(proof);
-          fs.writeFileSync(manifest, body);
-        }
-        return entries;
-      },
-    );
-    syncBuiltinESMExports();
-    try {
-      const { view } = await readRunEvidencePageSnapshot(dir);
-      assert.equal(fs.existsSync(proof), false, 'the trim landed during the read');
-      assert.equal(view.run?.status, 'pass');
-      assert.deepEqual(view.errors, []);
-    } finally {
-      listing.mock.restore();
+  for (const name of ['recipe.json', 'network/run-summary.json']) {
+    test(`an evidence page read while the trim removes ${name} shows the trimmed package`, async (t) => {
+      const { dir } = await loggedCall('shop.ping', ['mode=fast']);
+      // Put back what the trim removes, then remove it once the page has listed the folder.
+      const proof = path.join(dir, name);
+      const manifest = path.join(dir, 'artifact-manifest.json');
+      fs.mkdirSync(path.dirname(proof), { recursive: true });
+      fs.writeFileSync(proof, '{}');
+      const readdir = fsPromises.readdir;
+      const listing = t.mock.method(
+        fsPromises,
+        'readdir',
+        async (...args: Parameters<typeof readdir>) => {
+          const entries = await readdir(...args);
+          if (args[0] === dir && fs.existsSync(proof)) {
+            const body = fs.readFileSync(manifest);
+            fs.rmSync(manifest);
+            fs.rmSync(path.join(dir, name.split('/')[0]!), { recursive: true });
+            fs.writeFileSync(manifest, body);
+          }
+          return entries;
+        },
+      );
       syncBuiltinESMExports();
-    }
+      try {
+        const { view } = await readRunEvidencePageSnapshot(dir);
+        assert.equal(fs.existsSync(proof), false, 'the trim landed during the read');
+        assert.equal(view.run?.status, 'pass');
+        assert.deepEqual(view.errors, []);
+      } finally {
+        listing.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  }
+
+  test('an evidence page shows a trim that lands while it reads the run state', async (t) => {
+    const { dir } = await loggedCall('shop.ping', ['mode=fast']);
+    const manifest = path.join(dir, 'artifact-manifest.json');
+    const summary = path.join(dir, 'summary.json');
+    const readFileSync = fs.readFileSync;
+    let landed = false;
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
+      const body = readFileSync(...args);
+      if (args[0] === summary && !landed) {
+        landed = true;
+        const closing = readFileSync(manifest);
+        fs.rmSync(manifest);
+        fs.writeFileSync(summary, JSON.stringify({ ...JSON.parse(String(body)), durationMs: 7 }));
+        fs.writeFileSync(manifest, closing);
+      }
+      return body;
+    });
+    const { view } = await readRunEvidencePageSnapshot(dir);
+    assert.ok(landed, 'the trim landed during the read');
+    assert.equal(view.run?.durationMs, 7);
   });
 
   test('a failing call also keeps its diagnostics, without naming the dropped log', async () => {

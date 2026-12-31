@@ -123,6 +123,9 @@ export class JsonArtifactWriter implements ArtifactWriter {
         'harness',
         `Artifact ${entry.path} is already registered by node ${existing.nodeId}; node ${entry.nodeId} cannot register the same path.`,
       );
+    // An action that writes over an engine file owns it from then on.
+    else if (existing.nodeId === undefined && entry.nodeId !== undefined)
+      existing.nodeId = entry.nodeId;
   }
 
   entry(relativePath: string): RecipeArtifactManifestEntry | undefined {

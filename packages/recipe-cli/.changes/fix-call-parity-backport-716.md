@@ -1,0 +1,2 @@
+- A trimmed `call` keeps the action's own artifact when it is named like an engine file, such as `recipe.json`.
+- An evidence page read while a finished `call` is being trimmed reads the package again instead of failing when a directory disappears.
