@@ -69,7 +69,9 @@ const errorCode = (error: unknown) => (hasPathErrorCode(error) ? error.code : un
 /** Where `file` points, or undefined when it is not a link or nothing is there. */
 function linkTarget(file: string): string | undefined {
   try {
-    return path.resolve(path.dirname(file), readlinkSync(file));
+    const target = readlinkSync(file);
+    // A relative target starts at the directory holding the link, not at the path taken to it.
+    return path.resolve(realStoragePath(path.dirname(file)), target);
   } catch (error) {
     if (!['ENOENT', 'ENOTDIR', 'EINVAL'].includes(errorCode(error) ?? '')) throw error;
     return undefined;

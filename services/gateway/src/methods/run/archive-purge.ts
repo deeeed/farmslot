@@ -1,12 +1,12 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import type { Run, RunArchivePurge } from '@farmslot/protocol';
-import { runBundleRetentionSettings } from '@farmslot/run-bundle';
+import { runBundleRetentionSettings, type RunBundleStore } from '@farmslot/run-bundle';
 
 import { readSlotRunIds } from '../../core/index.js';
 import { reclaimReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
-import {
-  coldRunBundleStoreOffline,
-  runBundleHome,
-} from '../../run-completion/retained-artifacts.js';
+import { runBundleHome } from '../../run-completion/retained-artifacts.js';
 import {
   DAY_MS,
   type RunRetentionContext,
@@ -25,6 +25,7 @@ import {
   getAllRunsWithArchived,
   getArchivedRuns,
   getCachedRunWithArchived,
+  runsDirectory,
   shouldUseIsolatedRunsDir,
 } from '../../runs/store.js';
 import { realStoragePath } from '../../runs/task-dir-paths.js';
@@ -59,11 +60,32 @@ export const ARCHIVE_PURGE_DEPS: ArchivePurgeDeps = {
   },
 };
 
-/** This gateway's roots, or why a dry run cannot read them without writing. */
-export async function archivePurgeRoots(dryRun: boolean): Promise<RunRetentionRoots | string> {
-  // Opening the bundle store while its volume is away can create the local spool.
-  return (dryRun && coldRunBundleStoreOffline()) || gatewayRetentionRoots();
+/**
+ * This gateway's roots. Opening the bundle store can create the local spool or finish an interrupted
+ * migration, so a dry run reads the recorded pairing instead.
+ */
+export async function archivePurgeRoots(dryRun: boolean): Promise<RunRetentionRoots> {
+  return dryRun ? gatewayRetentionRoots(readBundlePairing()) : gatewayRetentionRoots();
 }
+
+async function readBundlePairing(): Promise<RunBundleStore> {
+  const file = path.join(runsDirectory(), 'bundle-store.json');
+  const pairing: unknown = JSON.parse(await readFile(file, 'utf8'));
+  if (!isBundlePairing(pairing)) throw new Error(`${file} is not a run bundle store pairing`);
+  return pairing;
+}
+
+const isBundlePairing = (value: unknown): value is RunBundleStore =>
+  typeof value === 'object' &&
+  value !== null &&
+  'version' in value &&
+  value.version === 1 &&
+  'id' in value &&
+  typeof value.id === 'string' &&
+  'runsDir' in value &&
+  typeof value.runsDir === 'string' &&
+  'root' in value &&
+  typeof value.root === 'string';
 
 /**
  * Remove run storage archived longer than `archiveRetentionDays` ago (ADR-039 Amendment 13). The
@@ -91,7 +113,6 @@ export async function purgeRunArchives(
   const days = (options.dryRun && options.previewDays) || deps.archiveRetentionDays();
   if (days === 0) return { ...none, skipped: 'archiveRetentionDays is 0: archives are kept' };
   const roots = options.roots ?? (await archivePurgeRoots(options.dryRun));
-  if (typeof roots === 'string') return { ...none, skipped: roots };
   // Read once, and only when something has expired: it lists every repository's open PRs.
   let pass: Promise<RunRetentionContext> | undefined;
   // Each recorded path is resolved once a pass, however many archives ask.

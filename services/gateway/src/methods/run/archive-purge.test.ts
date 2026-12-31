@@ -27,6 +27,9 @@ process.env.NODE_TEST_CONTEXT = '1';
 process.env.FARMSLOT_ROOT = farm;
 process.env.FARMSLOT_HOME = path.join(farm, 'home');
 process.env.FARMSLOT_RUNS_DIR = path.join(farm, 'runs');
+process.env.FARMSLOT_STATE_DIR = path.join(farm, 'state');
+process.env.FARMSLOT_NATIVE_STATE_DIR = path.join(farm, 'native');
+process.env.FARMSLOT_RUN_ARCHIVE_ROOT = path.join(farm, 'run-archive');
 process.env.FARMSLOT_PROJECTS_DIR = path.join(farm, 'projects');
 process.env.FARMSLOT_POOL_DIR = path.join(farm, 'pool');
 process.env.FARMSLOT_TEST_STATUS_FILE = path.join(farm, 'status.json');
@@ -41,8 +44,9 @@ const { claimSlotStatusIf, rewriteStatusFile, statusFile, updateSlotStatus } =
   await import('../../core/state.js');
 const { useReviewWorkspaceStorage } = await import('../../review-workspaces/storage-use.js');
 const { runBundleHome } = await import('../../run-completion/retained-artifacts.js');
+const { nativeSessionManager } = await import('../../runners/native/manager.js');
 const { DAY_MS } = await import('../../runs/retention.js');
-const { finishStorageArchive, stageStoragePaths, storageArchiveManifest } =
+const { finishStorageArchive, runArchiveRoot, stageStoragePaths, storageArchiveManifest } =
   await import('../../runs/storage-archive.js');
 const { markArchivedRunDeleted, readRunDeletion } =
   await import('../../runs/storage-archive-purge.js');
@@ -62,7 +66,14 @@ const { ARCHIVE_PURGE_DEPS, archivePurgeRoots, purgeRunArchives } =
   await import('./archive-purge.js');
 const { RUN_RETENTION_DEPS, runRetentionPass } = await import('./retention.js');
 
-for (const directory of [runsDirectory(), runSessionArchiveDir('run'), runBundleHome(), statusFile])
+for (const directory of [
+  runsDirectory(),
+  runSessionArchiveDir('run'),
+  runBundleHome(),
+  runArchiveRoot(),
+  nativeSessionManager.root,
+  statusFile,
+])
   assert.ok(directory.startsWith(farm), `${directory} is private to this test`);
 
 const KEEP_DAYS = 30;
@@ -353,8 +364,13 @@ test('a held reader that names the storage through a link keeps it', async (t) =
   // Links to the directory itself dangle once it is archived; both spellings must still match.
   const direct = path.join(path.dirname(tasks), 'direct');
   await symlink(path.join(tasks, owner.id), direct);
+  // A relative link, itself reached through a link: `..` starts where the link really is.
+  await mkdir(path.join(tasks, 'links'));
+  await symlink(path.join('..', owner.id), path.join(tasks, 'links', 'current'));
+  const links = path.join(path.dirname(tasks), 'links-alias');
+  await symlink(path.join(tasks, 'links'), links);
   await f.archiveTask(owner);
-  for (const directory of [path.join(alias, owner.id), direct]) {
+  for (const directory of [path.join(alias, owner.id), direct, path.join(links, 'current')]) {
     const reader = await f.run({
       familyId: 'reader',
       status: 'monitoring',
@@ -399,17 +415,32 @@ test('a cleanup removes only what its dry run named, though it archives failed r
   assert.equal(await f.kept(parent.id), true);
 });
 
-test('a preview creates nothing while the bundle store volume is away', async (t) => {
-  const settings = path.join(runBundleHome(), 'run-bundle-retention.json');
-  const separate = path.join(runsDirectory(), 'bundle-store-volume.json');
-  t.after(() => Promise.all([settings, separate].map((file) => rm(file, { force: true }))));
+test('a preview reads the bundle store pairing and writes nothing', async (t) => {
+  const runs = runsDirectory();
   const storeRoot = path.join(farm, 'unmounted', 'volume', 'bundles');
-  // Recorded while the volume was mounted, so its absence reads as offline.
-  await writeFile(separate, JSON.stringify({ root: storeRoot }));
-  await writeFile(settings, JSON.stringify({ runBundleRetention: { storeRoot } }));
+  const store = { version: 1, id: 'paired', runsDir: runs, root: storeRoot };
+  const files = {
+    // The store's volume is away, and a verified migration waits to be finished.
+    [path.join(runBundleHome(), 'run-bundle-retention.json')]: {
+      runBundleRetention: { storeRoot },
+    },
+    [path.join(runs, 'bundle-store-volume.json')]: { root: storeRoot },
+    [path.join(runs, 'bundle-store.json')]: store,
+    [path.join(runs, 'bundle-store-migration.json')]: {
+      version: 1,
+      phase: 'verified',
+      home: runBundleHome(),
+      store,
+      settings: { runBundleRetention: {} },
+    },
+  };
+  t.after(() => Promise.all(Object.keys(files).map((file) => rm(file, { force: true }))));
+  for (const [file, value] of Object.entries(files)) await writeFile(file, JSON.stringify(value));
   const before = await readdir(farm, { recursive: true });
-  assert.match(String(await archivePurgeRoots(true)), /^Storage unavailable/);
+  assert.deepEqual((await archivePurgeRoots(true)).bundles, { id: 'paired', root: storeRoot });
   assert.deepEqual(await readdir(farm, { recursive: true }), before);
+  for (const [file, value] of Object.entries(files))
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), value);
 });
 
 test('unknown slot ownership keeps every archive', async (t) => {
@@ -595,6 +626,13 @@ test('the deletion note never writes through a link, and a link is not a note', 
     const roots = { ...f.roots, archiveRoot: root };
     const result = await purgeRunArchives({ dryRun: false, now: later(), roots }, deps());
     assert.match(result.skipped ?? '', /No run archive/, root);
+  }
+  for (const root of ['', path.relative(process.cwd(), archiveRoot)]) {
+    const roots = { ...f.roots, archiveRoot: root };
+    await assert.rejects(
+      purgeRunArchives({ dryRun: false, now: later(), roots }, deps()),
+      /must be an absolute directory/,
+    );
   }
   assert.equal(await f.kept(run.id), true);
 });

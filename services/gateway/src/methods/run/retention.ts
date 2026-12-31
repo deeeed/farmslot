@@ -68,8 +68,8 @@ import { indexTaskDirOwners, keptTaskStorage, releasablePins } from './retention
 type Emit = (event: string, payload: unknown) => void;
 const OPEN_PR_PAGE = 1000;
 
-export async function gatewayRetentionRoots(): Promise<RunRetentionRoots> {
-  const store = await runBundleStore();
+export async function gatewayRetentionRoots(store = runBundleStore()): Promise<RunRetentionRoots> {
+  const { id, root } = await store;
   return {
     archiveRoot: runArchiveRoot(),
     runsDir: runsDirectory(),
@@ -81,7 +81,7 @@ export async function gatewayRetentionRoots(): Promise<RunRetentionRoots> {
     taskPins: currentFarmPaths('gateway').state.taskPins,
     nativeSessions: nativeSessionManager.root,
     reviewWorkspaces: path.join(path.dirname(nativeSessionManager.root), 'review-workspaces'),
-    bundles: { id: store.id, root: store.root },
+    bundles: { id, root },
   };
 }
 

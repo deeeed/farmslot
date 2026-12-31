@@ -30,6 +30,7 @@ const runDeletedMarker = (root: string, runId: string) =>
 
 /** The archive root or a run's directory in it must not lead somewhere else. */
 const isRealArchive = (root: string, runId: string): boolean =>
+  path.isAbsolute(root) &&
   // Resolved: with a trailing slash, lstat follows a link.
   [path.resolve(root), path.join(root, runId)].every((directory) =>
     lstatSync(directory, { throwIfNoEntry: false })?.isDirectory(),
@@ -274,6 +275,8 @@ async function hasGenerations(root: string, key: string): Promise<boolean> {
  * tenants of the root (bundle media and records retained bundles still read) are never touched.
  */
 export async function purgeStorageArchives(request: ArchivePurgeOptions): Promise<RunArchivePurge> {
+  if (!path.isAbsolute(request.archiveRoot))
+    throw new Error(`Run archive root must be an absolute directory: '${request.archiveRoot}'`);
   const options = { ...request, archiveRoot: path.resolve(request.archiveRoot) };
   const now = options.now ?? Date.now();
   const result: RunArchivePurge = { purged: [], held: {}, failed: [] };

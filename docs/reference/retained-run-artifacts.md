@@ -325,8 +325,7 @@ farmslot rpc run.cleanup '{"dryRun":true,"archiveRetentionDays":30}'
 ```
 
 Without `archiveRetentionDays` the dry run uses the configured value. A real cleanup refuses
-the parameter. There is no preview while a bundle store on its own volume is offline, because
-opening it then could create the local spool.
+the parameter.
 
 The deletion is permanent. An expired archive MUST stay while:
 
