@@ -271,11 +271,16 @@ export class PersonSessionClient {
     return connectPersonSession(session, keys, accessToken, send);
   }
 
-  /** Another tab or process may have bound this session since it was loaded here. */
+  /**
+   * Another tab or process may have bound this session since it was loaded here. Once seen, that
+   * stays: an older client may drop `keyBound` from storage again.
+   */
   private async latestBinding(held: PersonSessionAuth): Promise<PersonDeviceSession> {
     if (held.session.keyBound) return held.session;
     const stored = parsePersonSessionAuth(await this.options.storage.load());
-    return stored && samePersonSessionAuthority(stored, held) ? stored.session : held.session;
+    if (stored?.session.keyBound && samePersonSessionAuthority(stored, held))
+      held.session = { ...held.session, keyBound: true };
+    return held.session;
   }
 
   private async keys(session: PersonDeviceSession | null): Promise<PersonSessionKeys | null> {

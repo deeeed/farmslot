@@ -40,6 +40,8 @@ interface Reply {
   status?: number;
   body: unknown;
   headers?: Record<string, string>;
+  /** Ends the connection after the headers and a part of the body. */
+  cut?: boolean;
 }
 
 const discovery: Reply = {
@@ -63,8 +65,12 @@ async function fixture(
   const server = createServer((req, res) => {
     req.resume();
     seen.push(`${req.url} ${req.headers.authorization ?? ''}`.trim());
-    const { status = 200, body, headers } = answer(req);
+    const { status = 200, body, headers, cut } = answer(req);
     res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+    if (cut) {
+      res.write('{', () => res.destroy());
+      return;
+    }
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -187,7 +193,7 @@ test('a gateway answer cannot take the key off a bound session', async (t) => {
 
 test('a passing HTTP failure neither drops a bound session nor starts an unbound one', async (t) => {
   const params = { deviceName: 'CLI', deviceKind: 'cli', credential: 'fs_x' } as const;
-  for (const status of [429, 503]) {
+  for (const status of [408, 429, 503]) {
     const down = () => ({ status, body: { message: 'Try later.' } });
     const bound = await fixture(t, down, { bindOrFail: true });
     await assert.rejects(bound.client.signOut(), /Try later/);
@@ -197,6 +203,9 @@ test('a passing HTTP failure neither drops a bound session nor starts an unbound
     const other = await fixture(t, down);
     await assert.rejects(other.client.exchange(params), /Try later/);
     assert.deepEqual(other.requests, []);
+    const cut = await fixture(t, () => ({ status, body: '', cut: true }));
+    await assert.rejects(cut.client.exchange(params), new RegExp(`HTTP ${status}`));
+    assert.deepEqual(cut.requests, [], 'the status counts without its body');
   }
   // What a proxy that forwards only /ws may answer. The next refresh of this session binds it.
   const proxied = await fixture(t, () => ({ status: 502, body: '' }));
@@ -221,6 +230,18 @@ test('a session that another tab bound is not refreshed by its token', async (t)
   during.store({ session: { ...session, keyBound: false }, refreshToken });
   await assert.rejects(during.client.accessToken(), PersonSessionKeyError);
   assert.deepEqual(during.requests, []);
+
+  // Or an older tab may drop the binding again, before this one asks or while it waits.
+  const dropped = await fixture(t, () => {
+    dropped.store({ session: { ...session, keyBound: false }, refreshToken });
+    return { status: 404, body: '' };
+  });
+  dropped.store({ session: { ...session, keyBound: false }, refreshToken });
+  await dropped.client.restore();
+  dropped.store({ session, refreshToken });
+  for (let attempt = 0; attempt < 2; attempt += 1)
+    await assert.rejects(dropped.client.accessToken(), PersonSessionKeyError);
+  assert.deepEqual(dropped.requests, []);
 });
 
 test('a long Retry-After is kept, so reconnects do not ask again', async (t) => {

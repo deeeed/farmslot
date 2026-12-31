@@ -381,28 +381,31 @@ try {
     await strict.connect({ ticket, dpop: await strict.socketProof(signer, ticket) });
   });
 
-  await prove('released apps keep working, and keep their session when refused', async () => {
-    // The frames of companion-v0.20.0 and desktop-v0.2.5, which send no other sign-in fields.
-    const connect = (clientKind: string, token: string) =>
-      farm.rpc('auth.connect', { clientKind, token });
-    const held = await farm.exchange();
-    const refresh = () =>
-      farm.rpc<PersonSessionGrant>('auth.session.refresh', { refreshToken: held.refreshToken });
-    let access = held.accessToken;
-    for (const clientKind of ['companion', 'ui']) {
-      await connect(clientKind, access);
-      access = (await refresh()).accessToken;
-      secrets.add(access);
-      await connect(clientKind, access);
-    }
-    await farm.restart('required');
-    // Not AUTH_SESSION_ENDED, on which those apps delete the session.
-    await assert.rejects(refresh(), refusedWith('AUTH_DPOP_REQUIRED'));
-    for (const clientKind of ['companion', 'ui'])
-      await assert.rejects(connect(clientKind, access), refusedWith('AUTH_DPOP_REQUIRED'));
-    await farm.restart();
-    await connect('companion', (await refresh()).accessToken);
-  });
+  await prove(
+    'the frames of released apps work, and required mode refuses them without ending the session',
+    async () => {
+      // The frames of companion-v0.20.0 and desktop-v0.2.5, which send no other sign-in fields.
+      const connect = (clientKind: string, token: string) =>
+        farm.rpc('auth.connect', { clientKind, token });
+      const held = await farm.exchange();
+      const refresh = () =>
+        farm.rpc<PersonSessionGrant>('auth.session.refresh', { refreshToken: held.refreshToken });
+      let access = held.accessToken;
+      for (const clientKind of ['companion', 'ui']) {
+        await connect(clientKind, access);
+        access = (await refresh()).accessToken;
+        secrets.add(access);
+        await connect(clientKind, access);
+      }
+      await farm.restart('required');
+      // Not AUTH_SESSION_ENDED, on which those apps delete the session.
+      await assert.rejects(refresh(), refusedWith('AUTH_DPOP_REQUIRED'));
+      for (const clientKind of ['companion', 'ui'])
+        await assert.rejects(connect(clientKind, access), refusedWith('AUTH_DPOP_REQUIRED'));
+      await farm.restart();
+      await connect('companion', (await refresh()).accessToken);
+    },
+  );
 
   await prove('turning it off brings back the old routes but not bearer use of a key', async () => {
     const unbound = await farm.exchange();

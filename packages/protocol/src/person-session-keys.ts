@@ -263,11 +263,12 @@ export class GatewayPersonKeys implements PersonSessionKeys {
         redirect: 'error',
         signal: abort.signal,
       });
-      const text = await response.text();
       let body: unknown;
       try {
-        body = JSON.parse(text);
+        body = JSON.parse(await response.text());
       } catch (error) {
+        // The status alone says to try later, also when its body breaks off.
+        if (TRY_LATER.includes(response.status)) return { response, body: undefined };
         if (!(error instanceof SyntaxError)) throw error;
         // Another app behind the same origin answers with its own page: no Farmslot shape.
         body = undefined;
