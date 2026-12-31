@@ -54,6 +54,7 @@ import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
   NATIVE_HOST_START_LIMITS,
+  nativeHostMetadata,
   nativeHostRunsCurrentRuntime,
   type NativeHostStartLimits,
   nativeHostVersionSkew,
@@ -192,19 +193,14 @@ export class NativeSessionClient {
   }
   /** Public target metadata only; never starts a host or exposes its IPC credential. */
   metadata() {
-    let supportsStandaloneDelegation = true;
-    let supportsWorkerCompaction = true;
-    let pending: HostIdentity | undefined;
+    let running: HostIdentity | undefined;
     const file = join(this.root, 'host.json');
     if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
       try {
         const host = readJson<HostIdentity>(file);
         this.assertHostNode(host);
-        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed)) {
-          supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
-          supportsWorkerCompaction = host.supportsWorkerCompaction === true;
-          if (!nativeHostRunsCurrentRuntime(host)) pending = host;
-        }
+        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed))
+          running = host;
       } catch {
         // Corrupt private metadata must not leak credential-bearing JSON parse errors.
         throw Object.assign(new Error('Native host metadata is unavailable'), {
@@ -214,9 +210,9 @@ export class NativeSessionClient {
     }
     return {
       homeDirectory: homedir(),
-      supportsStandaloneDelegation,
-      supportsWorkerCompaction,
-      ...(pending && { hostUpdatePending: true, hostRuntimeVersion: pending.runtimeVersion }),
+      supportsStandaloneDelegation: !running || running.supportsStandaloneDelegation === true,
+      supportsWorkerCompaction: !running || running.supportsWorkerCompaction === true,
+      ...(running && nativeHostMetadata(running)),
     };
   }
   workerStateDirectory(owner: string, sessionId: string): string {

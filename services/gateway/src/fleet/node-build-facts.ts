@@ -1,4 +1,4 @@
-import type { NodeBuildProvenance, NodeNativeHostState } from '@farmslot/protocol';
+import { isRecord, type NodeBuildProvenance, type NodeNativeHostState } from '@farmslot/protocol';
 
 /** A full commit id (SHA-1 or SHA-256): never a branch or other ref git would resolve. */
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -39,13 +39,47 @@ export function nodeBuildFacts(value: {
   };
 }
 
+/** The runtime build and eval capsule version a native host reported, when well-formed. */
+export function nativeHostBuildFacts(build: unknown, evalCapsuleVersion: unknown) {
+  return {
+    build: matching(DIGEST, build),
+    evalCapsuleVersion:
+      typeof evalCapsuleVersion === 'number' &&
+      Number.isSafeInteger(evalCapsuleVersion) &&
+      evalCapsuleVersion > 0
+        ? evalCapsuleVersion
+        : undefined,
+  };
+}
+
 /** A node's native host state, from `node.connect` or its `node.native.host` push. */
 export function nodeNativeHostFacts(value: unknown): NodeNativeHostState {
-  if (!value || typeof value !== 'object' || !('nativeHostSkew' in value)) return {};
-  if (value.nativeHostSkew !== true) return {};
-  const version =
-    'nativeHostRuntimeVersion' in value
-      ? matching(RELEASE, value.nativeHostRuntimeVersion)
-      : undefined;
-  return { nativeHostSkew: true, ...(version ? { nativeHostRuntimeVersion: version } : {}) };
+  if (!isRecord(value) || value.nativeHostSkew !== true) return {};
+  const version = matching(RELEASE, value.nativeHostRuntimeVersion);
+  const { build, evalCapsuleVersion } = nativeHostBuildFacts(
+    value.nativeHostRuntimeBuild,
+    value.nativeHostEvalCapsuleVersion,
+  );
+  const incompatible = value.nativeHostEvalCapsuleIncompatible;
+  return {
+    nativeHostSkew: true,
+    ...(version ? { nativeHostRuntimeVersion: version } : {}),
+    ...(build ? { nativeHostRuntimeBuild: build } : {}),
+    ...(evalCapsuleVersion ? { nativeHostEvalCapsuleVersion: evalCapsuleVersion } : {}),
+    ...(typeof incompatible === 'boolean'
+      ? { nativeHostEvalCapsuleIncompatible: incompatible }
+      : {}),
+  };
+}
+
+/** The same state from a `native.session.metadata` answer. */
+export function nodeMetadataHostFacts(metadata: unknown): NodeNativeHostState {
+  if (!isRecord(metadata)) return {};
+  return nodeNativeHostFacts({
+    nativeHostSkew: metadata.hostUpdatePending,
+    nativeHostRuntimeVersion: metadata.hostRuntimeVersion,
+    nativeHostRuntimeBuild: metadata.hostRuntimeBuild,
+    nativeHostEvalCapsuleVersion: metadata.hostEvalCapsuleVersion,
+    nativeHostEvalCapsuleIncompatible: metadata.hostEvalCapsuleIncompatible,
+  });
 }

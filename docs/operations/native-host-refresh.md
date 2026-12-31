@@ -2,12 +2,14 @@
 
 A native host is the detached supervisor and host process that runs native runner sessions. It keeps running across gateway and node restarts. After a deploy it can be left on the previous runtime. When the running host's IPC protocol (`protocolVersion` / `minSupportedProtocolVersion`) is still compatible with the node, non-breaking version, build-hash, or environment drift logs a warning (recording both versions and builds) and allows new launches to continue while idle refresh upgrades the host once no sessions are busy. New launches, resumes and transfers fail with `NATIVE_HOST_VERSION_SKEW` ("Native host runtime version skew: node X, host Y") only on a declared breaking protocol incompatibility (or when the host lacks a required capability for the launch, or is mid-upgrade fence). Existing sessions stay readable.
 
+Native eval trials have one more rule. They start on a drifted host only when its `evalCapsuleVersion` also matches, and are otherwise refused with `EVAL_NATIVE_HOST_STALE` until it refreshes. A host without `evalCapsuleVersion` predates the field and is refused. A trial that starts on a drifted host records that host's build. See [blind trial environment](../../services/gateway/src/evals/blind-environment.md).
+
 ## Where hosts live
 
 - Gateway-local host: the gateway's native state directory: `FARMSLOT_NATIVE_STATE_DIR`, or `<FARMSLOT_HOME>/native-sessions` (legacy layout, for example `~/.farmslot-dev/native-sessions`), or `<FARMSLOT_HOME>/state/native-sessions` (newer layout). See [farm paths](farm-paths.md). Reviews and other native work the gateway runs for its own machine use it, and so do Command Center chat and the Co-Pilot.
 - Node host: `<native state dir>/nodes/<machine>`, started by that machine's node service.
 
-`host.json` in that directory records the host's `pid`, `runtimeVersion` and `runtimeBuild`. `ps -o pid,command -p <pid>` shows `native/supervisor.ts` or `.js` followed by the directory.
+`host.json` in that directory records the host's `pid`, `runtimeVersion`, `runtimeBuild`, `protocolVersion` and `evalCapsuleVersion`. `ps -o pid,command -p <pid>` shows `native/supervisor.ts` or `.js` followed by the directory.
 
 ## Automatic refresh
 

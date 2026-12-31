@@ -19,6 +19,14 @@ export interface EvalTrialIsolation {
   probe?: { path: string; sha256: string; probedAt: string };
 }
 
+/** The native host a trial's worker runs on. A node from before these facts reports only the drift. */
+export interface EvalTrialNativeHost {
+  hostRuntimeBuild?: string;
+  hostEvalCapsuleVersion?: number;
+  /** The host ran an older, eval-compatible runtime and was waiting to refresh. */
+  hostUpdatePending: boolean;
+}
+
 /** Why an exposed trial carries no comparison verdict. */
 export const EVAL_EXPOSED_TRIAL_REASON =
   'Exposed trial: the operator ran it outside the blind capsule, so it is excluded from scoring.';

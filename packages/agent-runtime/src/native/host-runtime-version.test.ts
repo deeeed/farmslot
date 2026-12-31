@@ -15,11 +15,12 @@ import {
   formatNativeHostDriftWarning,
   NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
   NATIVE_HOST_PROTOCOL_VERSION,
+  nativeHostMetadata,
   nativeHostRunsCurrentRuntime,
   nativeHostVersionSkew,
   nativeIdleStopCleanupMs,
 } from './host-runtime.js';
-import { type HostIdentity, requestHost } from './ipc.js';
+import { type HostIdentity, NATIVE_HOST_EVAL_CAPSULE_VERSION, requestHost } from './ipc.js';
 import { nativeRunnerDefinitions } from './registry.js';
 import {
   currentRuntimeBuild,
@@ -144,6 +145,13 @@ test('a busy host on a compatible protocol with different build, version, or env
     assert.equal((await client.inspect('owner', session.id)).id, session.id);
     const second = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
     assert.ok(second.id);
+    // The host reports what it runs, and that an eval trial may start on it while it drains.
+    const { hostRuntimeBuild, hostEvalCapsuleVersion, hostEvalCapsuleIncompatible, ...rest } =
+      client.metadata();
+    assert.equal(hostRuntimeBuild, 'older-build-hash-1234');
+    assert.equal(hostEvalCapsuleVersion, NATIVE_HOST_EVAL_CAPSULE_VERSION);
+    assert.equal(hostEvalCapsuleIncompatible, false);
+    assert.equal(rest.hostUpdatePending, true);
     assert.ok(
       warnings.some(
         (line) =>
@@ -402,6 +410,42 @@ test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint, supports build-
     nativeHostVersionSkew(drifted, [], undefined, { compareEnv: false }).message,
     /env 000000000000/,
   );
+});
+
+test('a drifted host is eval-incompatible on another protocol or eval capsule version, not on build drift', () => {
+  const current: HostIdentity = {
+    runtimeVersion: RUNTIME_VERSION,
+    runtimeBuild: currentRuntimeBuild(),
+    protocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
+    evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    pid: 1,
+    token: 'tok',
+    socket: '/tmp/s',
+  };
+  assert.deepEqual(nativeHostMetadata(current), {
+    hostRuntimeBuild: currentRuntimeBuild(),
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    hostEvalCapsuleIncompatible: false,
+  });
+  const drifted = { ...current, runtimeVersion: '0.1.0', runtimeBuild: 'older' };
+  assert.deepEqual(nativeHostMetadata(drifted), {
+    hostRuntimeBuild: 'older',
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    hostEvalCapsuleIncompatible: false,
+    hostUpdatePending: true,
+    hostRuntimeVersion: '0.1.0',
+  });
+  const incompatible: Partial<HostIdentity>[] = [
+    { evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION + 1 },
+    // A host from before the field.
+    { evalCapsuleVersion: undefined },
+    { protocolVersion: 0 },
+  ];
+  for (const change of incompatible) {
+    const metadata = nativeHostMetadata({ ...drifted, ...change });
+    assert.equal(metadata.hostEvalCapsuleIncompatible, true, JSON.stringify(change));
+    assert.equal(metadata.hostUpdatePending, true);
+  }
 });
 
 test('checkNativeHostCompatibility allows non-breaking drift and refuses only declared protocol breaks', () => {

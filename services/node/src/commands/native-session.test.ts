@@ -237,6 +237,9 @@ test('a host refresh during the node.connect round trip is pushed when observati
     homeDirectory: os.homedir(),
     supportsStandaloneDelegation: true,
     supportsWorkerCompaction: true,
+    hostRuntimeBuild: 'host-build',
+    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleIncompatible: false,
     ...(skewed ? { hostUpdatePending: true, hostRuntimeVersion: 'old' } : {}),
   }));
   t.mock.method(NativeHostObservation.prototype, 'start', async () => {});
@@ -251,6 +254,9 @@ test('a host refresh during the node.connect round trip is pushed when observati
   assert.deepEqual(service.registration().nativeHost, {
     nativeHostSkew: true,
     nativeHostRuntimeVersion: 'old',
+    nativeHostRuntimeBuild: 'host-build',
+    nativeHostEvalCapsuleVersion: 1,
+    nativeHostEvalCapsuleIncompatible: false,
   });
   skewed = false;
   await start();

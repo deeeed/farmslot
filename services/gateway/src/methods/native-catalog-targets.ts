@@ -10,6 +10,7 @@ import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { getNode, noteNativeHostState } from '../fleet/machine-registry.js';
+import { nodeMetadataHostFacts } from '../fleet/node-build-facts.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveNativeExecutionNode } from '../runners/native/node.js';
@@ -52,16 +53,7 @@ function applyNodeMetadataResult(row: NativeSessionExecutionNode, result: unknow
 /** A remote row carries its node's build freshness; its host state refreshes the node record. */
 function applyNodeFreshness(row: NativeSessionExecutionNode, result: unknown): void {
   const machine = row.executionNodeId;
-  const hostRuntimeVersion =
-    result && typeof result === 'object' && 'hostRuntimeVersion' in result
-      ? result.hostRuntimeVersion
-      : undefined;
-  noteNativeHostState(machine, {
-    nativeHostSkew: row.hostUpdatePending === true,
-    ...(typeof hostRuntimeVersion === 'string'
-      ? { nativeHostRuntimeVersion: hostRuntimeVersion }
-      : {}),
-  });
+  noteNativeHostState(machine, nodeMetadataHostFacts(result));
   const freshness = getNode(machine)?.freshness;
   if (!freshness) return;
   row.freshness = freshness.freshness;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nodeBuildFacts, nodeNativeHostFacts } from './node-build-facts.js';
+import { nodeBuildFacts, nodeMetadataHostFacts, nodeNativeHostFacts } from './node-build-facts.js';
 
 const SHA = 'a'.repeat(40);
 const DIGEST = 'b'.repeat(64);
@@ -44,6 +44,33 @@ test('native host facts report skew with a release, or nothing', () => {
       nativeHostSkew: true,
     },
   );
+  const host = {
+    nativeHostSkew: true,
+    nativeHostRuntimeBuild: DIGEST,
+    nativeHostEvalCapsuleVersion: 1,
+    nativeHostEvalCapsuleIncompatible: false,
+  };
+  assert.deepEqual(nodeNativeHostFacts(host), host);
+  // Malformed facts are dropped, so the eval guard treats the host as incompatible.
+  assert.deepEqual(
+    nodeNativeHostFacts({
+      nativeHostSkew: true,
+      nativeHostRuntimeBuild: 'dev build',
+      nativeHostEvalCapsuleVersion: '1',
+      nativeHostEvalCapsuleIncompatible: 'false',
+    }),
+    { nativeHostSkew: true },
+  );
+  assert.deepEqual(
+    nodeMetadataHostFacts({
+      hostUpdatePending: true,
+      hostRuntimeBuild: DIGEST,
+      hostEvalCapsuleVersion: 1,
+      hostEvalCapsuleIncompatible: false,
+    }),
+    host,
+  );
+  assert.deepEqual(nodeMetadataHostFacts({ hostRuntimeBuild: DIGEST }), {});
   for (const value of [undefined, null, 'skew', {}, { nativeHostSkew: 'true' }])
     assert.deepEqual(nodeNativeHostFacts(value), {});
 });

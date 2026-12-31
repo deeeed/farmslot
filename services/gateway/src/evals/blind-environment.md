@@ -428,9 +428,28 @@ a current host refuses `true`. Codex's home is built in the slot runtime instead
 the native host's state directory. Antigravity uses the operator's own `agy` login.
 
 A native host is a detached process that outlives a node deploy until its sessions
-are idle. While a node reports an older `native/host.js` (`nativeHostSkew`), native
-eval trials that could land there are refused with `EVAL_NATIVE_HOST_STALE`, naming
-the machine and the host's runtime version. `farmslot doctor --nodes` warns about it.
+are idle. While it still runs an older `native/host.js` (`hostUpdatePending`, reported
+by a node as `nativeHostSkew`), a native eval trial depends on two versions the host
+recorded when it started:
+
+- Same `evalCapsuleVersion` and a compatible protocol: the trial is admitted and
+  dispatched at once, whatever the build. The host still refreshes when it is idle.
+- Another `evalCapsuleVersion`, none (a host or node from before the field) or an
+  incompatible protocol: trials that could land there are refused with
+  `EVAL_NATIVE_HOST_STALE`, naming the machine and the host's runtime version.
+
+`farmslot doctor --nodes` warns about both. Bump `NATIVE_HOST_EVAL_CAPSULE_VERSION`
+(`packages/agent-runtime/src/native/ipc.ts`) in any change to the host's side of the
+capsule, its sandbox or the blind boundary that makes trials on older hosts invalid or
+not comparable. Nothing else detects such a change: without the bump, trials keep
+running on hosts that lack it.
+
+Once the worker has started or resumed, the trial records the host it is on in
+`engineState.evalExperiment.blind.nativeHost`: `hostRuntimeBuild`,
+`hostEvalCapsuleVersion`, and `hostUpdatePending`, whether the host was waiting to
+refresh then. It is read after the launch because a launch can itself refresh an idle
+host. A node from before these fields reports only `hostUpdatePending`; the record is
+absent when the host could not be read.
 
 ## Trial browser routing
 

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { WebSocket } from 'ws';
 
 import {
@@ -318,18 +320,29 @@ export function isReplacedNodeSocket(ws: WebSocket): boolean {
   return replacedSockets.has(ws);
 }
 
+/** The host fields of a node or a report; a host that isn't skewed has none. */
+function nativeHostState(state: NodeNativeHostState): NodeNativeHostState {
+  if (state.nativeHostSkew !== true) return {};
+  return {
+    nativeHostSkew: true,
+    nativeHostRuntimeVersion: state.nativeHostRuntimeVersion,
+    nativeHostRuntimeBuild: state.nativeHostRuntimeBuild,
+    nativeHostEvalCapsuleVersion: state.nativeHostEvalCapsuleVersion,
+    nativeHostEvalCapsuleIncompatible: state.nativeHostEvalCapsuleIncompatible,
+  };
+}
+
 /** The latest native-host refresh state a node reported (on connect or a native metadata read). */
 export function noteNativeHostState(machine: string, state: NodeNativeHostState): void {
   const node = nodes.get(machine);
   if (!node) return;
-  const skew = state.nativeHostSkew === true;
-  if (
-    (node.nativeHostSkew === true) === skew &&
-    node.nativeHostRuntimeVersion === state.nativeHostRuntimeVersion
-  )
-    return;
-  node.nativeHostSkew = skew || undefined;
-  node.nativeHostRuntimeVersion = skew ? state.nativeHostRuntimeVersion : undefined;
+  const next = nativeHostState(state);
+  if (isDeepStrictEqual(nativeHostState(node), next)) return;
+  node.nativeHostSkew = next.nativeHostSkew;
+  node.nativeHostRuntimeVersion = next.nativeHostRuntimeVersion;
+  node.nativeHostRuntimeBuild = next.nativeHostRuntimeBuild;
+  node.nativeHostEvalCapsuleVersion = next.nativeHostEvalCapsuleVersion;
+  node.nativeHostEvalCapsuleIncompatible = next.nativeHostEvalCapsuleIncompatible;
   resourceRevisions.advance({ family: 'node', scope: 'farm' });
   resourceRevisions.advance({ family: 'node', nodeId: machine });
   // Chat catalog rows carry the host state too.
@@ -358,9 +371,7 @@ export function getAllNodes(): NodeInfo[] {
     ...(node.buildSha ? { buildSha: node.buildSha } : {}),
     ...(node.builtAt ? { builtAt: node.builtAt } : {}),
     ...(node.runtimeBuild ? { runtimeBuild: node.runtimeBuild } : {}),
-    ...(node.nativeHostSkew
-      ? { nativeHostSkew: true, nativeHostRuntimeVersion: node.nativeHostRuntimeVersion }
-      : {}),
+    ...nativeHostState(node),
     ...node.freshness,
     ...(node.execCancellation ? { execCancellation: true } : {}),
     ...(node.taskRuntime === 1 ? { taskRuntime: 1 } : {}),

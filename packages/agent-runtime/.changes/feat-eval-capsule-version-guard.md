@@ -1,0 +1,1 @@
+- Native hosts record an `evalCapsuleVersion`, and `metadata()` reports the running host's build, that version and whether a host waiting to refresh can still run native eval trials.

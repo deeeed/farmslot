@@ -151,7 +151,13 @@ export class NativeNodeSessions {
     try {
       const metadata = this.client.metadata();
       return metadata.hostUpdatePending
-        ? { nativeHostSkew: true, nativeHostRuntimeVersion: metadata.hostRuntimeVersion }
+        ? {
+            nativeHostSkew: true,
+            nativeHostRuntimeVersion: metadata.hostRuntimeVersion,
+            nativeHostRuntimeBuild: metadata.hostRuntimeBuild,
+            nativeHostEvalCapsuleVersion: metadata.hostEvalCapsuleVersion,
+            nativeHostEvalCapsuleIncompatible: metadata.hostEvalCapsuleIncompatible,
+          }
         : {};
     } catch (error) {
       // A host in transition reports no metadata; its next arm or disarm reports the state again.

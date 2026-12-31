@@ -45,6 +45,7 @@ import {
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { blindNativeRole } from '../../evals/blind-git.js';
+import { recordTrialNativeHost } from '../../evals/trial-native-host.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../../runs/store.js';
@@ -1140,6 +1141,7 @@ export async function dispatchNativeWorker(input: {
       reasoningReceipt: undefined,
     },
   );
+  await recordTrialNativeHost(run.id, input.role, binding);
   if (!binding.acceptedAt) {
     try {
       const existing = (await routeNativeExecution(

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { RUNTIME_VERSION } from '../version.js';
 
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
-import { type HostIdentity, requestHost } from './ipc.js';
+import { type HostIdentity, NATIVE_HOST_EVAL_CAPSULE_VERSION, requestHost } from './ipc.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import { durableWrite, readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
 
@@ -225,6 +225,32 @@ export function nativeHostRunsCurrentRuntime(
       host.runtimeEnvFingerprint === undefined ||
       host.runtimeEnvFingerprint === currentRuntimeEnvFingerprint())
   );
+}
+
+/** What a running host reports about its runtime, beside its capabilities. */
+export interface NativeHostMetadata {
+  hostRuntimeBuild?: string;
+  hostEvalCapsuleVersion?: number;
+  /**
+   * True when this host, on another runtime, must not run a native eval trial: its protocol is
+   * incompatible, or its eval capsule version differs or predates the field.
+   */
+  hostEvalCapsuleIncompatible: boolean;
+  hostUpdatePending?: true;
+  hostRuntimeVersion?: string;
+}
+
+export function nativeHostMetadata(host: HostIdentity): NativeHostMetadata {
+  const pending = !nativeHostRunsCurrentRuntime(host);
+  return {
+    hostRuntimeBuild: host.runtimeBuild,
+    hostEvalCapsuleVersion: host.evalCapsuleVersion,
+    hostEvalCapsuleIncompatible:
+      pending &&
+      (!nativeHostIsProtocolCompatible(host) ||
+        host.evalCapsuleVersion !== NATIVE_HOST_EVAL_CAPSULE_VERSION),
+    ...(pending ? { hostUpdatePending: true, hostRuntimeVersion: host.runtimeVersion } : {}),
+  };
 }
 
 export function assertNativeHostRuntime(
