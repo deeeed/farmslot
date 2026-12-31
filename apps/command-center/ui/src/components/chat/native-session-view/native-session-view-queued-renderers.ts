@@ -46,7 +46,9 @@ function renderQueuedAttachments(
   const held = attachments.every((each) => host.sentAttachmentPreviews.has(each.attachmentId));
   if (!attachmentsReadable && !held) return undefined;
   const { status } = attachmentsLazy.getState('row');
-  if (status === 'idle') void attachmentsLazy.ensure('row').then(() => host.requestUpdate());
+  // Another pane may have started the load: each one still redraws itself when it ends.
+  if (status === 'idle' || status === 'loading')
+    void attachmentsLazy.ensure('row').then(() => host.requestUpdate());
   if (status !== 'loaded') return undefined;
   return html`<native-queued-attachments
     data-testid="native-queued-attachment-list"

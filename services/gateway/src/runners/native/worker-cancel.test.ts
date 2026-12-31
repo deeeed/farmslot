@@ -269,6 +269,44 @@ test('a pinned worker steers through the input fence; a run recording acceptance
   assert.equal(calls.length, 1);
 });
 
+test('a pinned worker reads a queued file under its recorded lease; an ended one is refused', async () => {
+  const read = (pin = target) =>
+    runWithSessionOriginator(admin, () =>
+      nativeSessionRoute(
+        Methods.NATIVE_SESSION_ATTACHMENT_READ,
+        {
+          sessionId: binding.sessionId,
+          executionNodeId: 'local',
+          worker: pin,
+          attachmentId: 'file',
+          chunkIndex: 0,
+          // A client's own lease never reaches the host.
+          leaseId: 'forged',
+        },
+        admin,
+      ),
+    );
+  calls.length = 0;
+  await read();
+  assert.deepEqual(calls, [
+    {
+      method: Methods.NATIVE_SESSION_ATTACHMENT_READ,
+      params: {
+        sessionId: 'session',
+        executionNodeId: 'local',
+        worker: target,
+        attachmentId: 'file',
+        chunkIndex: 0,
+        generation: 'generation',
+        leaseId: 'lease',
+      },
+    },
+  ]);
+  await assert.rejects(read({ ...target, leaseId: 'stale' }), /stale/);
+  await assert.rejects(read({ ...target, leaseId: 'earlier' }), /unavailable for task history/);
+  assert.equal(calls.length, 1);
+});
+
 test('a run recording acceptance rejects attachments instead of silently dropping them', async () => {
   updateRun(run.id, { acceptanceRegistration: registration });
   calls.length = 0;
