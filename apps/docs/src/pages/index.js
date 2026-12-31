@@ -4,8 +4,7 @@ import clsx from 'clsx';
 import { useState } from 'react';
 
 import { Clip, CopyCommand, Hud, RealRun, useScrollIndex } from '../components/Landing/parts';
-import { Cost } from '../components/Landing/cost';
-import { Reference, ReferenceBadge, What } from '../components/Landing/reference';
+import { Cost, Reference, ReferenceBadge, What } from '../components/Landing/reference';
 import { VIEWS } from '../components/Landing/scenes';
 import { Stage } from '../components/Landing/Stage';
 import { BEATS, DRAWN } from '../components/Landing/story';
