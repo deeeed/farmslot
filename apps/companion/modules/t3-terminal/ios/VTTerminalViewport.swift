@@ -221,8 +221,11 @@ final class VTTerminalViewport: UIView {
       if row > 0 && !wrapped { text.append("\n") }
       while ghostty_render_state_row_cells_next(cells) {
         // Farmslot: text the program conceals is not drawn, so it is not read out either.
-        let grapheme = self.isConcealed(cells) ? "" : self.readGrapheme(cells)
-        if grapheme.isEmpty {
+        let concealed = self.isConcealed(cells)
+        let grapheme = concealed ? "" : self.readGrapheme(cells)
+        if concealed && self.cellWidth(cells) == GHOSTTY_CELL_WIDE_WIDE {
+          text.append("  ")
+        } else if grapheme.isEmpty {
           if !self.isWideSpacer(cells) { text.append(" ") }
         } else {
           text += grapheme

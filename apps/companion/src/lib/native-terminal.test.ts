@@ -37,9 +37,12 @@ test('a reset ends lines with CR LF once, whichever ending they had', () => {
   assert.equal(terminalResetOutput('a\nb\r\nc'), '\x1b[m\x1b[H\x1b[2J\x1b[3Ja\r\nb\r\nc');
 });
 
-test('a paste matches what xterm sends', () => {
+test('a paste keeps its text and drops control characters, framed or not', () => {
   assert.equal(terminalPasteInput('a\nb\r\nc', false), 'a\rb\rc');
   assert.equal(terminalPasteInput('x\x1b[201~y', true), '\x1b[200~x\u241b[201~y\x1b[201~');
+  const controls = 'a\x03\x15\x00\tb\x7f\x9b👍é';
+  assert.equal(terminalPasteInput(controls, false), 'a\tb👍é');
+  assert.equal(terminalPasteInput(controls, true), '\x1b[200~a\tb👍é\x1b[201~');
 });
 
 test('swiped rows become a bounded tmux scroll', () => {

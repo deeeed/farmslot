@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 
 import type { TerminalSurfaceHandle, TerminalSurfaceProps } from '@t3tools/mobile-terminal-native';
 import React, { act, type ReactNode, type Ref, useImperativeHandle } from 'react';
@@ -184,27 +184,34 @@ test('a swipe the terminal cannot serve calls the tmux scroll RPC and sends no i
   assert.equal(requests.length, 2, 'read-only does not scroll');
 });
 
-test('when the native surface fails mid-stream, the web terminal gets the current screen', async (t) => {
+test('when the native surface fails mid-stream, the web terminal shows the repaint, then newer output', async (t) => {
   prefs.nativeTerminal = true;
   const logged = t.mock.method(console, 'error', () => undefined);
-  let snapshots = 0;
+  let repaints = 0;
   const terminal = await mountTerminal(t, {
     onEngineChange: () => {
-      snapshots++;
-      terminal.ref.current?.reset('current screen');
+      repaints++;
     },
   });
   await emit('onResize', { cols: 80, rows: 24 });
-  assert.equal(snapshots, 0, 'the first engine needs no new snapshot');
+  assert.equal(repaints, 0, 'the first engine needs no repaint');
   build.rejectWrites = true;
   await act(async () => {
     terminal.ref.current?.write('lost');
     await setImmediate();
   });
   assert.equal(terminal.text(), 'web terminal');
-  assert.equal(snapshots, 1);
+  assert.equal(repaints, 1);
+  terminal.ref.current?.write('repaint');
+  terminal.ref.current?.write('last line');
+  // Writes are batched for 12 ms.
+  await setTimeout(20);
   web?.onMessage({ nativeEvent: { data: '{"type":"ready"}' } });
-  assert.match(injected.at(-1) ?? '', /"type":"reset","payload":"current screen"/);
+  const received = injected.join('\n');
+  const order = ['"type":"reset"', 'repaint', 'last line'].map((part) =>
+    received.lastIndexOf(part),
+  );
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], received);
   assert.equal(logged.mock.callCount(), 1);
 });
 

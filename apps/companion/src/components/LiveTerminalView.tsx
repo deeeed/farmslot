@@ -12,7 +12,7 @@ import {
 } from './XtermTerminalView';
 
 export type LiveTerminalViewProps = XtermTerminalViewProps & {
-  /** The other engine took over mid-stream and starts from old text; send it the current screen. */
+  /** The other engine took over mid-stream and starts from old text; it needs a full repaint. */
   onEngineChange?: () => void;
 };
 

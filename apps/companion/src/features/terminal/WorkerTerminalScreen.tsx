@@ -5,7 +5,15 @@ import { ChatRecordWidget, SPEECH_AMPLITUDE_RANGE, type WaveformPoint } from '@s
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
@@ -353,6 +361,9 @@ export function TerminalPane({
     void loadSnapshot();
   }, [loadSnapshot]);
 
+  // The gateway repaints the whole screen for a viewer that subscribes again. Unlike a snapshot,
+  // the repaint is part of the stream, so it cannot overwrite newer output.
+  const [streamStarts, restartStream] = useReducer((starts: number) => starts + 1, 0);
   useEffect(() => {
     if (!client || status !== 'connected' || !worker) return;
     let mounted = true;
@@ -386,7 +397,7 @@ export function TerminalPane({
         console.warn(`[terminal-worker] unsubscribe failed for ${worker.target}: ${err.message}`);
       });
     };
-  }, [appendTerminalTail, client, proof, requestFailed, status, worker]);
+  }, [appendTerminalTail, client, proof, requestFailed, status, streamStarts, worker]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1033,7 +1044,7 @@ export function TerminalPane({
             directInput={terminalDirectInput}
             initialText={lines.join('\r\n')}
             mode={terminalViewMode}
-            onEngineChange={loadSnapshot}
+            onEngineChange={restartStream}
             onInput={sendInput}
             onRemoteScroll={handleRemoteScroll}
             onResize={resize}
