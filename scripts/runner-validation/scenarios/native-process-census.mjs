@@ -104,6 +104,14 @@ export async function runScenario({
   };
   let detached;
   let supervisor;
+  /** When this supervisor's census logged a line matching `pattern`; undefined if it has not. */
+  const censusLog = (pattern) => {
+    const line = fs
+      .readFileSync(path.join(root, 'host.log'), 'utf8')
+      .split('\n')
+      .find((entry) => entry.includes(`census (pid ${supervisor}) `) && pattern.test(entry));
+    return line && Date.parse(line.split(' ')[0]);
+  };
   try {
     const victim = await create();
     supervisor = JSON.parse(fs.readFileSync(path.join(root, 'host.json'), 'utf8')).pid;
@@ -272,8 +280,22 @@ export async function runScenario({
         'a census slower than 5 s but inside the observer deadline keeps readiness, the supervisor and the host',
       );
     }
+    let missed;
+    if (via === 'deadline') {
+      // The first supervisor census ignores SIGTERM and never answers, so it runs into the
+      // deadline and is killed. Later ones answer (ADR-057 Amendment 3, 2026-12-31 update).
+      configure({ roles: ['supervisor'], ignoreTermination: true });
+      missed = await wait(
+        () => censusLog(/degraded: ps exceeded 30000 ms; missed 1 in a row/),
+        'missed census is logged',
+        45_000,
+      );
+      assert.ok(fs.existsSync(path.join(root, 'ready.json')), 'A missed census withdrew readiness');
+      assert.ok(alive(supervisor) && alive(victim.hostPid), 'A missed census stopped the host');
+      assert.ok(alive(victim.processPid), 'A missed census stopped the runner');
+    }
     const started = Date.now();
-    if (via === 'sharing' || via === 'slow') {
+    if (via === 'sharing' || via === 'slow' || via === 'deadline') {
       await rpc('native.session.close', { sessionId: victim.id });
       await wait(
         () => !alive(victim.processPid) && !alive(detached.pid),
@@ -285,21 +307,26 @@ export async function runScenario({
       assert.ok(alive(victim.hostPid), 'Closing one session stopped the host');
       report.measurements.closeMs = Date.now() - started;
       assert.ok(report.measurements.closeMs < 12_000, 'Close exceeded the native cleanup budget');
+      if (via === 'deadline') {
+        const recovered = await wait(
+          () => censusLog(/recovered after 1 missed/),
+          'census recovers after backing off',
+          45_000,
+        );
+        report.measurements.backoffMs = recovered - missed;
+        // The missed scan took 30 s, so the next one waits the maximum interval.
+        assert.ok(report.measurements.backoffMs >= 29_000, 'A missed census did not back off');
+        assert.ok(alive(supervisor) && alive(victim.hostPid), 'The host stopped while degraded');
+        report.checks.push(
+          'a census killed at its deadline keeps readiness, the supervisor, the host and the runner; it is logged, backs off and recovers',
+        );
+      }
     } else {
       configure({
         roles: ['supervisor'],
-        armed: via !== 'deadline',
+        armed: true,
         persistent: via === 'persistent',
-        ignoreTermination: via === 'deadline',
       });
-      if (via === 'deadline') {
-        await wait(
-          () => !fs.existsSync(path.join(root, 'ready.json')),
-          'census deadline withdraws readiness',
-          40_000,
-        );
-        report.measurements.readinessWithdrawMs = Date.now() - started;
-      }
       await wait(
         () => fs.existsSync(`${fault}.fired`) && !alive(supervisor) && !alive(victim.hostPid),
         'census failure stops supervisor and host',
@@ -307,7 +334,7 @@ export async function runScenario({
       );
       const cleanup = JSON.parse(fs.readFileSync(path.join(root, 'cleanup.json'), 'utf8'));
       report.measurements.cleanup = cleanup;
-      if (via === 'transient' || via === 'deadline') {
+      if (via === 'transient') {
         assert.equal(cleanup.state, 'complete');
         await wait(
           () => !alive(victim.processPid) && !alive(detached.pid),
