@@ -119,14 +119,6 @@ export function formatPlan(plan: ProjectPlan): string {
   return out.join('');
 }
 
-export function planChangesNothing(plan: ProjectPlan): boolean {
-  return (
-    plan.kind === 'update' &&
-    plan.commits.every(({ from, to }) => from === to) &&
-    plan.files.every(({ change }) => change === 'keep-local')
-  );
-}
-
 async function confirmApply(plan: ProjectPlan): Promise<boolean> {
   const { confirm } = await import('@clack/prompts');
   const answer = await confirm({ message: `Apply this ${plan.kind}?`, initialValue: false });
@@ -155,7 +147,7 @@ async function planAndApply(
       .filter(({ change }) => change === 'conflict')
       .map(({ path }) => path);
     const refused = plan.blockers.length > 0 || (conflicts.length > 0 && !flags.overwriteLocal);
-    if (planChangesNothing(plan) && !(request.kind === 'update' && request.ref)) {
+    if (plan.upToDate && !(request.kind === 'update' && request.ref)) {
       if (output.json) output.writeJson({ plan, applied: false });
       else output.write(`\n${green('Already up to date.')}\n`);
       return;

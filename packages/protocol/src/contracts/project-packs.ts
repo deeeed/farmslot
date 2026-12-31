@@ -40,7 +40,7 @@ export interface PackCheck {
 }
 
 export type PackCheckState = 'current' | 'update-available' | 'unknown';
-export type PackCheckError = 'offline' | 'auth' | 'ref-missing' | 'timeout';
+export type PackCheckError = 'offline' | 'auth' | 'ref-missing' | 'timeout' | 'refused';
 
 export type ProjectOperationErrorCode =
   | 'SOURCE_REFUSED'
@@ -98,6 +98,8 @@ export interface ProjectPlan {
   /** Reasons apply would refuse whatever the operator accepts. */
   blockers: string[];
   notes: string[];
+  /** An update that would install exactly what is installed. */
+  upToDate: boolean;
 }
 
 export interface ProjectSourceStatus {

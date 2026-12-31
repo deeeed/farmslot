@@ -12,7 +12,7 @@ export type Verdict = 'same' | 'take-upstream' | 'keep-local' | 'conflict';
 
 /**
  * The three-way rule for one file or one setting. `undefined` means absent. Without a base any
- * difference is a conflict: an upstream change and a local edit look the same.
+ * difference is a conflict: a pack change, a local edit and a local deletion look the same.
  */
 export function compareThreeWay<T>(
   base: { value: T | undefined } | undefined,
@@ -23,8 +23,7 @@ export function compareThreeWay<T>(
   const same = (a: T | undefined, b: T | undefined) =>
     a === undefined || b === undefined ? a === b : equal(a, b);
   if (same(local, upstream)) return 'same';
-  // Nothing local to lose. With a base, an absent file is a deletion the operator made.
-  if (!base) return local === undefined ? 'take-upstream' : 'conflict';
+  if (!base) return 'conflict';
   if (same(local, base.value)) return 'take-upstream';
   return same(upstream, base.value) ? 'keep-local' : 'conflict';
 }
@@ -50,6 +49,12 @@ export interface JsonMerge {
   kept: string[];
   /** Dotted keys both sides changed. Upstream wins them in `value` unless they are kept. */
   conflicts: string[];
+}
+
+/** An older install has no base: a setting it has is then the operator's, one it lacks is new. */
+function compareUnknownSetting(mine: unknown, theirs: unknown): Verdict {
+  if (isDeepStrictEqual(mine, theirs)) return 'same';
+  return mine === undefined ? 'take-upstream' : 'keep-local';
 }
 
 /**
@@ -84,13 +89,14 @@ export function mergeProjectJson(
         if (Object.keys(value).length > 0 || theirs !== undefined) merged[key] = value;
         continue;
       }
-      let verdict = compareThreeWay(from.base && { value: was }, mine, theirs, isDeepStrictEqual);
-      // An older install has no base; a setting on the installed copy is then taken as the operator's.
-      if (verdict === 'conflict' && (settings || isSettings) && !from.base) verdict = 'keep-local';
+      const ours = settings || isSettings;
+      const verdict =
+        ours && !from.base
+          ? compareUnknownSetting(mine, theirs)
+          : compareThreeWay(from.base && { value: was }, mine, theirs, isDeepStrictEqual);
       if (verdict === 'conflict') {
         conflicts.push(name);
-        if (policy.overwrite && (settings || isSettings) && !policy.overwriteSettings)
-          kept.push(name);
+        if (policy.overwrite && ours && !policy.overwriteSettings) kept.push(name);
       } else if (verdict === 'keep-local') kept.push(name);
       const value = kept.includes(name) ? mine : theirs;
       if (value !== undefined) merged[key] = value;

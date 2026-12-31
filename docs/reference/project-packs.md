@@ -341,7 +341,7 @@ farmslot project update my-app-farm
 farmslot project export my-app-farm --out my-app.tar.gz
 ```
 
-A plan lists the exact commits, every hook and setup script with its content, and each file that will change. It runs no pack code. Apply installs those commits even if the branch has moved since. If a local file changed in between, apply refuses with `PLAN_STALE`.
+A plan lists the exact commits, every hook and setup script with its content, and each file that will change. A link that leaves the pack's projects is refused, and so is a product `repo_url` with credentials. It runs no pack code. Apply installs those commits even if the branch has moved since. If a local file changed in between, apply refuses with `PLAN_STALE`.
 
 | Source    | Accepted form                                                                           |
 | --------- | --------------------------------------------------------------------------------------- |
@@ -368,6 +368,7 @@ Each file is compared three ways: the content the last sync installed, your copy
 | Changed   | Changed or deleted | Conflict: refused, or backed up and replaced with `--overwrite-local` |
 
 - `project.json` is compared by top-level key. `defaults`, `auto_recovery` and `backlog` are compared by the key inside them, so a setting saved in Command Center survives a sync that changes the rest of the file.
+- Without a known base, every difference is a conflict except those settings, which stay.
 - An update never writes the pool. New slots need `project add`.
 - An update refuses with `PROJECT_BUSY` while the pack has active runs.
 - `farmslot update` uses the same comparison. It holds a conflicting or busy pack, continues with the others and exits 1.

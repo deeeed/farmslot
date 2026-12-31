@@ -14,7 +14,13 @@ import { type ArchiveEntry, validateArchiveEntries } from './pack-archive-rules.
 import { type ArchiveFormat, writePackArchive } from './pack-archive-write.js';
 import type { PackContent } from './pack-compare.js';
 import { PackOperationError } from './pack-error.js';
-import { ignoredByPack, LEARNINGS_DIR, readInstalledBase, requiredFiles } from './pack-files.js';
+import {
+  ignoredByPack,
+  installedPackDir,
+  LEARNINGS_DIR,
+  readInstalledBase,
+  requiredFiles,
+} from './pack-files.js';
 import { withoutUrlCredentials } from './pack-source.js';
 import { readPool } from './pool-config.js';
 import {
@@ -52,7 +58,8 @@ const FARM_WRITTEN = new Set(['tasks', 'runs', '.agent', '.pack-sync-backups']);
 
 interface ExportSource {
   ws: Workspace;
-  packDir: string | undefined;
+  /** Where the pack's ignore rules are: its clone, or the installed copy when that is gone. */
+  rulesDir: string | undefined;
   /** Paths the pack ships although its ignore rules match them. */
   shipped: ReadonlySet<string>;
   includeLearnings: boolean;
@@ -74,9 +81,9 @@ function projectEntries(name: string, source: ExportSource): ArchiveEntry[] {
   const packPath = (rel: string) => `projects/${name}/${rel}`;
   // Registration copies only the project, so a rule at the pack root is missing from the copy and
   // a filled-in secret file would look like pack content.
-  const ignored = source.packDir
+  const ignored = source.rulesDir
     ? ignoredByPack(
-        source.packDir,
+        source.rulesDir,
         owned.map(({ rel }) => packPath(rel)),
       )
     : new Set<string>();
@@ -205,9 +212,14 @@ export async function exportProjectPack(
   const { packName, installed, packDir } = exportOrigin(project, ws, state, options.wholePack);
   const manifest = packDir ? validManifest(packDir) : undefined;
   const base = packName ? readInstalledBase(ws, packName, installed) : undefined;
+  const rulesDir = packDir ?? (packName && base ? installedPackDir(ws, packName) : undefined);
+  if (packName && !rulesDir)
+    refuse(
+      `the checkout of pack '${packName}' is missing, so files it ignores cannot be told from pack content; restore it with: farmslot project update ${project}`,
+    );
   const source: ExportSource = {
     ws,
-    packDir,
+    rulesDir,
     shipped: new Set(base?.tree.keys()),
     includeLearnings: options.includeLearnings ?? false,
   };
@@ -223,7 +235,7 @@ export async function exportProjectPack(
     entries.push(...own);
     return exported;
   });
-  if (packDir) entries.push(...packLevelEntries(packDir, options.wholePack ?? false));
+  if (rulesDir) entries.push(...packLevelEntries(rulesDir, options.wholePack ?? false));
   const single = !options.wholePack;
   if (single && manifest?.hooks)
     notes.push('left out the pack-level hooks; --whole-pack keeps them');

@@ -27,11 +27,10 @@ import {
   REMOTE_TIMEOUT_MS,
   unattendedGitEnv,
 } from './pack-git.js';
-import { sourceBoundProjects } from './pack-operation.js';
 import {
   FULL_SHA,
   packSourceUrl,
-  recordedPackSource,
+  sourceBoundProjects,
   withoutUrlCredentials,
 } from './pack-source.js';
 import { writeJsonAtomic } from './pool-config.js';
@@ -54,8 +53,10 @@ export function readPackChecks(): Record<string, PackCheck> {
  */
 export function packCheckState(
   origin: PackOrigin | undefined,
-  remoteShas: Record<string, string>,
+  { remoteShas, lastCheckedAt }: Pick<PackCheck, 'remoteShas' | 'lastCheckedAt'>,
 ): PackCheckState {
+  // An answer older than the fetch that was installed says nothing about what came after it.
+  if (lastCheckedAt && origin?.installedAt && lastCheckedAt < origin.installedAt) return 'current';
   if (!origin?.installedSha || !remoteShas['.']) return 'unknown';
   const installed = [{ path: '.', sha: origin.installedSha }, ...(origin.submodules ?? [])];
   if (installed.some(({ path, sha }) => remoteShas[path] !== undefined && remoteShas[path] !== sha))
@@ -131,9 +132,7 @@ export function projectSourceStatus(ws: Workspace, project?: string): ProjectSou
       kind: 'installed',
       pack,
       ...(detail.origin ? { origin: detail.origin } : {}),
-      ...(check
-        ? { check: { ...check, state: packCheckState(detail.origin, check.remoteShas) } }
-        : {}),
+      ...(check ? { check: { ...check, state: packCheckState(detail.origin, check) } } : {}),
       localEdits: detail.edits.get(name) ?? 0,
     };
   });
@@ -143,6 +142,13 @@ type RemoteAnswer = { sha: string } | { error: PackCheckError };
 
 /** The commit a branch, tag or the default branch names on the remote now. */
 function askRemote(url: string, ref: string | undefined): Promise<RemoteAnswer> {
+  try {
+    packSourceUrl(url);
+  } catch (error) {
+    // An older install may record a URL the rule refuses now; it is reported, never contacted.
+    if (error instanceof PackOperationError) return Promise.resolve({ error: 'refused' });
+    throw error;
+  }
   if (ref !== undefined && FULL_SHA.test(ref)) return Promise.resolve({ sha: ref });
   // Branches win over tags, as in resolveCommit; `^{}` is the commit an annotated tag points at.
   const refs =
@@ -175,8 +181,7 @@ async function checkPack(
 ): Promise<PackCheck | undefined> {
   const origin = packOrigin(ws, name, pack);
   if (!origin || origin.kind !== 'git') return undefined;
-  const source = recordedPackSource(pack.source);
-  packSourceUrl(source);
+  const source = withoutUrlCredentials(pack.source);
   const checkout = resolvePackCheckoutDir(ws.root, pack.source);
   const targets = [
     { path: '.', url: source, ref: origin.ref },
@@ -206,7 +211,7 @@ async function checkPack(
     return {
       ...(lastCheckedAt ? { lastCheckedAt } : {}),
       lastAttemptAt,
-      state: packCheckState(origin, remoteShas),
+      state: packCheckState(origin, { remoteShas, lastCheckedAt }),
       remoteShas,
       error: failed,
     };
@@ -217,7 +222,7 @@ async function checkPack(
   return {
     lastCheckedAt: lastAttemptAt,
     lastAttemptAt,
-    state: packCheckState(origin, remoteShas),
+    state: packCheckState(origin, { remoteShas, lastCheckedAt: lastAttemptAt }),
     remoteShas,
   };
 }
@@ -264,7 +269,7 @@ export function packVersionChecks(
   const checks = readPackChecks();
   return Object.entries(packs).map(([name, pack]) => {
     const check = checks[name];
-    const outdated = check && packCheckState(pack.origin, check.remoteShas) === 'update-available';
+    const outdated = check && packCheckState(pack.origin, check) === 'update-available';
     const warn = Boolean(outdated || check?.error);
     const followed = pack.origin?.kind === 'git' ? `, ${describeCheck(check)}` : '';
     return {

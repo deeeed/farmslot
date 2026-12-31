@@ -9,24 +9,26 @@ import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import {
   type AddProgress,
   assertProjectOwnership,
-  recoverInterruptedSync,
+  registerProject,
   repairRegisteredProjectLinks,
   requireValidPack,
-  resolvePackProjects,
   runPackHook,
-  syncPackProjects,
 } from './add.js';
 import { hashPackDir, type PackJson, type PackProject, projectName } from './pack.js';
 import { PackOperationError } from './pack-error.js';
 import {
+  assertInstallable,
   type OverwritePolicy,
   type PackSnapshot,
   type ProjectResolution,
   readInstalledBase,
   readPackSnapshot,
+  resolveAccepted,
+  resolveProject,
   writeInstalledBase,
 } from './pack-files.js';
 import { installStagedPack, nextOrigin, type StagedPack } from './pack-stage.js';
+import { recoverInterruptedSync } from './project-recovery.js';
 import {
   type PackState,
   type Workspace,
@@ -54,6 +56,7 @@ export interface PackUpdate {
   resolutions: Map<string, ProjectResolution>;
   /** Local edits the pack also changed and the policy does not let it replace. */
   conflicts: string[];
+  overwrite: OverwritePolicy;
 }
 
 /** Installed projects, plus those the pack added since. One skipped at install stays out. */
@@ -83,6 +86,7 @@ export function preparePackUpdate(
   const installed = state.packs[pack.name];
   const base = readInstalledBase(ws, pack.name, installed);
   const upstream = readPackSnapshot(staged.dir, pack, ws);
+  assertInstallable(upstream);
   const projects = only
     ? pack.projects.filter((proj) => only.includes(projectName(proj)))
     : projectsToSync(pack, installed, base);
@@ -94,7 +98,12 @@ export function preparePackUpdate(
     if (repaired)
       progress.info(`restored ${repaired} relative pack link(s) in ${projectName(proj)}`);
   }
-  const resolutions = resolvePackProjects(projects, staged, ws, state, upstream, overwrite);
+  const resolutions = new Map(
+    projects.map((proj) => [
+      projectName(proj),
+      resolveProject(proj, staged.dir, ws, base, upstream, overwrite),
+    ]),
+  );
   const conflicts = [...resolutions].flatMap(([name, { files }]) =>
     files
       .filter(({ rel, change }) => change === 'conflict' && !overwrite.file(name, rel))
@@ -109,6 +118,7 @@ export function preparePackUpdate(
     projects,
     resolutions,
     conflicts,
+    overwrite,
   };
 }
 
@@ -195,14 +205,12 @@ export function applyPackUpdate(
     packs: { ...state.packs, [pack.name]: entry },
   });
   writeState(ws, withPack(claimed));
-  syncPackProjects(
-    { ...pack, projects },
-    staged.checkout,
-    ws,
-    withPack(claimed),
-    progress,
-    update.resolutions,
-  );
+  for (const proj of projects) {
+    // Compared again: the sync hook ran since, and an operator may have saved a setting.
+    const { base, overwrite } = update;
+    const latest = resolveAccepted(proj, staged.checkout, ws, base, upstream, overwrite);
+    registerProject(proj, staged.checkout, ws, withPack(claimed), pack.name, progress, latest);
+  }
   writeInstalledBase(ws, pack.name, upstream, projects);
   const complete = claimed.projects.every((name) => names.includes(name));
   // An empty hash marks slots `project add` still has to build; content alone cannot clear it.

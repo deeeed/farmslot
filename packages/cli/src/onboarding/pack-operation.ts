@@ -4,8 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { isRecord, type ProjectPlan } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import type { PackOrigin, ProjectPlan } from '@farmslot/protocol';
 import { isGitPackSource } from '@farmslot/protocol/node/farmslot-home';
 
 import {
@@ -19,10 +18,17 @@ import {
 import type { CloneStdio } from './clone-progress.js';
 import { type PackProject, projectName, projectShortName } from './pack.js';
 import { isPackArchive, stagePackArchive } from './pack-archive.js';
+import { sameContent } from './pack-compare.js';
 import { AddError, PackOperationError } from './pack-error.js';
 import { type OverwritePolicy } from './pack-files.js';
 import { planCommits, planDigest, planFiles, planScripts } from './pack-plan.js';
-import { packSourceUrl, recordedPackSource, withoutUrlCredentials } from './pack-source.js';
+import {
+  assertNotSourceBound,
+  packSourceUrl,
+  recordedPackSource,
+  sourceBoundProjects,
+  withoutUrlCredentials,
+} from './pack-source.js';
 import { openStaging, packStagingRoot, type StagedPack, stagePackSource } from './pack-stage.js';
 import {
   applyPackUpdate,
@@ -103,21 +109,9 @@ function openState(ws: Workspace): WorkspaceState {
   );
 }
 
-/** Projects ADR-069 sources supply. Their updates belong to `farmslot sources sync`. */
-export function sourceBoundProjects(): Set<string> {
-  const file = currentFarmPaths('gateway').configFiles.sources;
-  if (!existsSync(file)) return new Set();
-  const config: unknown = JSON.parse(readFileSync(file, 'utf-8'));
-  return new Set(isRecord(config) && isRecord(config.packs) ? Object.keys(config.packs) : []);
-}
-
 /** The installed pack that owns `project`, by project or pack name. */
 export function installedPack(state: WorkspaceState | null, project: string): [string, PackState] {
-  if (sourceBoundProjects().has(project))
-    throw new PackOperationError(
-      'SOURCE_BOUND',
-      `project '${project}' follows a declared source; update it with: farmslot sources sync`,
-    );
+  assertNotSourceBound([project]);
   const packs = Object.entries(state?.packs ?? {});
   const found =
     packs.find(([, pack]) => pack.projects.includes(project)) ??
@@ -235,6 +229,20 @@ function slotNotes(
   });
 }
 
+/** Whether the staged content and commits are exactly the ones installed. */
+function isInstalled({ staged, base, upstream }: PackUpdate, installed?: PackState): boolean {
+  const same = ({ installedSha, submodules }: Partial<PackOrigin> = {}) =>
+    JSON.stringify([installedSha, submodules]);
+  if (!base || same(installed?.origin) !== same(staged.origin)) return false;
+  return (
+    base.tree.size === upstream.tree.size &&
+    [...upstream.tree].every(([rel, content]) => {
+      const was = base.tree.get(rel);
+      return was !== undefined && sameContent(was, content);
+    })
+  );
+}
+
 function prepareOperation(
   request: PackRequest,
   operationId: string,
@@ -252,6 +260,7 @@ function prepareOperation(
     only = filterPackProjects(pack, selectors).projects.map(projectName);
   }
   const update = preparePackUpdate(staged, ws, state, progress, overwrite, only);
+  if (request.kind === 'update') assertNotSourceBound(update.projects.map(projectName));
   if (request.kind === 'update')
     assertSameName(update, installedPack(state, request.project)[0], ws);
   const { pack, projects, upstream, base } = update;
@@ -270,7 +279,7 @@ function prepareOperation(
     const { repo_url: repoUrl = '' } = JSON.parse(String(json)) as { repo_url?: string };
     return {
       name: projectName(proj),
-      repoUrl: withoutUrlCredentials(repoUrl),
+      repoUrl,
       platform: proj.platform,
       slots: slotsOf(proj),
     };
@@ -296,6 +305,7 @@ function prepareOperation(
     files: planFiles(update),
     blockers: importing ? importBlockers(importing, update, ws, state) : [],
     notes,
+    upToDate: !importing && isInstalled(update, installed),
   };
   return { plan, update, poolSlots };
 }

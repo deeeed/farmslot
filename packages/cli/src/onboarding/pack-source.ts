@@ -1,5 +1,8 @@
 // onboarding/pack-source.ts: which pack sources are accepted, and how they are printed.
-import { canonicalSourceRepo } from '@farmslot/protocol';
+import { existsSync, readFileSync } from 'node:fs';
+
+import { canonicalSourceRepo, isRecord } from '@farmslot/protocol';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { isGitPackSource } from '@farmslot/protocol/node/farmslot-home';
 
 import { PackOperationError } from './pack-error.js';
@@ -17,10 +20,20 @@ export function packSourceUrl(source: string): string {
   }
 }
 
-/** `source` with any URL username and password removed, safe to print or store. */
+/**
+ * `source` without any password, token or query, safe to print or store. An SSH user name stays: it
+ * selects the account and is not a secret.
+ */
 export function withoutUrlCredentials(source: string): string {
-  return source.replace(/^(https?:\/\/|git:\/\/)[^/@]*@/i, '$1');
+  const url = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*@)?([^?#]*)/i.exec(source);
+  if (!url || url[1].toLowerCase() === 'file') return source;
+  const user = /^ssh$/i.test(url[1]) ? (url[2] ?? '').replace(/:.*(?=@$)/, '') : '';
+  return `${url[1]}://${user}${url[3]}`;
 }
+
+/** Any text that may quote a URL, such as Git's own messages. */
+export const withoutCredentialsIn = (text: string): string =>
+  text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, withoutUrlCredentials);
 
 /**
  * The source an older install recorded, without the credentials it may carry. Other forms the
@@ -44,3 +57,21 @@ export function assertPackRef(ref: string): string {
 }
 
 export const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Projects ADR-069 sources supply. Their updates belong to `farmslot sources sync`. */
+export function sourceBoundProjects(): Set<string> {
+  const file = currentFarmPaths('gateway').configFiles.sources;
+  if (!existsSync(file)) return new Set();
+  const config: unknown = JSON.parse(readFileSync(file, 'utf-8'));
+  return new Set(isRecord(config) && isRecord(config.packs) ? Object.keys(config.packs) : []);
+}
+
+export function assertNotSourceBound(projects: readonly string[]): void {
+  const bound = sourceBoundProjects();
+  const found = projects.filter((name) => bound.has(name));
+  if (found.length > 0)
+    throw new PackOperationError(
+      'SOURCE_BOUND',
+      `${found.join(', ')} follow(s) a declared source; update with: farmslot sources sync`,
+    );
+}

@@ -9,7 +9,13 @@ import type { PackSubmodule, ProjectPlanCommit } from '@farmslot/protocol';
 import { type CloneStdio, packCloneTarget, runGitClone } from './clone-progress.js';
 import { gitOriginUrl } from './git-probe.js';
 import { AddError, PackOperationError } from './pack-error.js';
-import { assertPackRef, FULL_SHA, packSourceUrl, withoutUrlCredentials } from './pack-source.js';
+import {
+  assertPackRef,
+  FULL_SHA,
+  packSourceUrl,
+  withoutCredentialsIn,
+  withoutUrlCredentials,
+} from './pack-source.js';
 import { sameRepoUrl } from './parallel-clone.js';
 
 const MAX_SUBMODULES = 20;
@@ -44,7 +50,7 @@ function git(dir: string, args: string[], env = packGitEnv()): string {
   const result = tryGit(dir, args, env);
   if (result.status !== 0)
     throw new AddError(
-      `git ${args.join(' ')} failed in ${dir}: ${withoutUrlCredentials(result.stderr.trim())}`,
+      `git ${args.join(' ')} failed in ${dir}: ${withoutCredentialsIn(result.stderr.trim())}`,
     );
   return result.stdout.trim();
 }
@@ -99,6 +105,8 @@ function unreadable(source: string): PackOperationError {
 export interface PackCommits {
   sha: string;
   submodules: PackSubmodule[];
+  /** The ref was a tag, which should not move. */
+  tag?: boolean;
 }
 
 /** The branch a clone's origin/HEAD names, or undefined when the remote does not say. */
@@ -112,7 +120,7 @@ function resolveCommit(
   dir: string,
   ref: string | undefined,
   stdio: CloneStdio,
-): { sha: string; branch?: string } {
+): { sha: string; branch?: string; tag?: boolean } {
   const commit = (name: string) => {
     const result = tryGit(dir, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
     return result.status === 0 ? result.stdout.trim() : undefined;
@@ -126,7 +134,7 @@ function resolveCommit(
   const branch = commit(`refs/remotes/origin/${ref}`);
   if (branch) return { sha: branch, branch: ref };
   const tag = commit(`refs/tags/${ref}`);
-  if (tag) return { sha: tag };
+  if (tag) return { sha: tag, tag: true };
   if (FULL_SHA.test(ref)) {
     // A commit no branch or tag reaches is absent from the clone until it is asked for by id.
     if (!commit(ref))
@@ -273,9 +281,9 @@ export function stagePackRepository(
       info,
     );
   }
-  const { sha, branch } = resolveCommit(dir, ref, stdio);
+  const { sha, branch, tag } = resolveCommit(dir, ref, stdio);
   git(dir, ['checkout', '--quiet', '--force', ...(branch ? ['-B', branch] : ['--detach']), sha]);
-  return { sha, submodules: stageSubmodules(dir, branch, stdio) };
+  return { sha, submodules: stageSubmodules(dir, branch, stdio), ...(tag ? { tag } : {}) };
 }
 
 /** `set-head` prints a line on stdout even when nothing changed. */
@@ -302,10 +310,18 @@ function installRepository(
   git(dest, ['fetch', '--quiet', '--no-tags', staged, 'HEAD'], localGitEnv());
   const lines = (args: string[]) => git(dest, args).split('\0').filter(Boolean);
   const shipped = new Set(lines(['ls-tree', '-r', '-z', '--name-only', sha]));
-  // Untracked files stay, except one the new commit would overwrite.
+  const parents = (file: string) =>
+    file.split('/').flatMap((_, i, parts) => (i ? [parts.slice(0, i).join('/')] : []));
+  const shippedDirs = new Set([...shipped].flatMap(parents));
+  // Untracked files stay, except where the new commit needs the path: for a file of the same name,
+  // for a directory, or for a file in place of a directory above it.
+  const inTheWay = (file: string) =>
+    shipped.has(file) || shippedDirs.has(file) || parents(file).some((dir) => shipped.has(dir));
   const edited = [
     ...lines(['diff', '--name-only', '-z', '--ignore-submodules=all', 'HEAD']),
-    ...lines(['ls-files', '--others', '-z']).filter((file) => shipped.has(file)),
+    ...lines(['ls-files', '--others', '-z'])
+      .map((file) => file.replace(/\/$/, ''))
+      .filter(inTheWay),
   ];
   if (edited.length > 0) {
     const stash = [

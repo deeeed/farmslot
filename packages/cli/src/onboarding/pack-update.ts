@@ -2,8 +2,10 @@
 import { rmSync } from 'node:fs';
 
 import type { AddProgress } from './add.js';
+import { projectName } from './pack.js';
 import { writeInstalledBase } from './pack-files.js';
 import { assertSameName, stageInstalled } from './pack-operation.js';
+import { assertNotSourceBound } from './pack-source.js';
 import { installStagedPack, nextOrigin, openStaging } from './pack-stage.js';
 import { applyPackUpdate, type PackUpdate, preparePackUpdate } from './pack-sync.js';
 import { childStdio } from './slot-install.js';
@@ -46,6 +48,7 @@ export function updateInstalledPack(
     const staged = stageInstalled(name, installed, undefined, ws, staging, stdio, progress.info);
     const update = preparePackUpdate(staged, ws, state, progress);
     assertSameName(update, name, ws);
+    assertNotSourceBound(update.projects.map(projectName));
     if (update.hash === installed.hash) {
       progress.info(`pack ${name} unchanged`);
       return {

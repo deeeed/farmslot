@@ -29,7 +29,6 @@ import {
   projectAdd,
   registerProject,
   repairRegisteredProjectLinks,
-  syncPackProjects,
 } from './add.js';
 import type { PackJson, PackProject } from './pack.js';
 import { stagePackSource } from './pack-stage.js';
@@ -276,8 +275,7 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   cpSync(join(projSrc, 'project.json'), installedJson);
   rmSync(unreadable);
   const infos: string[] = [];
-  const pack: PackJson = { name: 'p', projects: [proj] };
-  syncPackProjects(pack, packDir, ws, state, { step: () => {}, info: (m) => infos.push(m) });
+  registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
   assert.equal(readFileSync(secret, 'utf-8'), 'KEY=filled-by-operator\n');
   assert.equal(statSync(secret).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(readFileSync(installedJson, 'utf-8')).defaults, operator);
@@ -605,9 +603,11 @@ test('a pack re-sync keeps operator project.defaults and merges new pack flows',
     }),
   );
   writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
-  const pack: PackJson = { name: 'p', projects: [f.proj] };
   const infos: string[] = [];
-  syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: (m) => infos.push(m) });
+  registerProject(f.proj, f.packDir, f.ws, f.state, 'p', {
+    step: () => {},
+    info: (m) => infos.push(m),
+  });
   // The kept override is named, so a model the pack has since retired stays visible.
   assert.ok(
     infos.includes(
@@ -646,9 +646,8 @@ test('a pack that ships project.json as a link is refused before anything is rep
   rmSync(join(f.src, 'project.json'));
   symlinkSync(target, join(f.src, 'project.json'));
   writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
-  const pack: PackJson = { name: 'p', projects: [f.proj] };
   const sync = () =>
-    syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: () => {} });
+    registerProject(f.proj, f.packDir, f.ws, f.state, 'p', { step: () => {}, info: () => {} });
   assert.throws(sync, /ships .*project\.json as a link/);
   // Nothing was staged, deleted or copied: the installed tree and the link target are untouched.
   assert.deepEqual(readFileSync(installedPath), before);

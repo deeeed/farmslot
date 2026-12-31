@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 
 import type {
   PackOrigin,
@@ -26,8 +26,11 @@ export function planCommits(
   const { commits, origin, dir } = staged;
   if (!commits || !origin.sourceUrl) return [];
   const before = new Map((installed?.submodules ?? []).map((sub) => [sub.path, sub.sha]));
+  const pack = describeCommitMove(dir, '.', origin.sourceUrl, installed?.installedSha, commits.sha);
+  // A tag that names another commit was moved, even when the new one contains the old.
+  const tagMoved = commits.tag && installed?.ref === origin.ref && pack.from !== pack.to;
   return [
-    describeCommitMove(dir, '.', origin.sourceUrl, installed?.installedSha, commits.sha),
+    tagMoved && pack.from ? { ...pack, rewritten: true } : pack,
     ...commits.submodules.map((sub) =>
       describeCommitMove(join(dir, sub.path), sub.path, sub.url, before.get(sub.path), sub.sha),
     ),
@@ -67,16 +70,31 @@ function packCommands(
   ];
 }
 
+/** The file a path opens, through any links in the pack. Undefined when the pack has none there. */
+function contentAt(tree: PackSnapshot['tree'], path: string, hops = 0): Buffer | undefined {
+  const parts = path.split('/');
+  for (let depth = 1; depth <= parts.length; depth++) {
+    const at = parts.slice(0, depth).join('/');
+    const content = tree.get(at);
+    if (typeof content === 'string') {
+      const target = posix.join(posix.dirname(at), content.slice('symlink:'.length));
+      return hops < 16
+        ? contentAt(tree, [target, ...parts.slice(depth)].join('/'), hops + 1)
+        : undefined;
+    }
+    if (content) return depth === parts.length ? content : undefined;
+  }
+  return undefined;
+}
+
 /** Pack files a command names, following `{{project_dir}}/x` and plain relative paths. */
 function namedFiles(tree: PackSnapshot['tree'], { command, root }: PackCommand) {
   const words = command
     .split(/[\s"'`;&|()<>=]+/)
     .map((word) => word.replace(/^\{\{[^}]*\}\}\//, '').replace(/^\.\//, ''));
   return [...new Set(words)].flatMap((word) => {
-    const content = word ? tree.get(root + word) : undefined;
-    return Buffer.isBuffer(content)
-      ? [{ path: root + word, content: content.toString('utf-8') }]
-      : [];
+    const content = word ? contentAt(tree, root + word) : undefined;
+    return content ? [{ path: root + word, content: content.toString('utf-8') }] : [];
   });
 }
 

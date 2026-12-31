@@ -3,7 +3,13 @@ import test from 'node:test';
 
 import { compareThreeWay, compareTrees, mergeProjectJson, type Verdict } from './pack-compare.js';
 import { PackOperationError } from './pack-error.js';
-import { assertPackRef, packSourceUrl, recordedPackSource } from './pack-source.js';
+import {
+  assertPackRef,
+  packSourceUrl,
+  recordedPackSource,
+  withoutCredentialsIn,
+  withoutUrlCredentials,
+} from './pack-source.js';
 
 test('the three-way table', () => {
   const equal = (a: string, b: string) => a === b;
@@ -23,7 +29,7 @@ test('the three-way table', () => {
     [undefined, 'x', 'b', 'conflict'],
     ['?', 'x', 'b', 'conflict'],
     ['?', 'x', undefined, 'conflict'],
-    ['?', undefined, 'b', 'take-upstream'],
+    ['?', undefined, 'b', 'conflict'],
   ];
   for (const [base, local, upstream, verdict] of table)
     assert.equal(
@@ -69,6 +75,12 @@ test('project.json merges by key, and settings by the key inside them', () => {
   // No recorded base: settings are the operator's, any other difference is a conflict.
   const unknown = mergeProjectJson(undefined, local, upstream, REFUSE);
   assert.deepEqual(unknown.conflicts, ['repo_url', 'qa']);
+  // A key the installed copy lacks may have been removed on purpose; a default it lacks is new.
+  const { qa: _removed, ...withoutQa } = local;
+  assert.deepEqual(mergeProjectJson(undefined, withoutQa, upstream, REFUSE).conflicts, [
+    'repo_url',
+    'qa',
+  ]);
   assert.deepEqual(unknown.value.auto_recovery, local.auto_recovery);
 });
 
@@ -116,6 +128,17 @@ test('source and ref rules', () => {
     'https://example.test/acme/pack.git',
   );
   assert.equal(recordedPackSource('/packs/local'), '/packs/local');
+  for (const [dirty, clean] of [
+    ['ssh://git:hunter2@example.test/a/b', 'ssh://git@example.test/a/b'],
+    ['https://example.test/a/b?token=hunter2#x', 'https://example.test/a/b'],
+    ['https://hunter2@example.test/a/b', 'https://example.test/a/b'],
+    ['git@example.test:a/b.git', 'git@example.test:a/b.git'],
+  ])
+    assert.equal(withoutUrlCredentials(dirty), clean);
+  assert.equal(
+    withoutCredentialsIn("fatal: unable to access 'https://u:hunter2@example.test/a/': 403"),
+    "fatal: unable to access 'https://example.test/a/': 403",
+  );
   for (const ref of ['main', 'v1.2.3', 'feat/x', 'a'.repeat(40)])
     assert.equal(assertPackRef(ref), ref);
   for (const ref of ['', '--upload-pack=x', 'a b', 'a..b', 'a:b', '+refs/*'])

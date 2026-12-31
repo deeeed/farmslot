@@ -71,6 +71,7 @@ const HOLDS_ONE_PACK: ReadonlySet<ProjectOperationErrorCode> = new Set([
   'LOCAL_CONFLICT',
   'PROJECT_BUSY',
   'SOURCE_REFUSED',
+  'SOURCE_BOUND',
 ]);
 
 export interface UpdateProgress {

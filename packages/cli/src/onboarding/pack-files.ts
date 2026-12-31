@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
@@ -37,7 +37,9 @@ import {
   type PackContent,
   type PackTree,
 } from './pack-compare.js';
-import { AddError } from './pack-error.js';
+import { AddError, PackOperationError } from './pack-error.js';
+import { withoutUrlCredentials } from './pack-source.js';
+import { writeJsonAtomic } from './pool-config.js';
 import type { PackState, Workspace } from './workspace.js';
 
 /** Hand-curated project learnings: the farm's notes, not pack content. */
@@ -114,6 +116,10 @@ function readTree(dir: string, rels: readonly string[] = listTree(dir)): Map<str
 const installedRoot = (ws: Workspace) => join(ws.root, 'packs', '.installed');
 const installedDir = (ws: Workspace, packName: string) => join(installedRoot(ws), packName);
 
+/** Pack-level files of the installed content, which outlive a removed pack clone. */
+export const installedPackDir = (ws: Workspace, packName: string) =>
+  join(installedDir(ws, packName), 'pack');
+
 function replaceTree(dir: string, tree: PackTree): void {
   const next = `${dir}.next`;
   rmSync(next, { recursive: true, force: true });
@@ -177,15 +183,26 @@ export function readInstalledBase(
 const replacingMarker = (ws: Workspace, name: string) =>
   join(installedRoot(ws), `.replacing-${name}`);
 
-/** While the marker exists, a file missing from the project was not deleted by the operator. */
-export function markProjectReplacing(ws: Workspace, name: string): () => void {
+/**
+ * While the marker exists, a file missing from the project was not deleted by the operator, except
+ * the `deleted` ones, which were missing before the replace began.
+ */
+export function markProjectReplacing(
+  ws: Workspace,
+  name: string,
+  deleted: readonly string[],
+): () => void {
   mkdirSync(installedRoot(ws), { recursive: true });
-  writeFileSync(replacingMarker(ws, name), '');
+  writeJsonAtomic(replacingMarker(ws, name), { deleted });
   return () => rmSync(replacingMarker(ws, name), { force: true });
 }
 
-export const projectReplaceInterrupted = (ws: Workspace, name: string): boolean =>
-  existsSync(replacingMarker(ws, name));
+/** The operator's deletions an interrupted replace recorded, or undefined when none was. */
+function interruptedDeletions(ws: Workspace, name: string): Set<string> | undefined {
+  const marker = replacingMarker(ws, name);
+  if (!existsSync(marker)) return undefined;
+  return new Set((JSON.parse(readFileSync(marker, 'utf-8')) as { deleted: string[] }).deleted);
+}
 
 /** Which of `rels` the pack's own `.gitignore` files ignore, also for a pack that is not a clone. */
 export function ignoredByPack(packDir: string, rels: readonly string[]): Set<string> {
@@ -216,7 +233,7 @@ export function requiredFiles(projectJson: PackContent | undefined): string[] {
   const { requires } = parseProjectRequires(
     (JSON.parse(projectJson.toString('utf-8')) as { requires?: unknown }).requires,
   );
-  return (requires?.files ?? []).map((file) => file.path.replace(/^\.\//, ''));
+  return (requires?.files ?? []).map((file) => posix.normalize(file.path));
 }
 
 /** Which local changes the pack may replace. */
@@ -240,6 +257,8 @@ export interface ProjectResolution {
   keptKeys: string[];
   /** The local copy as compared, without operator-owned files. */
   local: PackTree;
+  /** Project-relative paths the pack content has; nothing else in its clone is installed. */
+  shipped: ReadonlySet<string>;
 }
 
 function parseLocalJson(content: PackContent | undefined): Record<string, unknown> | undefined {
@@ -302,16 +321,23 @@ export function resolveProject(
 ): ProjectResolution {
   const name = projectName(proj);
   const theirs = subtree(upstream.tree, proj.dir);
+  const shipped = new Set(theirs.keys());
   const shippedJson = theirs.get('project.json');
   if (!Buffer.isBuffer(shippedJson))
     throw new AddError(`pack ${upstream.pack.name} ships ${proj.dir}/project.json as a link`);
   const known = base && subtree(base.tree, proj.dir);
-  const was = known?.has('project.json') ? known : undefined;
   const dest = join(ws.projectsDir, name);
   const required = new Set(requiredFiles(shippedJson));
-  const present = listTree(dest, (rel) => FARM_DIRS.includes(rel)).filter(
-    (rel) => !required.has(rel),
-  );
+  const installed = listTree(dest, (rel) => FARM_DIRS.includes(rel));
+  const present = installed.filter((rel) => !required.has(rel));
+  // With nothing installed there is nothing to keep, and no deletion to respect: a missing
+  // directory is built again, not taken as every file deleted.
+  const was =
+    installed.length === 0
+      ? new Map<string, PackContent>()
+      : known?.has('project.json')
+        ? known
+        : undefined;
   const extras = present.filter((rel) => !theirs.has(rel) && !was?.has(rel));
   const ignoredPaths = ignoredByPack(
     packDir,
@@ -326,8 +352,10 @@ export function resolveProject(
     dest,
     present.filter((rel) => !ignored.has(rel)),
   );
-  if (was && projectReplaceInterrupted(ws, name))
-    for (const [rel, content] of was) if (!mine.has(rel)) mine.set(rel, content);
+  const deletions = interruptedDeletions(ws, name);
+  if (deletions && was)
+    for (const [rel, content] of was)
+      if (!mine.has(rel) && !deletions.has(rel)) mine.set(rel, content);
   const trees = compareTrees(was, mine, theirs, (rel) => overwrite.file(name, rel));
   const json = resolveProjectJson(was?.get('project.json'), mine.get('project.json'), shippedJson, {
     file: overwrite.file(name, 'project.json'),
@@ -336,11 +364,63 @@ export function resolveProject(
   return {
     files: [...(json.file ? [json.file] : []), ...trees.files],
     // Ignored files registration cannot see for itself: a pack that is not a clone has no Git index.
-    keep: [...trees.keep, ...ignored],
+    // Required files stay whatever they are: a link to a secret outside the project stays a link.
+    keep: [...trees.keep, ...ignored, ...installed.filter((rel) => required.has(rel))],
     drop: trees.drop,
     projectJson: json.projectJson,
     customized: json.customized,
     keptKeys: json.keptKeys,
     local: mine,
+    shipped,
   };
+}
+
+/** `resolveProject` for a caller about to install: refuses a conflict its policy does not cover. */
+export function resolveAccepted(
+  proj: PackProject,
+  packDir: string,
+  ws: Workspace,
+  base: PackSnapshot | undefined,
+  upstream: PackSnapshot,
+  overwrite: OverwritePolicy = PACK_WINS,
+): ProjectResolution {
+  const name = projectName(proj);
+  const resolution = resolveProject(proj, packDir, ws, base, upstream, overwrite);
+  const refused = resolution.files.filter(
+    ({ rel, change }) => change === 'conflict' && !overwrite.file(name, rel),
+  );
+  if (refused.length > 0)
+    throw new PackOperationError(
+      'LOCAL_CONFLICT',
+      `${refused.map(({ rel }) => `projects/${name}/${rel}`).join(', ')} changed while the pack was being installed; review again`,
+    );
+  return resolution;
+}
+
+/**
+ * Refuse content that would mean something else once installed. A project is copied out of the pack,
+ * so a link that leaves the pack's projects would point into the Farmslot checkout; and a product
+ * URL is written to project.json, the pool's clones and their Git config.
+ */
+export function assertInstallable({ pack, tree }: PackSnapshot): void {
+  const projects = pack.projects.map((proj) => `${proj.dir}/`);
+  for (const [rel, content] of tree) {
+    if (typeof content !== 'string' || !projects.some((dir) => rel.startsWith(dir))) continue;
+    const target = content.slice(SYMLINK.length);
+    const resolved = posix.join(posix.dirname(rel), target);
+    if (posix.isAbsolute(target) || !projects.some((dir) => `${resolved}/`.startsWith(dir)))
+      throw new PackOperationError(
+        'PACK_INVALID',
+        `pack ${pack.name}: link ${rel} points outside the pack's projects, and would point somewhere else once installed`,
+      );
+  }
+  for (const proj of pack.projects) {
+    const json = tree.get(`${proj.dir}/project.json`);
+    const url = Buffer.isBuffer(json) && parseLocalJson(json)?.repo_url;
+    if (typeof url === 'string' && withoutUrlCredentials(url) !== url)
+      throw new PackOperationError(
+        'SOURCE_REFUSED',
+        `pack ${pack.name}: the repo_url of ${projectName(proj)} carries a username, password or token; keep credentials in your Git credential helper or SSH agent`,
+      );
+  }
 }

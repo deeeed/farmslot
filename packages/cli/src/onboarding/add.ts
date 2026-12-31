@@ -12,7 +12,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -25,9 +24,8 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 
 import {
   listPackOwnedEntries,
@@ -48,18 +46,19 @@ import {
 } from './pack.js';
 import { AddError, PackOperationError } from './pack-error.js';
 import {
+  assertInstallable,
   FARM_DIRS,
   LEARNINGS_DIR,
   markProjectReplacing,
   type OverwritePolicy,
-  type PackSnapshot,
   type ProjectResolution,
   readInstalledBase,
   readPackSnapshot,
+  resolveAccepted,
   resolveProject,
   writeInstalledBase,
 } from './pack-files.js';
-import { withoutUrlCredentials } from './pack-source.js';
+import { assertNotSourceBound, withoutUrlCredentials } from './pack-source.js';
 import {
   installStagedPack,
   nextOrigin,
@@ -74,6 +73,17 @@ import {
   sameRepoUrl,
 } from './parallel-clone.js';
 import { platformResourceKeys, type PoolConfig, readPool } from './pool-config.js';
+import {
+  assertNoCollisions,
+  PACK_SYNC_BACKUPS,
+  readPreserved,
+  recoverInterruptedSync,
+  replaceWithLink,
+  replayInterruptedStages,
+  retirePreservedStage,
+  stageBeforeReplace,
+  writeFileAtomic,
+} from './project-recovery.js';
 import {
   childStdio,
   installSlot,
@@ -133,7 +143,7 @@ export interface ProjectAddOptions {
   lockWaitMs?: number;
 }
 
-export { AddError, childStdio };
+export { AddError, childStdio, PACK_SYNC_BACKUPS };
 
 function hookEnv(ws: Workspace): Record<string, string> {
   return {
@@ -267,8 +277,6 @@ function requiredProjectFiles(src: string): Set<string> {
   );
 }
 
-/** Where a pack sync copies the files it replaced or removed, under the farmslot clone. */
-export const PACK_SYNC_BACKUPS = '.pack-sync-backups';
 /**
  * A real project dir keeps its farm-owned dirs across a pack replace; a
  * linked or missing one is replaced as a whole, so nothing inside a link target is deleted.
@@ -282,45 +290,6 @@ function keepsFarmDirs(dest: string): boolean {
  * content (or link target) differs from what registration installs. Farm-owned dirs stay in
  * place, `.git`/`node_modules` are not compared, and `restored` files come back after the copy.
  */
-/** lstat that also reads a path under a non-directory (the pack turned a dir into a file) as absent. */
-function lstatIfPresent(file: string): ReturnType<typeof lstatSync> | undefined {
-  try {
-    return lstatSync(file, { throwIfNoEntry: false });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
-    throw error;
-  }
-}
-
-function filesPackReplaces(
-  dest: string,
-  src: string,
-  installed: (rel: string) => Buffer,
-  restored: Set<string>,
-): string[] {
-  const lost: string[] = [];
-  const walk = (rel: string): void => {
-    for (const entry of readdirSync(join(dest, rel))) {
-      if (entry === '.git' || entry === 'node_modules') continue;
-      if (!rel && FARM_DIRS.includes(entry)) continue;
-      const childRel = rel ? join(rel, entry) : entry;
-      const stat = lstatSync(join(dest, childRel));
-      if (stat.isDirectory()) {
-        walk(childRel);
-        continue;
-      }
-      if (restored.has(childRel)) continue;
-      const shipped = lstatIfPresent(join(src, childRel));
-      const same = stat.isSymbolicLink()
-        ? shipped?.isSymbolicLink() &&
-          readlinkSync(join(src, childRel)) === readlinkSync(join(dest, childRel))
-        : shipped?.isFile() && installed(childRel).equals(readFileSync(join(dest, childRel)));
-      if (!same) lost.push(childRel);
-    }
-  };
-  walk('');
-  return lost;
-}
 
 function projectPaths(proj: PackProject, packDir: string, ws: Workspace) {
   const name = projectName(proj);
@@ -374,57 +343,6 @@ export function repairRegisteredProjectLinks(
   return repaired;
 }
 
-const PRESERVED_STAGE = '-preserved';
-
-/**
- * Write `content` to a private sibling temp file, apply `mode`, then atomically rename over
- * `target` so restored files never appear with umask-default permissions or truncated bytes.
- */
-function writeFileAtomic(target: string, content: Buffer, mode: number): void {
-  const perms = mode & 0o7777;
-  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temporary, content, { flag: 'wx', mode: 0o600 });
-    chmodSync(temporary, perms);
-    renameSync(temporary, target);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-/**
- * Retire a published stage atomically out of the `*-preserved` namespace before removing its
- * files, so a crash mid-delete cannot leave a partially deleted stage eligible for replay.
- */
-function retirePreservedStage(stage: string): void {
-  if (!existsSync(stage)) return;
-  const retiring = join(dirname(stage), `.${basename(stage)}.${randomUUID()}.deleting`);
-  try {
-    renameSync(stage, retiring);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  rmSync(retiring, { recursive: true, force: true });
-}
-
-/**
- * Why writing `rel` under `root` would leave `root`: a component that is a link, or a parent that
- * is not a directory. Undefined when the write stays inside.
- */
-function pathCollision(root: string, rel: string): string | undefined {
-  const parts = rel.split(sep);
-  for (let i = 1; i <= parts.length; i++) {
-    const sub = parts.slice(0, i).join(sep);
-    const stat = lstatIfPresent(join(root, sub));
-    if (!stat) return undefined;
-    if (stat.isSymbolicLink()) return `a link at ${sub}`;
-    if (i < parts.length && !stat.isDirectory()) return `a file at ${sub}`;
-    if (i === parts.length && !stat.isFile()) return `a directory at ${sub}`;
-  }
-  return undefined;
-}
-
 /**
  * Refuse a project.json the pack ships as a link: checked on the pack copy before any stage, delete
  * or copy, and on the installed copy, which `content` then replaces instead of writing through.
@@ -433,62 +351,6 @@ function guardProjectJson(path: string, packName: string, content?: Buffer): voi
   const shipped = lstatSync(path);
   if (shipped.isSymbolicLink()) throw new AddError(`pack ${packName} ships ${path} as a link`);
   if (content) writeFileAtomic(path, content, shipped.mode);
-}
-
-/** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
-function replayInterruptedStages(
-  backups: string,
-  dest: string,
-  name: string,
-  progress: AddProgress,
-): string[] {
-  const stages = existsSync(backups)
-    ? readdirSync(backups)
-        .filter((entry) => entry.endsWith(PRESERVED_STAGE))
-        .sort()
-        .map((entry) => join(backups, entry))
-    : [];
-  if (stages.length === 0) return [];
-  const destStat = lstatIfPresent(dest);
-  if (destStat?.isSymbolicLink()) {
-    throw new AddError(
-      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is now a symlink; copy them back by hand, remove ${stages[0]}, then re-add`,
-    );
-  }
-  if (destStat && !destStat.isDirectory()) {
-    throw new AddError(
-      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is not a directory; copy them back by hand, remove ${stages[0]}, then re-add`,
-    );
-  }
-  for (const stage of stages) {
-    const files: string[] = [];
-    const walk = (rel: string): void => {
-      for (const entry of readdirSync(join(stage, rel))) {
-        const childRel = rel ? join(rel, entry) : entry;
-        if (lstatSync(join(stage, childRel)).isDirectory()) walk(childRel);
-        else files.push(childRel);
-      }
-    };
-    walk('');
-    for (const rel of files) {
-      const collision = pathCollision(dest, rel);
-      if (collision) {
-        throw new AddError(
-          `an interrupted sync left operator files of projects/${name} in ${stage}, but projects/${name} now has ${collision}; copy them back by hand, remove ${stage}, then re-add`,
-        );
-      }
-    }
-    for (const rel of files) {
-      const stagedFile = join(stage, rel);
-      const target = join(dest, rel);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileAtomic(target, readFileSync(stagedFile), statSync(stagedFile).mode);
-    }
-    progress.info(
-      `restored ${files.length} operator file(s) in projects/${name} from an interrupted sync (${stage})`,
-    );
-  }
-  return stages;
 }
 
 /** Resolution for a caller that has no installed base: the pack wins, settings and backups aside. */
@@ -520,119 +382,33 @@ function reportKeptSettings(
   }
 }
 
-/** Operator files to put back after the replace: content and mode, since secrets are 0600. */
-function readPreserved(dest: string, rels: readonly string[]) {
-  const files: Array<{ rel: string; content: Buffer; mode: number }> = [];
-  const links: Array<{ rel: string; target: string }> = [];
-  for (const rel of rels) {
-    const file = join(dest, rel);
-    if (lstatSync(file).isSymbolicLink()) links.push({ rel, target: readlinkSync(file) });
-    else files.push({ rel, content: readFileSync(file), mode: statSync(file).mode });
-  }
-  return { files, links };
-}
-
-function replaceWithLink(file: string, target: string): void {
-  rmSync(file, { force: true });
-  mkdirSync(dirname(file), { recursive: true });
-  symlinkSync(target, file);
-}
-
 /**
- * Finish what an interrupted sync left, before anything compares the project: put the operator's
- * staged files back and retire their stages.
+ * Untracked files of a pack clone that the accepted content does not have. A plan never showed
+ * them, so they are not installed. Ignored files are what an operator provisions in the clone.
  */
-export function recoverInterruptedSync(name: string, ws: Workspace, progress: AddProgress): void {
-  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name);
-  for (const stage of replayInterruptedStages(backups, join(ws.projectsDir, name), name, progress))
-    retirePreservedStage(stage);
-}
-
-/** Restoring writes through the new pack copy: a link there would send the bytes elsewhere. */
-function assertNoCollisions(
-  preserved: ReadonlyArray<{ rel: string }>,
-  src: string,
-  name: string,
-  packName: string,
-): void {
-  for (const { rel } of preserved) {
-    const collision = pathCollision(src, rel);
-    if (collision) {
-      throw new AddError(
-        `pack ${packName} now ships ${collision} where projects/${name} keeps the operator file ${rel}; move that file aside, then re-add`,
-      );
-    }
-  }
-}
-
-/**
- * Before the replace deletes the tree: copy the operator's files into a private temp dir and
- * publish it as `*-preserved` atomically, so an incomplete stage never overwrites an intact
- * original, and back up whatever else the replace would lose. Returns the published stage.
- */
-function stageBeforeReplace(
-  { name, src, dest }: { name: string; src: string; dest: string },
-  backups: string,
-  staged: ReadonlyArray<{ rel: string; content: Buffer; mode: number }>,
-  kept: Set<string>,
-  projectJson: Buffer,
-  progress: AddProgress,
-): string | undefined {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  let stagingTmp: string | undefined;
-  if (staged.length > 0) {
-    mkdirSync(backups, { recursive: true, mode: 0o700 });
-    stagingTmp = join(backups, `.${stamp}-${randomUUID()}-staging`);
-    mkdirSync(stagingTmp, { mode: 0o700 });
-  }
-  try {
-    if (stagingTmp) {
-      for (const file of staged) {
-        const to = join(stagingTmp, file.rel);
-        mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-        writeFileAtomic(to, file.content, file.mode);
-      }
-    }
-    // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
-    // not ship) is copied aside first, so a pack sync never loses it outright.
-    const lost = filesPackReplaces(
-      dest,
-      src,
-      (rel) => (rel === 'project.json' ? projectJson : readFileSync(join(src, rel))),
-      kept,
-    );
-    if (lost.length > 0) {
-      const backup = join(backups, stamp);
-      for (const rel of lost) {
-        const from = join(dest, rel);
-        const to = join(backup, rel);
-        mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-        // A link is kept as a link: copying would follow it (a dir, or nothing when it dangles).
-        if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-        else cpSync(from, to);
-      }
-      progress.info(
-        `backed up ${lost.length} file(s) the pack sync replaced or removed in projects/${name} to ${PACK_SYNC_BACKUPS}/${name}/${stamp}`,
-      );
-    }
-    if (stagingTmp) {
-      const published = join(backups, `${stamp}-${randomUUID().slice(0, 8)}${PRESERVED_STAGE}`);
-      renameSync(stagingTmp, published);
-      stagingTmp = undefined;
-      return published;
-    }
-  } finally {
-    if (stagingTmp) rmSync(stagingTmp, { recursive: true, force: true });
-  }
-  return undefined;
+function strayFiles(src: string, shipped: ReadonlySet<string>): string[] {
+  if (gitOriginUrl(src) === '') return [];
+  const listed = spawnSync(
+    'git',
+    ['-C', src, 'ls-files', '--others', '--exclude-standard', '-z'],
+    GIT_OUTPUT,
+  );
+  if (listed.status !== 0) throw new AddError(`cannot list ${src}: ${listed.stderr}`);
+  return listed.stdout.split('\0').filter((rel) => rel && !shipped.has(rel));
 }
 
 /** Copy the pack's project over `dest`, except the farm-owned directories `dest` keeps. */
 function copyPackProject(
   { name, src, dest }: { name: string; src: string; dest: string },
   keptLearnings: boolean,
+  shipped: ReadonlySet<string>,
   progress: AddProgress,
 ): void {
+  const unreviewed = new Set(strayFiles(src, shipped).map((rel) => join(src, rel)));
+  if (unreviewed.size > 0)
+    progress.info(
+      `left out ${unreviewed.size} untracked file(s) in ${src}: the pack does not ship them`,
+    );
   const packTaskRoot = join(src, ORCHESTRATOR_TASK_DIR);
   if (lstatSync(packTaskRoot, { throwIfNoEntry: false })) {
     progress.info(
@@ -650,7 +426,10 @@ function copyPackProject(
   cpSync(src, dest, {
     recursive: true,
     verbatimSymlinks: true,
-    filter: (source) => source !== packTaskRoot && !(skipPackLearnings && source === packLearnings),
+    filter: (source) =>
+      source !== packTaskRoot &&
+      !(skipPackLearnings && source === packLearnings) &&
+      !unreviewed.has(source),
   });
 }
 
@@ -672,23 +451,10 @@ export function registerProject(
   guardProjectJson(join(src, 'project.json'), packName);
   const resolution = planned ?? resolveWithoutBase(proj, packDir, ws, packName);
   reportKeptSettings(name, resolution, progress);
-  const installedJson = {
-    content: resolution.projectJson,
-    // A customized copy joins the recovery stage, so an interrupted sync still keeps it.
-    stage: resolution.customized
-      ? [
-          {
-            rel: 'project.json',
-            content: resolution.projectJson,
-            mode: statSync(join(src, 'project.json')).mode,
-          },
-        ]
-      : [],
-  };
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
   // be lost by the full-replace. Capture content + mode (secrets are 0600).
-  const { files: preserved, links: preservedLinks } = readPreserved(dest, [
+  const preserved = readPreserved(dest, [
     ...new Set([...operatorAddedFiles(dest, src), ...resolution.keep]),
   ]);
   assertNoCollisions(preserved, src, name, packName);
@@ -704,38 +470,44 @@ export function registerProject(
   let staging: string | undefined;
   let finishReplacing = () => {};
   if (keepFarmDirs) {
+    // A customized project.json joins the recovery stage, so an interrupted sync still keeps it.
+    const mode = statSync(join(src, 'project.json')).mode;
+    const projectJson = { rel: 'project.json', content: resolution.projectJson, mode };
     staging = stageBeforeReplace(
       { name, src, dest },
       backups,
-      [...preserved, ...installedJson.stage],
-      new Set(preserved.map((file) => file.rel)),
-      installedJson.content,
+      {
+        files: [...preserved.files, ...(resolution.customized ? [projectJson] : [])],
+        links: preserved.links,
+      },
+      resolution.projectJson,
       progress,
     );
-    finishReplacing = markProjectReplacing(ws, name);
+    finishReplacing = markProjectReplacing(ws, name, resolution.drop);
     for (const entry of readdirSync(dest)) {
       if (!FARM_DIRS.includes(entry)) rmSync(join(dest, entry), { recursive: true, force: true });
     }
   } else {
     rmSync(dest, { recursive: true, force: true });
   }
-  copyPackProject({ name, src, dest }, keptLearnings, progress);
+  copyPackProject({ name, src, dest }, keptLearnings, resolution.shipped, progress);
   // Restore preserved operator files on top of the fresh pack copy.
-  for (const file of preserved) {
+  for (const file of preserved.files) {
     const target = join(dest, file.rel);
     mkdirSync(dirname(target), { recursive: true });
     writeFileAtomic(target, file.content, file.mode);
   }
-  for (const { rel, target } of preservedLinks) replaceWithLink(join(dest, rel), target);
+  for (const { rel, target } of preserved.links) replaceWithLink(join(dest, rel), target);
   for (const rel of resolution.drop) rmSync(join(dest, rel), { force: true });
   const projectJsonPath = join(dest, 'project.json');
-  guardProjectJson(projectJsonPath, packName, installedJson.content);
+  guardProjectJson(projectJsonPath, packName, resolution.projectJson);
   finishReplacing();
   for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
     retirePreservedStage(stage);
   }
-  if (preserved.length > 0) {
-    progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
+  const kept = preserved.files.length + preserved.links.length;
+  if (kept > 0) {
+    progress.info(`preserved ${kept} operator file(s) in projects/${name}`);
   }
 
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
@@ -903,33 +675,6 @@ export interface AddResult {
   deferredSetup: boolean;
 }
 
-/**
- * Re-copy a pack's project dirs into the workspace (no slot work). Used by
- * `farmslot update` so content-only pack changes (hooks, fixtures, templates)
- * are applied when the hash is stamped; structural gaps (new slots/repos) are
- * caught by findMissingState on the next `project add`.
- */
-export function syncPackProjects(
-  pack: PackJson,
-  packDir: string,
-  ws: Workspace,
-  state: WorkspaceState,
-  progress: AddProgress,
-  resolutions?: ReadonlyMap<string, ProjectResolution>,
-): void {
-  for (const proj of pack.projects) {
-    registerProject(
-      proj,
-      packDir,
-      ws,
-      state,
-      pack.name,
-      progress,
-      resolutions?.get(projectName(proj)),
-    );
-  }
-}
-
 /** Read an already-registered project's metadata without re-copying the pack dir. */
 function readRegisteredProject(proj: PackProject, ws: Workspace): RegisteredProject {
   const name = projectName(proj);
@@ -1067,25 +812,18 @@ export function requireValidPack(packDir: string, poolDir: string): PackJson {
   return pack;
 }
 
-/**
- * Compare the installed projects with new content. Reads the installed base, so it runs before the
- * staged content replaces the pack checkout.
- */
-export function resolvePackProjects(
-  projects: readonly PackProject[],
-  staged: StagedPack,
+/** An unchanged pack is not copied again; only links an older release broke are repaired. */
+function verifyRegisteredProject(
+  proj: PackProject,
+  packDir: string,
   ws: Workspace,
   state: WorkspaceState,
-  upstream: PackSnapshot,
-  overwrite?: OverwritePolicy,
-): Map<string, ProjectResolution> {
-  const base = readInstalledBase(ws, upstream.pack.name, state.packs[upstream.pack.name]);
-  return new Map(
-    projects.map((proj) => [
-      projectName(proj),
-      resolveProject(proj, staged.dir, ws, base, upstream, overwrite),
-    ]),
-  );
+  packName: string,
+  progress: AddProgress,
+): RegisteredProject {
+  const repaired = repairRegisteredProjectLinks(proj, packDir, ws, state, packName);
+  if (repaired) progress.info(`restored ${repaired} relative pack link(s) in ${projectName(proj)}`);
+  return readRegisteredProject(proj, ws);
 }
 
 /** What one add installs: the selected projects with their slot counts, and the checkouts to use. */
@@ -1299,13 +1037,14 @@ async function addStagedPack(
   for (const name of mutate ? selected.projects.map(projectName) : [])
     assertProjectOwnership(name, pack.name, state, join(ws.projectsDir, name));
   assertSlotOwnership(selected, pool);
+  if (mutate) assertNotSourceBound(selected.projects.map(projectName));
 
   const upstream = readPackSnapshot(staged.dir, pack, ws);
+  assertInstallable(upstream);
   if (mutate)
     for (const proj of selected.projects) recoverInterruptedSync(projectName(proj), ws, progress);
-  const resolutions = mutate
-    ? resolvePackProjects(selected.projects, staged, ws, state, upstream, options.overwrite)
-    : new Map<string, ProjectResolution>();
+  // Read before the staged content replaces the clone, which is an older install's only base.
+  const base = readInstalledBase(ws, pack.name, state.packs[pack.name]);
   installStagedPack(staged, ws, progress.info);
   const packDir = staged.checkout;
   const claimedState = mutate ? claimProjects(selection, staged, ws, state) : state;
@@ -1319,14 +1058,12 @@ async function addStagedPack(
   const synced = new Set<string>();
   const installProject = async (proj: PackProject): Promise<void> => {
     const name = projectName(proj);
-    if (!mutate) {
-      const repaired = repairRegisteredProjectLinks(proj, packDir, ws, claimedState, pack.name);
-      if (repaired) progress.info(`restored ${repaired} relative pack link(s) in ${name}`);
-    }
-    const resolution = resolutions.get(name);
+    // Compared here, not before the loop: an earlier project's setup can take minutes, and a
+    // setting saved meanwhile must stay.
+    const resolve = () => resolveAccepted(proj, packDir, ws, base, upstream, options.overwrite);
     const registered = mutate
-      ? registerProject(proj, packDir, ws, claimedState, pack.name, progress, resolution)
-      : readRegisteredProject(proj, ws);
+      ? registerProject(proj, packDir, ws, claimedState, pack.name, progress, resolve())
+      : verifyRegisteredProject(proj, packDir, ws, claimedState, pack.name, progress);
     writeInstalledBase(ws, pack.name, upstream, [proj]);
     synced.add(name);
     // Before fixture sync, so slots receive the scaffolded files.

@@ -164,12 +164,113 @@ test('import refuses a directory nobody registered until it is claimed, and a cl
 
   const claim = await plan(farm, { kind: 'import', source: pack.url, claim: 'app-farm' });
   assert.deepEqual(claim.blockers, []);
-  // No base: a file only the farm has could be an edit or a retired pack file, so it asks.
-  assert.deepEqual(
-    claim.files.filter(({ change }) => change === 'conflict').map(({ path }) => path),
-    ['projects/app-farm/local.md'],
-  );
+  // No base: a missing file may be a deletion, and an extra one an edit, so each asks.
+  const changes = new Map(claim.files.map(({ path, change }) => [path, change]));
+  assert.equal(changes.get('projects/app-farm/local.md'), 'conflict');
+  assert.equal(changes.get('projects/app-farm/setup/cli.sh'), 'conflict');
   await applyPackOperation({ ...claim, overwriteLocal: 'all' }, farm.ws, farm.progress);
   assert.equal(projectSourceStatus(farm.ws)[0].kind, 'installed');
   assert.deepEqual(farm.pool().slots, []);
+});
+
+test('files a plan never showed are not installed, and those in the way are stashed', async (t) => {
+  const { farm, pack } = await installed(t);
+  const clone = join(farm.ws.root, 'packs', 'team-pack');
+  // Left in the clone by hand: one inside the project, one where the pack will put a file.
+  writeFiles(clone, {
+    'projects/app-farm/setup/extra.sh': 'echo mine\n',
+    'tools/notes.md': 'mine\n',
+  });
+  pack.push({ tools: 'now a file\n', 'projects/app-farm/templates/worker.md': 'v2\n' });
+  await update(farm);
+  assert.equal(existsSync(join(farm.project(), 'setup', 'extra.sh')), false);
+  assert.ok(farm.infos.some((line) => /left out 1 untracked/.test(line)));
+  assert.equal(readFileSync(join(clone, 'tools'), 'utf-8'), 'now a file\n');
+  assert.equal(git(clone, 'show', 'stash@{0}^3:tools/notes.md'), 'mine');
+});
+
+test('a directory pack that changes only a hook is an update, and an unchanged one is not', async (t) => {
+  const farm = await packFarm(t);
+  const product = farm.remote('product', { 'README.md': 'product\n' });
+  const dir = join(farm.root, 'local-pack');
+  writeFiles(dir, packFiles(product.url));
+  await projectAdd(dir, farm.ws, farm.progress, { noSetup: true });
+  assert.equal((await plan(farm, UPDATE)).upToDate, true);
+  writeFiles(dir, { 'hooks/sync.sh': 'echo v2\n' });
+  const changed = await plan(farm, UPDATE);
+  assert.equal(changed.upToDate, false);
+  assert.deepEqual(changed.files, []);
+  await applyPackOperation(changed, farm.ws, farm.progress);
+  assert.equal((await plan(farm, UPDATE)).upToDate, true);
+});
+
+test('links that leave the projects and product URLs with a token are refused', async (t) => {
+  const farm = await packFarm(t);
+  const files = packFiles('https://example.test/acme/app.git');
+  const add = (name: string) =>
+    projectAdd(join(farm.root, name), farm.ws, farm.progress, { noSetup: true });
+  writeFiles(join(farm.root, 'linked'), files);
+  const setup = join(farm.root, 'linked', 'projects/app-farm/setup/cli.sh');
+  rmSync(setup);
+  symlinkSync('../../../hooks/sync.sh', setup);
+  await assert.rejects(add('linked'), failsWith('PACK_INVALID'));
+  writeFiles(join(farm.root, 'token'), packFiles('https://u:hunter2@example.test/acme/app.git'));
+  await assert.rejects(
+    add('token'),
+    (error: unknown) => failsWith('SOURCE_REFUSED')(error) && !String(error).includes('hunter2'),
+  );
+  assert.equal(existsSync(farm.project()), false);
+
+  // A link inside the project is followed, so the review shows the script that will run.
+  rmSync(setup);
+  writeFiles(join(farm.root, 'linked'), { 'projects/app-farm/lib/real.sh': 'echo real\n' });
+  symlinkSync('../lib/real.sh', setup);
+  const shown = await plan(farm, { kind: 'import', source: join(farm.root, 'linked') });
+  const script = shown.scripts.find(({ when }) => when === 'app-farm setup');
+  assert.equal(script?.files[0].content, 'echo real\n');
+});
+
+test('a setting saved while another project installs is kept', async (t) => {
+  const farm = await packFarm(t);
+  const product = farm.remote('product', { 'README.md': 'product\n' });
+  const files = packFiles(product.url);
+  const other = { ...PROJECT_JSON, name: 'web-farm', repo_url: product.url };
+  const pack = farm.remote('team-pack', {
+    ...files,
+    'pack.json': {
+      name: 'team',
+      projects: ['app', 'web'].map((short) => ({
+        dir: `projects/${short}-farm`,
+        platform: 'cli',
+        slots: 1,
+        short,
+      })),
+    },
+    'projects/web-farm/project.json': other,
+    'projects/web-farm/setup/cli.sh': 'true\n',
+  });
+  await projectAdd(pack.url, farm.ws, farm.progress, { noSetup: true });
+  pack.push({ 'projects/web-farm/project.json': { ...other, default_branch: 'next' } });
+  const file = join(farm.project('web-farm'), 'project.json');
+  await projectAdd(
+    pack.url,
+    farm.ws,
+    {
+      ...farm.progress,
+      step: ({ label }) => {
+        // Command Center saves the second project's backlog while the first is being installed.
+        if (label === 'project app-farm registered')
+          writeFiles(farm.project('web-farm'), {
+            'project.json': {
+              ...readJson<object>(file),
+              backlog: { auto_dispatch: { enabled: true } },
+            },
+          });
+      },
+    },
+    { noSetup: true },
+  );
+  const saved = readJson(file);
+  assert.deepEqual(saved.backlog, { auto_dispatch: { enabled: true } });
+  assert.equal(saved.default_branch, 'next');
 });

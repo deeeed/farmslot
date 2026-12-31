@@ -440,7 +440,11 @@ Unit tests cover only pure logic: archive entry rules, URL and link parsing, and
 What shipped, and where it differs from the text above.
 
 - **The comparison base is a snapshot.** Each sync copies the pack content it installed to `<workspace>/packs/.installed/<pack>/`. Archives and local directories have no commit to read a base from, and a submodule pack would need several. An older install uses its clone, but only while the clone still hashes to the recorded `hash`.
-- **Settings without a base are kept.** When no base is known, `defaults`, `auto_recovery` and `backlog` in the installed copy count as the operator's. Any other difference is a conflict.
+- **Settings without a base are kept.** When no base is known, `defaults`, `auto_recovery` and `backlog` in the installed copy count as the operator's. Any other difference is a conflict, a missing file included, because it may have been deleted on purpose.
+- **Each project is compared again right before it is replaced.** An earlier project's setup or the `sync` hook can take minutes, and a setting saved meanwhile must stay.
+- **Two more refusals.** A link in a project may not leave the pack's projects, because it would point into the Farmslot checkout once installed. A product `repo_url` may not carry credentials, as the pack URL may not.
+- **Only reviewed files are installed.** Untracked files somebody left in a pack clone are not copied. Files the pack ignores still are, because operators provision secrets there.
+- **`PackCheck.error` also has `refused`,** for an older install whose URL the source rule rejects now. It is reported and never contacted.
 - **`project add` still lets the pack win a conflict, with a backup.** Settings are the exception and stay. Local edits that do not conflict now survive a re-add once a base exists. `farmslot update` holds a pack that has conflicts or active runs, prints `[HELD]` and exits 1.
 - **Submodules follow their branch tips, as before.** `state.json` records the commit of each.
 - **`project import` also takes `--overwrite-local`,** because a claim or a re-import can conflict too. `--allow-auto-update-hook` waits for PR 2. Until then the plan says that `hooks.auto_update` runs by default.
