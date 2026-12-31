@@ -8,7 +8,6 @@ import {
 } from 'react';
 
 import type {
-  InteractiveCardReceipt,
   InteractiveDispatchCard,
   NativeSessionEvent,
   VisualCardAnnotation,
@@ -46,8 +45,6 @@ export interface CardDraft {
   annotations?: readonly TrackedVisualAnnotation[];
   /** The number the last pinned annotation got. */
   lastAnnotationId?: number;
-  /** Annotations in a queued reply, kept until it is delivered; `shown` once the card showed it queued. */
-  queuedPins?: { ids: ReadonlySet<number>; shown: boolean };
   submitting?: boolean;
   error?: string;
 }
@@ -221,25 +218,5 @@ export function draftWithoutSent(draft: CardDraft, sentIds: ReadonlySet<number>)
   return {
     annotations: annotations.filter(({ localId }) => !sentIds.has(localId)),
     annotateMode: annotateMode && hasUnsentPins(draft, sentIds),
-    queuedPins: undefined,
   };
-}
-
-/**
- * What a card's receipt does to its queued pins: a delivered reply drops them, one that came back
- * undelivered leaves them to send again. A draft changes ahead of the receipt, so an older receipt
- * counts only on a card that just appeared (`fresh`), or once the queued one was shown.
- */
-export function settleQueuedPins(
-  { queuedPins, ...draft }: CardDraft,
-  phase: InteractiveCardReceipt['phase'] | undefined,
-  fresh: boolean,
-): CardDraft | undefined {
-  if (!queuedPins) return undefined;
-  if (phase === 'queued')
-    return queuedPins.shown ? undefined : { queuedPins: { ...queuedPins, shown: true } };
-  if (!fresh && !queuedPins.shown) return undefined;
-  return phase === 'submitted'
-    ? draftWithoutSent(draft, queuedPins.ids)
-    : { queuedPins: undefined };
 }

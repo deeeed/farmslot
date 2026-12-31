@@ -48,7 +48,7 @@ import {
   buildCompanionMediaArtifactUrl,
   type CompanionMediaPinScope,
 } from './companion-media-artifact-url';
-import { NativeVisualCard } from './NativeVisualCard';
+import { NativeVisualCard, type VisualSendOutcome } from './NativeVisualCard';
 import { resolveChoiceAnswers } from './resolve-choice-answers';
 import { UnansweredChoiceHint } from './UnansweredChoiceHint';
 
@@ -64,7 +64,7 @@ const FLOW_TYPES: readonly FlowType[] = [
 export type CompanionCardSubmitOutcome =
   | boolean
   | { status: 'submitted' }
-  | { status: 'queued'; commandId: string }
+  | { status: 'queued'; commandId: string; delivered?: Promise<boolean> }
   | { status: 'failed' };
 
 const PENDING_LABELS = {
@@ -194,7 +194,7 @@ export function NativeInteractiveCard({
     onDismiss?.();
   };
 
-  const emitReply = async (replyText: string, summary: string): Promise<boolean | 'queued'> => {
+  const emitReply = async (replyText: string, summary: string): Promise<VisualSendOutcome> => {
     const submitLocked =
       card.kind === 'visual'
         ? disabled || submitting || phase === 'dismissed' || phase === 'queued'
@@ -223,7 +223,7 @@ export function NativeInteractiveCard({
             : { phase: 'submitted', summary },
         );
       }
-      return queued ? 'queued' : true;
+      return queued ? { delivered: outcome.delivered } : true;
     } catch (cause) {
       updateDraft({
         submitting: false,

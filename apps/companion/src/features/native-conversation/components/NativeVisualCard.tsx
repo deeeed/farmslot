@@ -23,13 +23,15 @@ import {
   draftWithoutSent,
   hasUnsentPins,
   type PendingVisualSelection,
-  settleQueuedPins,
   type TrackedVisualAnnotation,
   useCardDraft,
   visualDraft,
 } from '../card-drafts';
 
 import { visualCardStyles as styles } from './NativeVisualCard.styles';
+
+/** A queued reply is not sent yet: `delivered` tells later whether it was. */
+export type VisualSendOutcome = boolean | { delivered?: Promise<boolean> };
 
 export interface NativeVisualCardProps {
   card: InteractiveVisualCard;
@@ -41,7 +43,7 @@ export interface NativeVisualCardProps {
   onSendAnnotations?: (
     replyText: string,
     summary: string,
-  ) => Promise<boolean | 'queued'> | boolean | 'queued';
+  ) => Promise<VisualSendOutcome> | VisualSendOutcome;
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
 }
@@ -134,13 +136,6 @@ export function NativeVisualCard({
     syncWebViews(annotateMode, annotations, pendingSelection);
   }, [annotateMode, annotations, pendingSelection]);
 
-  const freshRef = useRef(true);
-  useEffect(() => {
-    const settled = settleQueuedPins(draft, receipt?.phase, freshRef.current);
-    freshRef.current = false;
-    if (settled) updateDraft(settled);
-  }, [draft, receipt?.phase, updateDraft]);
-
   const handleToggleAnnotate = () => {
     if (!card.annotatable) return;
     const next = !annotateMode;
@@ -212,15 +207,13 @@ export function NativeVisualCard({
       annotations: snapshot,
     });
     const summary = summarizeVisualAnnotations(snapshot);
-    const ok = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
-    if (ok === false) return;
+    const sent = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
+    if (sent === false) return;
     if (seededIdentityRef.current === cardIdentity && !hasUnsentPins(readDraft(), sentIds))
       setExpanded(false);
-    updateDraft((latest) =>
-      ok === 'queued'
-        ? { queuedPins: { ids: sentIds, shown: false } }
-        : draftWithoutSent(latest, sentIds),
-    );
+    // Pins of a queued reply stay until it is delivered: it can still be cancelled or dropped.
+    if (sent === true || (await sent.delivered))
+      updateDraft((latest) => draftWithoutSent(latest, sentIds));
   };
 
   const renderAnnotationControls = (scope: 'inline' | 'modal') => {

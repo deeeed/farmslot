@@ -38,7 +38,8 @@ export interface NativeConversationParams {
 
 export type NativeCardSendOutcome =
   | { status: 'submitted' }
-  | { status: 'queued'; commandId: string }
+  /** `delivered` tells later whether this very command reached the agent. */
+  | { status: 'queued'; commandId: string; delivered?: Promise<boolean> }
   | { status: 'failed' };
 
 export type ConversationSnapshot = NonNullable<NativeConversationState['data']>;

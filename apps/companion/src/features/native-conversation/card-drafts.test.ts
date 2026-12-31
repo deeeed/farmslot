@@ -87,7 +87,13 @@ const press = (testID: string) =>
 const type = (testID: string, text: string) =>
   act(async () => element(testID).onChangeText?.(text));
 
-type Outcome = { status: 'submitted' | 'failed' } | { status: 'queued'; commandId: string };
+type Outcome =
+  | { status: 'submitted' | 'failed' }
+  | {
+      status: 'queued';
+      commandId: string;
+      delivered: Promise<boolean>;
+    };
 type Submit = (reply: string, summary: string) => Promise<Outcome>;
 
 /** One card in a transcript whose list can take its cell away and bring it back. */
@@ -121,9 +127,9 @@ async function mountCard(t: TestContext, card: InteractiveCard, submit?: Submit)
   return {
     container,
     render,
-    settle: (next: InteractiveCardReceipt | undefined, visible = true) => {
+    settle: (next: InteractiveCardReceipt) => {
       receipt = next;
-      return render(visible);
+      return render(true);
     },
     /** Scrolls the card far away, so its cell is recycled, and back. */
     recycle: async () => {
@@ -324,23 +330,28 @@ test('a visual card keeps its pins, and drops only the sent ones', async (t) => 
   assert.doesNotMatch(injected, /#a/, 'the page on screen drops the sent pin too');
 });
 
-test('queued pins stay until their reply is delivered', async (t) => {
-  const queued = { phase: 'queued', commandId: 'c', summary: 's' } as const;
-  const card = await mountCard(t, visual, async () => ({ status: 'queued', commandId: 'c' }));
+test('queued pins stay until their own reply is delivered', async (t) => {
+  let settle!: (delivered: boolean) => void;
+  const card = await mountCard(t, visual, async () => ({
+    status: 'queued',
+    commandId: 'c',
+    delivered: new Promise((resolve) => (settle = resolve)),
+  }));
   const text = () => card.container.textContent ?? '';
   await press('companion-visual-annotate-k');
   await pin('#a', 'Bigger');
-  // An older reply of this card was delivered before.
-  await card.settle({ phase: 'submitted', summary: 'older' });
   await press('companion-visual-send-inline-k');
+  // The receipt of an older reply says nothing about this one, on a new cell either.
+  await card.settle({ phase: 'submitted', summary: 'older' });
+  await card.recycle();
   assert.match(text(), /Bigger/);
-  await card.settle(queued);
-  await card.settle(undefined);
+  await act(async () => settle(false));
   assert.match(text(), /Bigger/, 'an undelivered reply gives its pins back');
 
   await press('companion-visual-send-inline-k');
-  await card.settle(queued, false);
-  await card.settle({ phase: 'submitted', summary: 's' });
+  await card.render(false);
+  await act(async () => settle(true));
+  await card.render(true);
   assert.doesNotMatch(text(), /Bigger/, 'delivered while the card was away');
 });
 

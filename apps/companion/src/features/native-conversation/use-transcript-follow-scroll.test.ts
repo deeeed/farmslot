@@ -304,6 +304,33 @@ test('a turn that folds under a reader at rest does not make them follow', () =>
   assert.equal(list.pins, 0);
 });
 
+test('a fold and an offset correction together do not make a resting reader follow', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.scroll.scrollGestures.onMomentumScrollBegin();
+  // 180px fold away below the reader while a row above grows by 10px.
+  list.scroll.onContentSizeChange(0, 830);
+  list.scroll.onScroll(scrollAt(310, 830));
+  list.scroll.scrollGestures.onMomentumScrollEnd(scrollAt(310, 830));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, false);
+  list.scroll.onContentSizeChange(0, 900);
+  assert.equal(list.pins, 0);
+});
+
+test('a reader who reaches the end before its new height is known here follows again', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.onScroll(scrollAt(200));
+  list.scroll.onScroll(scrollAt(300));
+  list.scroll.onScroll(scrollAt(400, 900));
+  list.scroll.onContentSizeChange(0, 900);
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(400, 900));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, true);
+});
+
 test('the end iOS reports for a scroll the list made is not the reader', () => {
   const list = mountAtEnd('ios');
   scrollUp(list);

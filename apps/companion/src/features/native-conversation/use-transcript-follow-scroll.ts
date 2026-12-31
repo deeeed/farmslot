@@ -149,6 +149,39 @@ function useViewport() {
   return { viewport, distanceFromEnd };
 }
 
+/** Two scroll events of one movement come at most this far apart. */
+const MOTION_MS = 100;
+
+/**
+ * Whether the reader brought the list back to its end. The list also moves on its own as rows above
+ * are measured, and a folding turn brings the end up to a reader who rests. So a movement counts
+ * when it reaches the end at an unchanged content height, or carries on one already going there.
+ * It keeps counting while they stay there: the height known here can lag behind the scroll's.
+ */
+function useReturnToEnd() {
+  const last = useRef({ offset: 0, content: 0, headedAt: 0 });
+  const returned = useRef(false);
+  return useCallback((event: ScrollEvent, byReader: boolean) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const before = last.current;
+    const awayFrom = (offset: number) =>
+      nativeAwayFromEnd(contentSize.height - offset - layoutMeasurement.height);
+    const now = Date.now();
+    const toward = byReader && contentOffset.y > before.offset;
+    const steady = contentSize.height === before.content;
+    const going = now - before.headedAt < MOTION_MS;
+    const arrived = awayFrom(before.offset) ? steady || going : steady && going;
+    if (awayFrom(contentOffset.y)) returned.current = false;
+    else if (toward && arrived) returned.current = true;
+    last.current = {
+      offset: contentOffset.y,
+      content: contentSize.height,
+      headedAt: toward && (steady || going) ? now : 0,
+    };
+    return byReader && returned.current;
+  }, []);
+}
+
 /** Scrolling to the end, and whether that scroll is still on its way. */
 function useScrollToLatest(
   listRef: RefObject<FlashListRef<NativeTranscriptItem> | null>,
@@ -192,6 +225,7 @@ export function useTranscriptFollowScroll(params: {
   const { viewport, distanceFromEnd } = useViewport();
   const layoutHeight = useRef(0);
   const { disclosedRef, disclose } = useDisclosed();
+  const returnedToEnd = useReturnToEnd();
   const { autoScrolling, scrollToLatest } = useScrollToLatest(listRef, viewport);
   const reportRef = useRef(params.reportFollow);
   reportRef.current = params.reportFollow;
@@ -205,8 +239,8 @@ export function useTranscriptFollowScroll(params: {
 
   const onScroll = useCallback(
     (event: ScrollEvent, byReader: boolean) => {
-      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-      const towardEnd = contentOffset.y > viewport.current.offset;
+      const { contentOffset, layoutMeasurement } = event.nativeEvent;
+      const returned = returnedToEnd(event, byReader);
       // Content height comes only from onContentSizeChange; Android can deliver older scroll sizes late.
       viewport.current = {
         ...viewport.current,
@@ -219,15 +253,11 @@ export function useTranscriptFollowScroll(params: {
         reportFollow(followRef.current);
         return;
       }
-      // The list also moves on its own as rows above are measured, and a folding turn brings its end
-      // up to a reader who rests. Only a reader who moves to the end, on both known heights, follows.
-      const returned =
-        byReader && towardEnd && !nativeAwayFromEnd(distanceFromEnd(contentSize.height));
       if (nativeAwayFromEnd(distance) || returned)
         changeFollow((current) => nativeFollowScrolled(current, distance));
       reportFollow(followRef.current);
     },
-    [changeFollow, distanceFromEnd, reportFollow],
+    [changeFollow, distanceFromEnd, reportFollow, returnedToEnd],
   );
   const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(
     viewport,
