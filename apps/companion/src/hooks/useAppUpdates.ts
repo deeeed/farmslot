@@ -12,6 +12,7 @@ import {
   shouldSkipAutoReloadForAttempt,
   type UpdateRestartAttempt,
 } from '../store/app-updates-model';
+import type { OtaCheckOutcome } from '../store/companion-update-check-model';
 
 export type { AppUpdateStatus };
 
@@ -37,7 +38,7 @@ export interface AppUpdatesState {
   lastError: string | null;
   checkedUpToDate: boolean;
   bannerVisible: boolean;
-  checkUpdates: (options?: CheckUpdatesOptions) => Promise<void>;
+  checkUpdates: (options?: CheckUpdatesOptions) => Promise<OtaCheckOutcome>;
   reloadDownloadedUpdate: () => Promise<void>;
   dismissBanner: () => void;
   resetDismissal: () => void;
@@ -224,14 +225,14 @@ export function useAppUpdates(): AppUpdatesState {
   }, [downloadedUpdateId, restartWithUpdate, updatesState.downloadedUpdate]);
 
   const checkUpdates = useCallback(
-    async (options: CheckUpdatesOptions = {}) => {
+    async (options: CheckUpdatesOptions = {}): Promise<OtaCheckOutcome> => {
       const store = useAppUpdatesStore.getState();
       if (!updatesEnabled) {
         store.setManualStatus('disabled');
         if (!options.silent) {
           store.setMessage('OTA updates are disabled for this runtime.');
         }
-        return;
+        return 'disabled';
       }
       if (
         store.inFlightCheck ||
@@ -239,7 +240,7 @@ export function useAppUpdates(): AppUpdatesState {
         status === 'downloading' ||
         status === 'restarting'
       ) {
-        return;
+        return 'busy';
       }
 
       const hasDownloadedUpdate = Boolean(
@@ -248,7 +249,7 @@ export function useAppUpdates(): AppUpdatesState {
         store.manualStatus === 'downloaded',
       );
       if (options.silent && hasDownloadedUpdate) {
-        return;
+        return 'ready';
       }
 
       // Record check start timestamp so periodic 15-minute polls stay on cadence
@@ -279,7 +280,7 @@ export function useAppUpdates(): AppUpdatesState {
               nextStore.setMessage(`Already up to date on ${Updates.channel ?? 'this channel'}.`);
             }
           }
-          return;
+          return hasDownloadedUpdate ? 'ready' : 'up-to-date';
         }
 
         nextStore.setStatusAndMessage('downloading', 'Downloading OTA update…');
@@ -330,7 +331,7 @@ export function useAppUpdates(): AppUpdatesState {
           if (shouldAutoReload) {
             await restartWithUpdate(summary.updateId ?? undefined);
           }
-          return;
+          return 'ready';
         }
 
         const idleStore = useAppUpdatesStore.getState();
@@ -343,6 +344,7 @@ export function useAppUpdates(): AppUpdatesState {
           idleStore.setCheckedUpToDate(false);
           idleStore.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
         }
+        return hasDownloadedUpdate ? 'ready' : 'up-to-date';
       } catch (error) {
         console.warn('[app-updates] OTA update check failed:', error);
         const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
@@ -357,6 +359,7 @@ export function useAppUpdates(): AppUpdatesState {
           errorStore.setCheckedUpToDate(false);
           errorStore.setStatusAndMessage('error', errorDetail);
         }
+        return hasDownloadedUpdate ? 'ready' : 'error';
       } finally {
         useAppUpdatesStore.getState().setInFlightCheck(false);
       }

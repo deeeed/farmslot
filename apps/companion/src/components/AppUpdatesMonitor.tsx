@@ -29,7 +29,7 @@ export interface AttachAppUpdatesPollingOptions {
   getStatus: () => AppUpdateStatus;
   getLastCheckedAt: () => number | null;
   isCheckInFlight: () => boolean;
-  checkUpdates: (options?: CheckUpdatesOptions) => Promise<void>;
+  checkUpdates: (options?: CheckUpdatesOptions) => Promise<unknown>;
   resetDismissal: () => void;
   now?: () => number;
   foregroundMinIntervalMs?: number;

@@ -4,8 +4,14 @@ import { useCallback } from 'react';
 import { Linking, Platform } from 'react-native';
 
 import { getCompanionEnvironment } from '../lib/app-environment';
-import { toast } from '../lib/feedback';
+import { dismissToast, showToast, toast } from '../lib/feedback';
 import { availableNativeUpdate, nativeStoreUrl } from '../lib/native-update-check';
+import {
+  createCompanionUpdateCheckStore,
+  displayedUpdateStatus,
+  settleUpdateCheck,
+  updateCheckToast,
+} from '../store/companion-update-check-model';
 import {
   createNativeUpdateStore,
   type NativeUpdateCheckStatus,
@@ -14,6 +20,7 @@ import {
 import { useAppUpdates } from './useAppUpdates';
 
 const useNativeUpdateStore = createNativeUpdateStore({ storage: AsyncStorage });
+const useCompanionUpdateCheckStore = createCompanionUpdateCheckStore();
 
 export interface NativeUpdateState {
   /** Only the production app has a store listing; other variants never check. */
@@ -63,18 +70,61 @@ export function useNativeUpdate(): NativeUpdateState {
   };
 }
 
+/** The last Check Now answer, replaced when the next check starts. */
+let checkToastId: number | null = null;
+
 /** OTA and store updates together, for the places in Settings that check and report both. */
 export function useCompanionUpdates() {
   const ota = useAppUpdates();
   const native = useNativeUpdate();
+  const running = useCompanionUpdateCheckStore((s) => s.running);
+  const settledAt = useCompanionUpdateCheckStore((s) => s.settledAt);
+  const result = useCompanionUpdateCheckStore((s) => s.result);
+  const { checkUpdates } = ota;
+  const { supported, installedVersion, refresh } = native;
+
+  const checking = running || ota.status === 'checking' || native.status === 'checking';
+
+  const checkNow = useCallback(async () => {
+    if (useCompanionUpdateCheckStore.getState().running) return;
+    if (checkToastId !== null) dismissToast(checkToastId);
+    const storeVersion = () =>
+      supported
+        ? availableNativeUpdate(installedVersion, useNativeUpdateStore.getState().latestVersion)
+        : null;
+    const settled = await useCompanionUpdateCheckStore.getState().run(async () => {
+      const [otaOutcome] = await Promise.all([
+        checkUpdates({ silent: false }),
+        supported ? refresh({ force: true }) : undefined,
+      ]);
+      return settleUpdateCheck({
+        ota: otaOutcome,
+        storeVersion: storeVersion(),
+        storeFailed: supported && useNativeUpdateStore.getState().status === 'failed',
+      });
+    });
+    if (!settled) return;
+    checkToastId = showToast(
+      updateCheckToast(settled, { installed: installedVersion, store: storeVersion() }),
+    );
+  }, [checkUpdates, installedVersion, refresh, supported]);
+
   return {
     ota,
     native,
-    // An OTA check alone cannot call the app up to date while the store has a newer build.
-    checkedUpToDate: ota.checkedUpToDate && native.availableVersion === null,
-    checkNow: () => {
-      void ota.checkUpdates({ silent: false });
-      if (native.supported) void native.refresh({ force: true });
-    },
+    checking,
+    status: displayedUpdateStatus(ota.status, checking),
+    canCheck:
+      !checking &&
+      ota.status !== 'downloading' &&
+      ota.status !== 'restarting' &&
+      (ota.status !== 'disabled' || supported),
+    lastCheckedAt: Math.max(ota.lastCheckedAt ?? 0, settledAt ?? 0) || null,
+    result,
+    // An OTA check alone cannot call the app up to date while the store has a newer build, or
+    // while nobody could ask the store.
+    checkedUpToDate:
+      ota.checkedUpToDate && native.availableVersion === null && native.status !== 'failed',
+    checkNow,
   };
 }
