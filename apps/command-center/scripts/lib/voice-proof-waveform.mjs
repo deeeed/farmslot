@@ -184,8 +184,21 @@ export async function waveform({ page, drive, hear }) {
   await idle(page, 3, 'leaving the chat');
   await page.evaluate(`void (location.hash=${JSON.stringify(hash)})`);
   await drive.reach((s) => s.clips, 'the kept recording', 30_000);
-  await drive.click(ID('voice-clip-discard'));
-  await drive.reach((s) => !s.clips, 'a discarded clip');
+  const discard = async () => {
+    await drive.click(ID('voice-clip-discard'));
+    await drive.reach((s) => !s.clips, 'a discarded clip');
+  };
+  await discard();
+
+  // The microphone goes away. Chrome's fake one cannot be unplugged, so its track is ended: the
+  // recorder then stops by itself, as it does for a lost device.
+  await record(drive);
+  await until(() => look(page), 'the waveform');
+  await delay(600);
+  await page.evaluate('window.tracks.at(-1).stop()');
+  await drive.reach((s) => !s.bar && s.clips, 'the recording that lost its microphone');
+  await idle(page, 4, 'the lost microphone');
+  await discard();
   hear(0.5);
   return { wide, narrow, light, dark, notice, silentAfterMs, motionless: lengths.size };
 }
@@ -194,7 +207,7 @@ export async function waveform({ page, drive, hear }) {
  * A newer build has replaced this page's files: the waveform cannot load, and the reload that
  * otherwise follows would lose the recording. Needs a page that has not recorded yet.
  */
-export async function staleBuild({ page, drive }) {
+export async function staleBuild({ page, drive, spoken }) {
   const asked = [];
   const stop = page.session.on('Fetch.requestPaused', ({ requestId, request }) => {
     asked.push(new URL(request.url).pathname);
@@ -212,13 +225,14 @@ export async function staleBuild({ page, drive }) {
   });
   await page.evaluate('window.recordedHere=true');
   await record(drive);
+  const before = (await drive.state()).draft;
   await until(() => asked.some((url) => url.includes('voice-waveform')), 'the missing file');
   await delay(1_000);
   assert.equal(await page.evaluate('window.recordedHere'), true, 'the page was not reloaded');
   assert.equal(await look(page), null, 'no waveform');
   await drive.shot('21-no-waveform');
   await drive.click(STOP);
-  await drive.reach((s) => !s.bar && !s.clips && !s.recording, 'the transcript');
+  await drive.reach((s) => s.draft === `${before} ${spoken}`.trim() && !s.clips, 'the transcript');
   await page.session.call('Fetch.disable');
   stop();
   return asked;

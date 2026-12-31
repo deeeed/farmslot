@@ -61,8 +61,5 @@ export function createStaleChunkReloadHandler({
 /** Wires the handler to Vite's `vite:preloadError` for the loaded build. */
 export function installStaleChunkReload(): void {
   const handler = createStaleChunkReloadHandler({ currentAsset: getCurrentLoadedEntryAsset() });
-  if (!handler) return;
-  window.addEventListener('vite:preloadError', (failure) => {
-    void handler(failure);
-  });
+  if (handler) window.addEventListener('vite:preloadError', handler);
 }

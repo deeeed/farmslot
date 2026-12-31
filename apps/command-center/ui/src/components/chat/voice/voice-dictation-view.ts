@@ -12,6 +12,7 @@ import type {
   VoiceDictationTarget,
 } from '../voice-dictation-controller.js';
 
+import { loadVoiceWaveform } from './load-voice-waveform.js';
 import { openMicrophoneSettings } from './microphone-problem.js';
 import { selectVoiceEngine, VOICE_ENGINE_LABELS, type VoiceEngine } from './voice-engine.js';
 
@@ -43,6 +44,8 @@ export class VoiceDictationTimerElement extends LitElement {
     super.connectedCallback();
     this.syncElapsed();
     this.timer = setInterval(() => this.syncElapsed(), 250);
+    // This element comes with every recording, and with nothing else.
+    void loadVoiceWaveform();
   }
 
   override disconnectedCallback(): void {

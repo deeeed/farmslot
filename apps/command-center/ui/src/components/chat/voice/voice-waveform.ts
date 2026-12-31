@@ -1,5 +1,5 @@
 // What the microphone hears while it records, as bars that move left. Loaded with the first
-// recording, by native-session-view-voice-effects.ts.
+// recording, by load-voice-waveform.ts.
 import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 
@@ -14,9 +14,9 @@ const BAR_WIDTH = 3;
 const BAR_PITCH = 4;
 const BASELINE_HEIGHT = 2;
 
-/** From 0 to 1, on the square-root scale the Companion draws speech with. */
+/** From 0 to 1, on the square-root scale the Companion draws speech with. Silence is 0. */
 export const speechLevel = (peak: number): number =>
-  Math.sqrt(Math.min(1, Math.max(0, peak / SPEECH_PEAK)));
+  peak < FLAT_PEAK ? 0 : Math.sqrt(Math.min(1, peak / SPEECH_PEAK));
 
 const STYLES = html`<style>
   voice-waveform canvas {
@@ -103,8 +103,7 @@ export class VoiceWaveform extends LitElement {
     const moved = Math.min(1, (performance.now() - this.sampledAt) / SAMPLE_MS) * BAR_PITCH;
     const newest = this.peaks.length - 1;
     this.peaks.forEach((peak, index) => {
-      if (peak < FLAT_PEAK) return;
-      const bar = Math.max(BASELINE_HEIGHT, speechLevel(peak) * height);
+      const bar = speechLevel(peak) * height;
       const x = width - moved - (newest - index) * BAR_PITCH;
       context.fillRect(x, (height - bar) / 2, BAR_WIDTH, bar);
     });

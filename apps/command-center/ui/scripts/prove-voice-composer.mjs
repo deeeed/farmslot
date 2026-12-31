@@ -409,7 +409,7 @@ async function prove({ create, page, drive }) {
       browserContextId: targetInfo.browserContextId,
     });
   const chat = `#native?sessionId=${session.id}&executionNodeId=${session.executionNodeId}`;
-  const context = { page, drive, grant, chat, hear };
+  const context = { page, drive, grant, chat, hear, spoken: SPOKEN };
   const results = {};
   try {
     await page.session.call('Page.enable');
