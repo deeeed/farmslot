@@ -95,7 +95,8 @@ export type RuntimeCapabilityProviderActionRef =
   | {
       kind: 'slot-action';
       actionId: string;
-    };
+    }
+  | import('./computer-use.js').RuntimeCapabilityNodeToolRef;
 
 export interface RuntimeCapabilityProviderActions {
   acquire: RuntimeCapabilityProviderActionRef;

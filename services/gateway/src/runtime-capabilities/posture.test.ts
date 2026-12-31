@@ -127,7 +127,11 @@ async function harness(t: TestContext, options: HarnessOptions) {
     }),
     runAction: async (slotId, action, parameters, declaredParameters) => {
       const name =
-        action.kind === 'slot-action' ? action.actionId : `${action.resourceId}.${action.action}`;
+        action.kind === 'resource'
+          ? `${action.resourceId}.${action.action}`
+          : action.kind === 'slot-action'
+            ? action.actionId
+            : action.kind;
       actions.push(name);
       actionCalls.push({ action: name, parameters });
       return options.runAction?.(slotId, action, parameters, declaredParameters) ?? { ok: true };

@@ -210,6 +210,7 @@ const NODE_CHECKS = [
   'native-host-skew:',
   'gateway-native-host:',
   'capture-stream:',
+  'computer-use:',
   'worker-cli:',
   'slotless:',
 ];

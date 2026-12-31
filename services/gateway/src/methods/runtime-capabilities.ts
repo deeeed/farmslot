@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { computerUseUnavailable } from '../computer-use/health.js';
 import {
   loadProjectVars,
   loadSlotVars,
@@ -91,7 +92,7 @@ function runtimeCapabilityStorePath(): string {
 
 function actionCommand(
   projectJson: Awaited<ReturnType<typeof loadProjectVars>>['projectJson'],
-  ref: RuntimeCapabilityProviderActionRef,
+  ref: Exclude<RuntimeCapabilityProviderActionRef, { kind: 'node-tool' }>,
 ): string | undefined {
   if (ref.kind === 'resource') {
     const resource = projectJson.resources?.[ref.resourceId];
@@ -216,11 +217,16 @@ async function catalogForSlot(slotId: string): Promise<RuntimeCapabilityCatalogC
   const { slot } = await resolveSlot(slotId);
   const configured = normalizeRawRuntimeCapabilities(projectVars.projectJson.runtime_capabilities);
   const providers = configured?.providers ?? {};
+  const nodeToolUnavailable = await computerUseUnavailable(slotVars.machine, providers);
   const capabilities: RuntimeCapabilityCatalogEntry[] = Object.entries(providers)
     .map(([id, provider]) => {
       const digest = runtimeCapabilityProviderDigest(provider);
       let unavailableReason: string | undefined;
       for (const ref of Object.values(provider.actions)) {
+        if (ref.kind === 'node-tool') {
+          unavailableReason = nodeToolUnavailable;
+          continue;
+        }
         if (ref.kind === 'resource') {
           if (!Object.prototype.hasOwnProperty.call(slot.resources ?? {}, ref.resourceId)) {
             unavailableReason = `Slot '${slotId}' does not configure resource '${ref.resourceId}'`;

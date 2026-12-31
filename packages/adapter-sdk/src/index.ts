@@ -21,6 +21,7 @@ export {
   type TrustedMutationAuthorizeContext,
   type TrustedMutationLoadInput,
 } from './engine.js';
+export { createMacosAppAdapter, type MacosAppAdapterConfig } from './macos-app.js';
 export {
   createRuntimeCapabilityRecordingAdmission,
   type RecordingAdmissionAuthority,

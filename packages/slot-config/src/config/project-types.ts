@@ -260,6 +260,8 @@ export interface RawProjectJson {
   };
   prepare?: RawProjectPrepareConfig;
   runtime_capabilities?: RawRuntimeCapabilitiesConfig;
+  /** ADR-090 profiles; parsed by `parseProjectComputerUse`. */
+  computer_use?: Record<string, object>;
   recipe_timeout?: number;
   // Project-level safety-tier policy (ADR-023 §3). Applied at run create time
   // when neither the dispatch params nor a parent run supplies an explicit

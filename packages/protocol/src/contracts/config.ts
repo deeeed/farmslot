@@ -67,6 +67,8 @@ export interface PoolConfig {
   registration?: PoolRegistration;
   /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */
   dispatch?: MachineDispatchPolicy;
+  /** What runs may do with this Mac's screen (ADR-090); absent is `off`. */
+  computerUse?: { policy: import('./computer-use.js').ComputerUsePolicy };
   slots: Array<{
     id: string;
     enabled: boolean;
@@ -531,6 +533,8 @@ export interface ProjectConfig {
   };
   /** Project-owned resources that may be leased after core prepare. */
   runtimeCapabilities?: ProjectRuntimeCapabilitiesConfig;
+  /** Apps and tools a recipe may drive on a Mac, by profile id (ADR-090). */
+  computerUse?: import('./computer-use.js').ProjectComputerUseConfig;
   /** Project-owned non-LLM commands addressable by scripted.commandRef. */
   scripted?: ProjectScriptedConfig;
   /** When true, UI may offer slow playback and gateway appends --slow to recipe_run. */

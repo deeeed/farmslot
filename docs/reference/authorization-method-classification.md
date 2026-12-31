@@ -57,6 +57,9 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `chat.sessionPin`                       | admin                |                                                                                    |
 | `chat.sessions`                         | admin                |                                                                                    |
 | `chat.sessionsBulkDelete`               | admin                |                                                                                    |
+| `computerUse.approve`                   | admin                |                                                                                    |
+| `computerUse.install`                   | admin                |                                                                                    |
+| `computerUse.revoke`                    | admin                |                                                                                    |
 | `config.externalFiles.get`              | admin                |                                                                                    |
 | `config.externalFiles.set`              | admin                |                                                                                    |
 | `config.githubAccounts`                 | admin                |                                                                                    |

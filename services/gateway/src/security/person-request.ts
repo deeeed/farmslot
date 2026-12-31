@@ -68,6 +68,7 @@ export function assertPasswordTransport(runtime: GatewayAuthRuntime, isProtected
 export function personAuthority(
   runtime: GatewayAuthRuntime,
   session: GatewayAuthSession,
+  purpose = 'manage signed-in devices',
 ): PersonSessionAuthority {
   const resolved = runtime.resolver.resolveSessionPrincipal(session);
   const reference = session.authentication;
@@ -77,10 +78,7 @@ export function personAuthority(
       'Your device sign-in has ended. Sign in again.',
     );
   if (resolved.principal.subject.type !== 'person' || reference?.kind !== 'person-session')
-    throw new GatewayMethodError(
-      'AUTH_PERSON_REQUIRED',
-      'Sign in as a person to manage signed-in devices.',
-    );
+    throw new GatewayMethodError('AUTH_PERSON_REQUIRED', `Sign in as a person to ${purpose}.`);
   return {
     principalId: resolved.principal.id,
     principalGeneration: resolved.principal.generation ?? 0,

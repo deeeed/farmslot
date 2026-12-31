@@ -181,8 +181,10 @@ export function resolveNodeSupportPaths(
   // Backward compatibility: existing projects may not declare node_support yet.
   // Prepare materializes the union so hooks keep working, while validation can
   // flag undeclared refs once a project opts into explicit paths.
+  // The gateway asks the node to run the driver installer; no hook of the project names it.
+  const toolPaths = projectJson.computer_use ? ['scripts/computer-use'] : [];
   return {
-    paths: [...new Set([...declaredPaths, ...inferredHookPaths])].sort(),
+    paths: [...new Set([...declaredPaths, ...inferredHookPaths, ...toolPaths])].sort(),
     declaredPaths,
     inferredHookPaths,
     undeclaredHookPaths,

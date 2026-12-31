@@ -1,5 +1,6 @@
 import type { RuntimeCapabilityProviderActionRef } from '@farmslot/protocol';
 
+import { runNodeToolAction } from '../computer-use/provider-action.js';
 import { executeResourceControl, probeResourceStatus } from '../fleet/resource-manager.js';
 import {
   deviceIdentityOnly,
@@ -35,6 +36,7 @@ export async function runProviderAction(
   declaredParameters: readonly string[],
   ownerRunId?: string,
 ): Promise<RuntimeCapabilityActionResult> {
+  if (ref.kind === 'node-tool') return runNodeToolAction(slotId, ref, ownerRunId);
   const target = deviceTargetExtraVars(parameters, declaredParameters);
   if (!target.ok) return { ok: false, detail: target.reason };
   const extraVars = target.value;

@@ -90,6 +90,7 @@ import { validateRecipeCliInput } from '@farmslot/recipe-runner/cli/support';
 import { JsonArtifactWriter } from '@farmslot/recipe-runner/writers';
 import { dataTestId, type UiScreenshotCapture } from '@farmslot/recipe-runner/runtime/cdp';
 import { createReactNativeBridgeUiTransport } from '@farmslot/recipe-runner/runtime/react-native-bridge';
+import { createComputerUseTransport } from '@farmslot/recipe-runner/runtime/computer-use';
 import { FARMSLOT_SKILL_NAMES } from '@farmslot/skills';
 import type { ProjectRuntime, ActionCatalog } from '@farmslot/adapter-sdk';
 // @ts-expect-error The former runtime contract export is removed.
@@ -136,6 +137,7 @@ void validateRecipeCliInput;
 void JsonArtifactWriter;
 void dataTestId;
 void createReactNativeBridgeUiTransport;
+void createComputerUseTransport;
 void FARMSLOT_SKILL_NAMES;
 `,
     );

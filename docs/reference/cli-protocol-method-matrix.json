@@ -203,6 +203,18 @@
       "surface": "na",
       "note": "Command Center chat surface (web UI)."
     },
+    "computerUse.approve": {
+      "surface": "na",
+      "note": "A person allows one run on an attended Mac in Command Center; a command line could not tell a person from a worker."
+    },
+    "computerUse.install": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center computer-use panel."
+    },
+    "computerUse.revoke": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center computer-use panel."
+    },
     "config.externalFiles.get": {
       "surface": "rpc-only",
       "note": "Read the gateway's external file preview folders as an admin."
