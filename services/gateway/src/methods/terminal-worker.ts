@@ -26,7 +26,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { poolFileName, resolveMachinePoolConfig } from '../fleet/machine-pool.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
-import { nodeLinkDisabled, nodeLinkOffline } from '../fleet/node-transport-errors.js';
+import { nodeLinkOffline } from '../fleet/node-transport-errors.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import {
   getLinkedPtyTarget,
@@ -70,6 +70,11 @@ import {
 
 import { terminalDataPayload } from './terminal-frame.js';
 import { isLinkedPtyAuthorityCurrent, linkedPtyMatchesTarget } from './terminal-linked.js';
+import {
+  requireTerminalTransport,
+  terminalLinkDisabled,
+  usableTerminalKey,
+} from './terminal-transport.js';
 import { assertTmuxWorkerControlAllowed } from './tmux-workers.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
@@ -165,18 +170,11 @@ async function resolveWorkerPool(worker: TmuxWorkerRef): Promise<PoolConfig> {
   return pool;
 }
 
-/** Whether the gateway may run tmux itself for this worker. */
-async function isLocalWorker(worker: TmuxWorkerRef): Promise<boolean> {
-  if (usesNodeLink(worker.nodeId)) return false;
-  const pool = await resolveWorkerPool(worker);
-  return isLocal(pool.host, pool.machine);
-}
-
 async function resolveWorkerPtyOptions(worker: TmuxWorkerRef): Promise<PtyAttachOptions> {
   const pool = await resolveWorkerPool(worker);
   if (usesNodeLink(worker.nodeId)) return buildLinkedWorkerPtyOptions(worker, pool);
   if (isLocal(pool.host, pool.machine)) return {};
-  throw nodeLinkDisabled(pool.machine);
+  throw terminalLinkDisabled(pool.machine);
 }
 
 export async function terminalWorkerSubscribe(
@@ -239,8 +237,7 @@ async function workerInputLanding(
   attachedReady: boolean,
 ): Promise<InputLanding> {
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
-    // Throws for a remote worker whose link was turned off while its PTY was open.
-    await resolveWorkerPtyOptions(worker);
+    usableTerminalKey(key);
     const scrollScope = `worker:${key}`;
     // The worker pane keeps its own record of typed input.
     return {
@@ -341,13 +338,17 @@ export async function terminalWorkerScroll(
   return runScrollInOrder(scrollScope, async () => {
     await assertTmuxWorkerControlAllowed(params.worker);
     const { nodeId } = params.worker;
+    const linked = usesNodeLink(nodeId);
+    const pool = linked ? undefined : await resolveWorkerPool(params.worker);
+    const local = pool !== undefined && isLocal(pool.host, pool.machine);
+    requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;
     if (getNode(nodeId)) {
       try {
         outcome = await scrollWorkerTerminal(params.worker, direction, lines);
       } catch (error) {
         if (!isUnknownNodeMethodError(error)) throw error;
-        if (!(await isLocalWorker(params.worker))) {
+        if (!local) {
           throw new GatewayMethodError(
             'UNSUPPORTED_OPERATION',
             `Node ${nodeId} does not support native tmux.scroll`,
@@ -355,7 +356,7 @@ export async function terminalWorkerScroll(
         }
         outcome = await execLocalWorkerScroll(params.worker, direction, lines);
       }
-    } else if (await isLocalWorker(params.worker)) {
+    } else if (local) {
       outcome = await execLocalWorkerScroll(params.worker, direction, lines);
     } else {
       throw nodeLinkOffline(nodeId, false, { admitted: false });

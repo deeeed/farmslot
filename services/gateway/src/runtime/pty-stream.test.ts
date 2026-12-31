@@ -16,7 +16,8 @@ writeFileSync(
   `#!${process.execPath}
 const fs = require('node:fs');
 // Any tmux before 3.2 refuses \`-T\`; this one takes it.
-if (process.argv.slice(2).join(' ') === '-T sync -V') process.exit(0);
+if (process.argv.slice(2).join(' ') === '-T sync -V')
+  process.exit(process.env.TERMINAL_ATTACH_OLD_TMUX ? 1 : 0);
 const state = JSON.parse(fs.readFileSync(process.env.TERMINAL_ATTACH_STATE, 'utf8'));
 let commands = [[]];
 for (const arg of process.argv.slice(4)) {
@@ -118,6 +119,19 @@ test('a reviewer PTY selects its window and exact pane before attaching', (t) =>
   });
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stdout.trim(), 'reviewer:1');
+});
+
+test('a tmux before 3.2 is attached without client features', async (t) => {
+  t.after(() => exits.splice(0).forEach((exit) => exit()));
+  process.env.TERMINAL_ATTACH_OLD_TMUX = '1';
+  t.after(() => delete process.env.TERMINAL_ATTACH_OLD_TMUX);
+  // The answer is kept for the life of the module, so ask a new one.
+  const fresh: typeof import('./pty-stream.js') = await import(String('./pty-stream.js?old-tmux'));
+  await fresh.subscribePty('slot:old', 'old-session', () => undefined);
+  assert.deepEqual(spawned, {
+    command: selector,
+    args: ['attach-session', '-t', 'old-session'],
+  });
 });
 
 test('a detached worker PTY is replaced within the linger window', async (t) => {

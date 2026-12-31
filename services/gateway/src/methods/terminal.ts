@@ -37,7 +37,6 @@ import {
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { getSlotLocality } from '../fleet/node-rpc.js';
-import { nodeLinkDisabled } from '../fleet/node-transport-errors.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { getRun } from '../runs/store.js';
 import {
@@ -98,6 +97,7 @@ import {
   resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
+import { requireTerminalTransport, usableTerminalKey } from './terminal-transport.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 type HasPtyFn = (key: string) => boolean;
@@ -333,11 +333,6 @@ export async function resolveAgentOrBareTarget(
   }
 }
 
-/** A remote terminal opens over its node link or not at all. */
-function assertTerminalReachable(machine: string, local: boolean): void {
-  if (!local && !usesNodeLink(machine)) throw nodeLinkDisabled(machine);
-}
-
 export async function terminalSubscribe(
   params: TerminalSubscribeParams,
   emit: EventEmitter,
@@ -352,7 +347,7 @@ export async function terminalSubscribe(
   if (isWorkspaceTerminal(params)) {
     const { run, key, session, local } = await resolveWorkspaceTerminal(params);
     const machine = run.reviewWorkspace!.machine;
-    assertTerminalReachable(machine, local);
+    const linked = requireTerminalTransport(machine, local);
     await workspaceTerminalOperation(run, 'ensure');
     const identity = terminalEventIdentity({ slotId: '', runId: run.id });
     const payload = terminalDataPayload(identity);
@@ -363,7 +358,7 @@ export async function terminalSubscribe(
       ptyHandler,
       params.cols,
       params.rows,
-      usesNodeLink(machine)
+      linked
         ? {
             nodeId: machine,
             assertCurrent: async () => {
@@ -383,13 +378,13 @@ export async function terminalSubscribe(
     emit('terminal.mode', {
       ...identity,
       mode: 'pty',
-      inputDelivery: usesNodeLink(machine) ? 'pane' : 'pty',
+      inputDelivery: linked ? 'pane' : 'pty',
     });
     return { key, handler: (_data: TerminalData) => {}, ptyHandler, identity, joined };
   }
   const bare = params.bareSession === true;
   const { isLocal: local, machine } = await getSlotLocality(params.slotId);
-  const linked = params.interactive && usesNodeLink(machine);
+  const linked = params.interactive === true && usesNodeLink(machine);
   const linkedProbe = linked ? createLinkedSessionProbe(machine, execArgvOnSlot) : undefined;
   const resolved = await resolveAgentOrBareTarget(
     params.slotId,
@@ -410,7 +405,7 @@ export async function terminalSubscribe(
     `[terminal] subscribe slot=${params.slotId} role=${role ?? '-'} bare=${bare} target=${target} interactive=${params.interactive} local=${local} linked=${linked} cols=${params.cols} rows=${params.rows}`,
   );
   if (params.interactive) {
-    assertTerminalReachable(machine, local);
+    requireTerminalTransport(machine, local, linked);
     const repoDir = await resolveRepoDir(params.slotId);
     let tmuxBinary: string | undefined;
     if (linked) {
@@ -460,7 +455,7 @@ export async function terminalSubscribe(
     emit('terminal.mode', {
       ...eventIdentity,
       mode: 'pty',
-      inputDelivery: usesNodeLink(machine) ? 'pane' : 'pty',
+      inputDelivery: linked ? 'pane' : 'pty',
     });
 
     const handler = (_data: TerminalData) => {};
@@ -561,7 +556,8 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
         // Serialize with workspace scrolling so an in-flight scroll cannot interleave
         // copy-mode cancel/clear or leave a newer scroll marker cleared.
         await runScrollInOrder(key, async () => {
-          if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
+          if (!hasPty(usableTerminalKey(key)))
+            throw new Error('Open the worktree terminal before typing');
           // Exit copy-mode BEFORE writeWorkspaceTerminalInput reserves any follow-up admission,
           // so a failed cancellation never leaves a stranded reservation.
           if (hasScrolledPanes(scrollScope)) {
@@ -596,12 +592,12 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
   const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
   // The slot pane keeps its own record of typed input, read and written on the slot's host.
-  const record = tmuxPaneInputRecord(resolved.target, async (command) =>
-    execOnSlot(await loadSlotVars(params.slotId), command, { timeout: 5_000, noRetry: true }),
+  const record = tmuxPaneInputRecord(resolved.target, (command) =>
+    execSlotShell(params.slotId, command),
   );
   // PTY mode: write directly to the local pty
   const scrollScope = slotScrollScope(params.slotId);
-  const ptyKey = selectPtyKey(params.slotId, key, hasPty);
+  const ptyKey = usableTerminalKey(selectPtyKey(params.slotId, key, hasPty));
   if (ptyKey) {
     return {
       write: async () => {
@@ -611,7 +607,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
             let paneId = resolved.target;
             if (!isStablePaneId) {
               const resolvedState = parseResolvedPaneState(
-                await execSlotPtyShell(
+                await execSlotShell(
                   params.slotId,
                   tmuxResolvePaneIdShellCommand(resolved.target, getScrolledPaneIds(scrollScope)),
                 ),
@@ -629,7 +625,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
                 : false;
             if (matchedPane || matchedAlias) {
               try {
-                const exitResult = await execSlotPtyShell(
+                const exitResult = await execSlotShell(
                   params.slotId,
                   tmuxExitCopyModeShellCommand(paneId),
                 );
@@ -674,10 +670,9 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
           let paneId = resolved.target;
           if (!isStablePaneId) {
             const resolvedState = parseResolvedPaneState(
-              await execOnSlot(
-                await loadSlotVars(params.slotId),
+              await execSlotShell(
+                params.slotId,
                 tmuxResolvePaneIdShellCommand(resolved.target, getScrolledPaneIds(scrollScope)),
-                { timeout: 5_000, noRetry: true },
               ),
               resolved.target,
             );
@@ -696,10 +691,9 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
         if (!seq) {
           if (consumedPane) {
             try {
-              const exitResult = await execOnSlot(
-                await loadSlotVars(params.slotId),
+              const exitResult = await execSlotShell(
+                params.slotId,
                 tmuxExitCopyModeShellCommand(consumedPane),
-                { timeout: 5_000, noRetry: true },
               );
               assertTmuxExitCopyModeResult(exitResult, consumedPane);
             } catch (error) {
@@ -746,8 +740,8 @@ function workspaceScrollScope(runId: string): string {
   return `workspace:${runId}`;
 }
 
-/** Runs a copy-mode helper on the slot's machine: here, or through its node when remote. */
-async function execSlotPtyShell(slotId: string, command: string) {
+/** Runs a tmux helper script on the slot's machine: here, or through its node when remote. */
+async function execSlotShell(slotId: string, command: string) {
   return execOnSlot(await loadSlotVars(slotId), command, { timeout: 5_000, noRetry: true });
 }
 
@@ -769,11 +763,14 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
     let scrollScope: string;
     let fallbackPaneKey: string;
     if (isWorkspaceTerminal(targetParams)) {
-      const { run, session } = await resolveWorkspaceTerminal(targetParams);
+      const { run, session, local } = await resolveWorkspaceTerminal(targetParams);
+      requireTerminalTransport(run.reviewWorkspace!.machine, local);
       scrollScope = workspaceScrollScope(run.id);
       fallbackPaneKey = session;
       outcome = await scrollWorkspaceTerminal(run, session, direction, lines);
     } else {
+      const { isLocal: local, machine } = await getSlotLocality(targetParams.slotId);
+      requireTerminalTransport(machine, local);
       const resolved = await resolveAgentOrBareTarget(targetParams.slotId, targetParams);
       await assertInteractiveTargetReady(
         targetParams.slotId,
@@ -784,8 +781,7 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
       );
       scrollScope = slotScrollScope(targetParams.slotId);
       fallbackPaneKey = resolved.target;
-      const machine = await resolveMachine(targetParams.slotId);
-      if (machine && getNode(machine)) {
+      if (getNode(machine)) {
         try {
           outcome = await scrollWorkerTerminal(
             { nodeId: machine, session: resolved.session, target: resolved.target },
@@ -835,7 +831,8 @@ export async function terminalReinit(
   params: TerminalReinitParams,
 ): Promise<{ reinitialized: boolean }> {
   if (isWorkspaceTerminal(params)) {
-    const { run } = await resolveWorkspaceTerminal(params);
+    const { run, local } = await resolveWorkspaceTerminal(params);
+    requireTerminalTransport(run.reviewWorkspace!.machine, local);
     await workspaceTerminalOperation(run, 'ensure');
     return { reinitialized: true };
   }
@@ -846,8 +843,8 @@ export async function terminalReinit(
   console.log(
     `[terminal] reinit slot=${params.slotId} session=${session} repoDir=${repoDir} local=${local}`,
   );
-  assertTerminalReachable(machine, local);
-  const ok = usesNodeLink(machine)
+  const linked = requireTerminalTransport(machine, local);
+  const ok = linked
     ? (
         await ensureLinkedTmuxSession(params.slotId, session, execArgvOnSlot, {
           cwd: repoDir,

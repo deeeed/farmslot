@@ -380,6 +380,13 @@ test('worker terminal attach and scroll', async () => {
   });
 });
 
+test('terminal reinit creates a missing session', async () => {
+  const { terminalReinit } = await import('./terminal.js');
+  runTmux(state.tmuxSock, tmuxEnv, ['kill-session', '-t', `=${SLOT}`]);
+  await withoutSsh(() => terminalReinit(slotTerminal));
+  runTmux(state.tmuxSock, tmuxEnv, ['has-session', '-t', `=${SLOT}`]);
+});
+
 test('an offline node fails terminal attach, reinit and scroll', async () => {
   const terminal = await import('./terminal.js');
   const { terminalWorkerScroll } = await import('./terminal-worker.js');
@@ -407,6 +414,13 @@ test('teardown', async () => {
 test('a connected node with its link turned off fails the program probe and terminal attach', async () => {
   const { slotCheck } = await import('./slot/check.js');
   const { probeRemotePath } = await import('../run-engine/remote-probes.js');
+  const terminal = await import('./terminal.js');
+  const { terminalWorkerScroll, terminalWorkerSubscribe } = await import('./terminal-worker.js');
+  const view = screen();
+  const roleTerminal = { slotId: SLOT, interactive: true, cols: 80, rows: 24 };
+  const opened = await withoutSsh(() => terminal.terminalSubscribe(roleTerminal, view.emit));
+  assert.equal(opened.key, SLOT);
+  await view.seen(/\x1b\[/u);
   const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
   const pool = JSON.parse(await readFile(poolFile, 'utf8'));
   await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
@@ -414,14 +428,20 @@ test('a connected node with its link turned off fails the program probe and term
   assert.equal(checks[0]!.status, 'pass');
   assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but node-link is off for it`);
   await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
-  const { terminalReinit, terminalSubscribe } = await import('./terminal.js');
-  const { terminalWorkerSubscribe } = await import('./terminal-worker.js');
   await withoutSsh(async () => {
+    const worker = workerRef();
+    const scroll = { direction: 'up', lines: 5 } as const;
+    const size = { cols: 80, rows: 24 };
     for (const attempt of [
-      () => terminalSubscribe(slotTerminal, () => undefined),
-      () => terminalReinit(slotTerminal),
-      () => terminalWorkerSubscribe({ worker: workerRef(), cols: 80, rows: 24 }, () => undefined),
+      // The terminal opened before the change is still attached.
+      () => terminal.terminalInput({ slotId: SLOT, data: 'x' }),
+      () => terminal.terminalSubscribe(slotTerminal, () => undefined),
+      () => terminal.terminalReinit(slotTerminal),
+      () => terminal.terminalScroll({ slotId: SLOT, bareSession: true, ...scroll }),
+      () => terminalWorkerSubscribe({ worker, ...size }, () => undefined),
+      () => terminalWorkerScroll({ worker, ...scroll }),
     ])
       await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
+    assert.equal(paneMode(SLOT), '0');
   });
 });

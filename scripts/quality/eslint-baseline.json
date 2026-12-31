@@ -1338,10 +1338,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/runtime/terminal-input-sequence.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/runtime/tmux-stream.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },

@@ -18,7 +18,7 @@ import { type ConnectedNode, getNode } from './machine-registry.js';
 import { usesNodeLink } from './node-link-policy.js';
 import type { NodeLinkInvocation, PendingInvocation } from './node-link-stream.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from './node-rpc.js';
-import { nodeLinkDisabled, nodeLinkOffline } from './node-transport-errors.js';
+import { nodeLinkDisabledMessage, nodeLinkOffline } from './node-transport-errors.js';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -69,7 +69,8 @@ export function requireInvocationNode(
   neverSent = true,
 ): ConnectedNode & Required<Pick<ConnectedNode, 'nodeLink' | 'nodePrincipal'>> {
   const { nodeId } = invocation.target;
-  if (!usesNodeLink(nodeId)) throw nodeLinkDisabled(nodeId);
+  if (!usesNodeLink(nodeId))
+    throw new NodeLinkFailure('NODE_LINK_DISABLED', nodeLinkDisabledMessage(nodeId));
   const refused = neverSent ? ({ admitted: false } as const) : undefined;
   const node = getNode(nodeId);
   if (!node || !node.observationAuthority?.())
