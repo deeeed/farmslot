@@ -1,1 +1,0 @@
-- Build each run's `run.list` summary row once per change, together with its version, so a list of 1,000 rows is served from memory.

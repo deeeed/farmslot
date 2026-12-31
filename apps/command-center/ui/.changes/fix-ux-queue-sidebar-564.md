@@ -1,3 +1,0 @@
-- Send any number of messages in a row: each shows as "Sending…" in the queued strip and goes out in order. One whose delivery is unconfirmed has its own Retry and Dismiss, and the rest continue.
-- The Pinned Workspaces "stale" notice is now a small pill in the section's header, so the cards no longer jump. It waits 10 seconds instead of one.
-- Blind review trials show as `EVAL · REVIEW` in Runs, run detail, compare and family views, not as the flow that carries them.

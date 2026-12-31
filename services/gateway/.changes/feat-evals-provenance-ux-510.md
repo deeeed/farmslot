@@ -1,2 +1,0 @@
-- `eval.dataset.get` returns the pull request, commits, branch, merge date and diff size held in each case's reference package, and skips packages it cannot read.
-- `eval.dataset.case.upsert` refuses provenance links that are not `http` or `https`, short commit ids and malformed Jira keys or dates.

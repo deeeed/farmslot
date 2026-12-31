@@ -6,6 +6,43 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.26.0 - 2026-12-31
+
+- Add a browser proof for files on queued messages: `scripts/prove-queued-attachments.mjs`.
+- `prove-local-dictation.mjs` follows the single microphone button of the composer and chooses the engine in Settings.
+- Settings → Chat composer has a Test microphone button. It names the microphone that really opens, shows its live level, says when it hears only silence, and records a short clip to play back.
+- A failed voice recording names the microphone it was recorded with and links to the microphone settings.
+- The voice composer proof checks the recording waveform, its silence notice and the release of the microphone.
+- Add `prove-local-dictation.mjs`, an end-to-end proof of on-device and gateway dictation in headless Chrome.
+- Compare up to three live trials of one eval case from the live matrix or from the case itself, in the same workbench as archived benchmark trials.
+- Compared diffs are highlighted, with a file filter, the shared "hide tests" toggle and a unified or split layout. Diff-of-diffs and the exported HTML report colour added and removed lines.
+- The new Evidence tab shows each compared trial's screenshots and videos, its proof of every acceptance criterion and its review findings side by side.
+- The comparison scorecard covers outcome, efficiency, code footprint and configuration, each against a baseline you can choose.
+- Evals lists sort by date: choose "Newest first" (the default) or "Oldest first" on the live matrix, archived trials, datasets, their cases and a case's live trials. The choice stays in the link.
+- A browser proof for eval dataset and case tags: `prove-evals-tags.mjs`.
+- The Evals browser proofs pass with all their parts together, and a proof's second browser no longer waits forever when Chrome hides its window.
+- `prove-evals-cases.mjs` proves the Cases list, hidden datasets and a launch without the LLM judge in a real browser.
+- A browser proof for the eval case detail: `prove-evals-case-detail.mjs`.
+- The Evals browser proofs cover the case list, and a new one scrolls, folds and jumps through 600 live trials.
+- `prove-evals-consistency.mjs` proves the shared runner badges, the scorecard and case run panels, archive filters and the guide of an empty gateway in a real browser. `prove-evals-page.mjs` and `prove-evals-ux.mjs` can run in independent parts.
+- Add Settings → Subscriptions with quota pace, login health and usage per account, opened with `Mod+U`.
+- Add a browser proof for banked resets that runs against a scripted Codex app-server and never spends a real reset.
+- Add a browser and gateway proof for resuming rate-limited chats.
+- Add `prove-hosted-shell.mjs`, which checks loading skeletons, the shell cache and silent-drop detection against a private gateway.
+- Add a browser proof for pausing eval groups on Plan and adopting a published PR from the gate.
+- The browser proof for Run Detail captures checks screenshot captions, `agent-previews` copies and the caption position at 1440x900 and 390x844.
+- Add `scripts/prove-child-callbacks.mjs`, an end-to-end proof of child messages across a gateway restart and of PR pill order.
+- Voice dictation in Command Center keeps every recording until its text is in your message, shows upload progress and explains a microphone that does not open.
+- Browser and Desktop proofs for checklist steps, run step progress and the Back and Forward keys: `prove-checklist-history.mjs` and `prove-desktop-history.mjs`.
+- A browser proof for the contrast of the runner, flow and eval badges on Runs: `prove-badge-contrast.mjs`.
+- `prove-eval-identity.mjs` checks the `EVAL · QA` and `EVAL · REVIEW` badges with their colors.
+- The badge contrast proof also checks the running count beside Runs in the sidebar.
+- `prove-queue-stable.mjs` proves in a browser that Upcoming Work rows stay in place while queued items wait, start and are put back.
+- `prove-queue-outbox.mjs` proves back-to-back message queueing and the pinned freshness pill against a held and a stopped gateway.
+- `prove-eval-identity.mjs` covers the review and proof trial badges.
+- `scripts/prove-recording-steps.mjs` plays a retained recording in real Chrome and checks its step bookmarks and subtitle at desktop and phone widths.
+- Add `prove-run-list-delta.mjs`: a browser proof that Evals and Runs read only changed rows on a farm with more than 1,000 live runs.
+
 ## 0.25.0 - 2026-12-28
 
 - Extend the Evals page browser proof to review cases: refused commit ranges, refused recipe libraries and queued trials, compared finding counts, on desktop and phone.

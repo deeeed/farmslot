@@ -1,1 +1,0 @@
-- The running count beside Runs in the sidebar is white on a deeper accent fill, so it is easier to read.

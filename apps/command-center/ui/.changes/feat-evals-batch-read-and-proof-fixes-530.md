@@ -1,2 +1,0 @@
-- Evals datasets load their live trial counts and import marks with one `eval.dataset.list` read instead of one read per dataset. Against an older gateway each dataset is still read on its own.
-- Evals views show the newest known cases of a dataset, whether the list or the dataset's own read brought them, and a listed dataset opens without a connection.

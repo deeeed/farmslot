@@ -1,4 +1,0 @@
-- A dictated recording appears at once and is kept until its text is in your message. If the gateway cannot be reached, play it, retry the gateway, transcribe it on this device or discard it, also after a reload.
-- Dictation shows the upload percentage and the words as the gateway recognizes them, and spells the names of your repositories, branches, nodes and slots.
-- The Mic button is now Voice. A microphone that does not open explains the cause and how to fix it, with Try again and Dismiss.
-- Voice settings show the speech-to-text model of the gateway.

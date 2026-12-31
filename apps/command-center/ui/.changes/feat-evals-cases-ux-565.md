@@ -1,3 +1,0 @@
-- Evals Datasets has a Cases list that shows every stored case once, with the datasets that hold it, its live trials from all of them, and a direct launch. Its trials open in place beside the list.
-- Datasets and cases filter by whether they have live trials. `Hide empty & superseded` leaves unused and replaced datasets out of the list, and a count brings them back.
-- Evals Launch can skip the LLM judge. Those trials are labeled `Unjudged (no LLM judge)` and never count as the same arm as a judged one.

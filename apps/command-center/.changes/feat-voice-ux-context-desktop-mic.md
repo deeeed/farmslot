@@ -1,1 +1,0 @@
-- Voice dictation in Command Center keeps every recording until its text is in your message, shows upload progress and explains a microphone that does not open.

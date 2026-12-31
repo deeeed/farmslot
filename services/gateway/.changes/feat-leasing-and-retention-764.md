@@ -1,3 +1,0 @@
-- Serve the next run waiting for a shared simulator or phone when a queued run ends, is cancelled or its slot is reset.
-- Count failed runs as settled, so retention sweeps their storage without archiving them first.
-- Collect the bundles only a deleted run used when `run.delete` asks for it.

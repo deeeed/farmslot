@@ -1,1 +1,0 @@
-- A reviewer can confirm or reject a visual claim backed only by a screenshot when the recipe's target cannot record video.

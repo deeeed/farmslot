@@ -1,1 +1,0 @@
-- `prove-eval-identity.mjs` checks the `EVAL · QA` and `EVAL · REVIEW` badges with their colors.

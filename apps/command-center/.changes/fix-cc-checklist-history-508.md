@@ -1,2 +1,0 @@
-- Browser and Desktop proofs for checklist steps, run step progress and the Back and Forward keys: `prove-checklist-history.mjs` and `prove-desktop-history.mjs`.
-- A browser proof for the contrast of the runner, flow and eval badges on Runs: `prove-badge-contrast.mjs`.

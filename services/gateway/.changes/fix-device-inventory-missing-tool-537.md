@@ -1,1 +1,0 @@
-- The device list no longer reports a missing `simctl`, `adb` or `emulator` on a machine whose slots configure no device for that tool. A missing tool that is needed is reported as "not installed on this host".

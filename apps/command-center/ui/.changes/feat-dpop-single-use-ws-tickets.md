@@ -1,1 +1,0 @@
-- Over HTTPS or on localhost, a sign-in is bound to a key this browser cannot export, so a copied session token no longer connects. Existing sessions are bound on their next refresh.

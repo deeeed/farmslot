@@ -1,1 +1,0 @@
-- Fix slot prepare failing with "not on this machine" on Macs whose `hostname` ends in `.local`.

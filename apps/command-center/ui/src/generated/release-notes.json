@@ -1,12 +1,12 @@
 {
-  "version": "0.43.0",
-  "date": "2026-12-28",
+  "version": "0.44.0",
+  "date": "2026-12-31",
   "items": [
-    "Save several gateways by name and switch between them in one click",
-    "Slot View shows files, editor and chat side by side, with the chat docked left, right or bottom",
-    "Your own chat messages stand out, and messages from other sessions and watches name their sender",
-    "Raw drops, documents and run evidence have syntax highlighting and a `Prettify` button",
-    "Evals search and filters stay in reach, datasets show their live trials, and past runs can be imported as cases",
-    "Plan boards and their runs open beside the plan list"
+    "Import a project pack from Git or an archive and review its scripts and files first. Packs from Git also show their commits and updates",
+    "Dictate into the chat composer, card answers, review reasons, PR comments and planning prompts. The composer has a shortcut, and English can be transcribed on this device",
+    "Evals lists every case once, compares up to three live trials of one case side by side, and stays fast past 1,000 live runs",
+    "Settings → Subscriptions shows quota, login health and banked resets per account. Rate-limited chats can resume when the limit resets",
+    "Queued messages show their images and files, and you can send several in a row",
+    "Recordings mark each recorded step on the scrubber, and screenshots carry their step's intent and outcome"
   ]
 }

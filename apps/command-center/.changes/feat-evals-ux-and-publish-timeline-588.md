@@ -1,1 +1,0 @@
-- The Evals browser proofs cover the case list, and a new one scrolls, folds and jumps through 600 live trials.

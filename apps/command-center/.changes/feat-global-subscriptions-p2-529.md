@@ -1,1 +1,0 @@
-- Add a browser proof for banked resets that runs against a scripted Codex app-server and never spends a real reset.

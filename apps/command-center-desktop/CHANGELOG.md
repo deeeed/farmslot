@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.2.6 - 2026-12-31
+
+### New in this version
+
+- Keep several gateways open at once, each in its own window with its own sign-in, storage and title. Switch or open them from the top bar, the Gateway menu or its shortcuts; a `farmslot://` link opens in the window used last and never changes its gateway.
+- Open `farmslot://import?pack=<url>` links as a filled-in import form.
+- Dictate into card answers, review and decision reasons, PR comments, drop notes and planning prompts. Press the microphone in the corner of the field.
+- Start and stop dictation in the chat composer with `Cmd+Option+V`, choose and test the microphone in Settings → Chat composer, and watch a live waveform while you record.
+- Queued messages show image thumbnails and file chips, each with a preview.
+- The recording viewer marks every step on the scrubber and shows the running step as a subtitle. Screenshots are titled with their step's intent and outcome.
+- The chat composer no longer shows the "An earlier generation has an unconfirmed outcome" notice after a resume.
+
+### Needs an updated gateway
+
+- Importing, updating and exporting project packs.
+- Lead-driven interactive runs.
+- Computer use on Macs. Each Mac also needs an updated node.
+- Previews of files queued from another client. If the session runs on another machine, its node needs the update too.
+
 ## 0.2.5 - 2026-12-30
 
 ### New in this version

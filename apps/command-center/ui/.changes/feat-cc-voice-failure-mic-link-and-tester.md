@@ -1,2 +1,0 @@
-- Settings → Chat composer has a Test microphone button. It names the microphone that really opens, shows its live level, says when it hears only silence, and records a short clip to play back.
-- A failed voice recording names the microphone it was recorded with and links to the microphone settings.

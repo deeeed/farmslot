@@ -1,2 +1,0 @@
-- The lightbox, comparison view and evidence strips title each screenshot with its intent, outcome, step number and duration, below the image.
-- `agent-previews/*.webp` copies no longer repeat a screenshot that is already in the list.

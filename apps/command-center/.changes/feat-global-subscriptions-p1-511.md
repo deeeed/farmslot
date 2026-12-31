@@ -1,1 +1,0 @@
-- Add Settings → Subscriptions with quota pace, login health and usage per account, opened with `Mod+U`.

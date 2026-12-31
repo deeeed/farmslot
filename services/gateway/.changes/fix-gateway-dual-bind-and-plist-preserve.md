@@ -1,5 +1,0 @@
-- Open `127.0.0.1` first when the gateway binds one network interface, and keep serving it while that address is missing, such as before Tailscale starts. The gateway retries every 5 seconds and `gateway.doctor` warns until the address opens.
-- Serve `wss://` on `127.0.0.1` too when the gateway binds one network interface.
-- Offer the Tailscale Serve URL when pairing with a gateway bound to one interface, and offer direct URLs only for listeners that are open.
-- Report every listener in `/health` and `gateway.status`, and include the TLS port in `gateway.status`.
-- Point local Co-Pilot sessions at the loopback listener when there is one.

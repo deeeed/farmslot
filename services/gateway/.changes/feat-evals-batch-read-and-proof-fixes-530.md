@@ -1,1 +1,0 @@
-- `eval.dataset.list` returns the cases of every listed dataset in one answer when `includeCases` is true, in the order and form of `eval.dataset.get`. The operator-only reference facts stay with `eval.dataset.get`.
