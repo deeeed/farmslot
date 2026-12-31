@@ -46,6 +46,7 @@ import {
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { blindNativeRole } from '../../evals/blind-git.js';
+import { recordTrialNativeHost, trialHostRequirement } from '../../evals/trial-native-host.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../../runs/store.js';
@@ -1117,6 +1118,7 @@ export async function dispatchNativeWorker(input: {
     model: input.model,
     cwd: vars.remoteRepo,
     launch: prepared.launch,
+    ...trialHostRequirement(run, input.role),
     hostWaitBudgetMs: input.hostWaitBudgetMs,
     hostSkewWaitBudgetMs: input.hostSkewWaitBudgetMs,
     signal: input.signal,
@@ -1147,6 +1149,7 @@ export async function dispatchNativeWorker(input: {
     },
   );
   mark('launchMs');
+  await recordTrialNativeHost(run.id, input.role, info);
   if (!binding.acceptedAt) {
     try {
       if (leadDrivenNativeRole(run, input.role).leadDrivenRunId) {

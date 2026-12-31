@@ -125,6 +125,7 @@ function buildEnsureWorkerParams(input: {
   model: string;
   cwd: string;
   launch: NativeWorkerLaunch;
+  evalCapsuleVersion?: number;
 }): Record<string, unknown> {
   const { binding } = input;
   return {
@@ -136,6 +137,7 @@ function buildEnsureWorkerParams(input: {
     resultSchema: binding.resultSchema,
     cwd: input.cwd,
     launch: input.launch,
+    ...(input.evalCapsuleVersion ? { evalCapsuleVersion: input.evalCapsuleVersion } : {}),
   };
 }
 
@@ -146,6 +148,8 @@ export interface EnsureNativeWorkerHostWaitInput {
   model: string;
   cwd: string;
   launch: NativeWorkerLaunch;
+  /** For an eval trial's worker: the version its host must have (trialHostRequirement). */
+  evalCapsuleVersion?: number;
   hostWaitBudgetMs?: number;
   hostSkewWaitBudgetMs?: number;
   signal?: AbortSignal;

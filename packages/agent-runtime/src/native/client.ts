@@ -42,6 +42,7 @@ import {
   NATIVE_WORK_METHODS,
 } from './client-methods.js';
 import { subscribeHost } from './conversation-ipc.js';
+import { requestWork, type WorkerLaunchArgs, workerLaunchRequest } from './eval-worker-host.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import {
   annotateSkewedConversationUpdate,
@@ -54,6 +55,7 @@ import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
   NATIVE_HOST_START_LIMITS,
+  nativeHostMetadata,
   nativeHostRunsCurrentRuntime,
   type NativeHostStartLimits,
   nativeHostVersionSkew,
@@ -192,19 +194,14 @@ export class NativeSessionClient {
   }
   /** Public target metadata only; never starts a host or exposes its IPC credential. */
   metadata() {
-    let supportsStandaloneDelegation = true;
-    let supportsWorkerCompaction = true;
-    let pending: HostIdentity | undefined;
+    let running: HostIdentity | undefined;
     const file = join(this.root, 'host.json');
     if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
       try {
         const host = readJson<HostIdentity>(file);
         this.assertHostNode(host);
-        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed)) {
-          supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
-          supportsWorkerCompaction = host.supportsWorkerCompaction === true;
-          if (!nativeHostRunsCurrentRuntime(host)) pending = host;
-        }
+        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed))
+          running = host;
       } catch {
         // Corrupt private metadata must not leak credential-bearing JSON parse errors.
         throw Object.assign(new Error('Native host metadata is unavailable'), {
@@ -214,9 +211,9 @@ export class NativeSessionClient {
     }
     return {
       homeDirectory: homedir(),
-      supportsStandaloneDelegation,
-      supportsWorkerCompaction,
-      ...(pending && { hostUpdatePending: true, hostRuntimeVersion: pending.runtimeVersion }),
+      supportsStandaloneDelegation: !running || running.supportsStandaloneDelegation === true,
+      supportsWorkerCompaction: !running || running.supportsWorkerCompaction === true,
+      ...nativeHostMetadata(running),
     };
   }
   workerStateDirectory(owner: string, sessionId: string): string {
@@ -719,7 +716,7 @@ export class NativeSessionClient {
       console.warn(formatNativeHostDriftWarning(compat, busy));
     }
     if (missing) throw new Error(missing);
-    const result = await requestHost<T>(host, request).catch((error: unknown) => {
+    const result = await requestWork<T>(host, request, busy).catch((error: unknown) => {
       connectionLost(error, this.confirmed);
       throw error;
     });
@@ -766,15 +763,15 @@ export class NativeSessionClient {
         : {}),
     });
   }
-  ensureWorker(owner: string, params: NativeSessionEnsureParams, launch: NativeWorkerLaunch) {
-    if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
-      throw new Error('Native worker targets another execution node');
-    return this.call<NativeSessionInfo>({ method: NATIVE_WORKER_ENSURE, owner, params, launch });
+  ensureWorker(...args: WorkerLaunchArgs<NativeSessionEnsureParams>) {
+    return this.call<NativeSessionInfo>(
+      workerLaunchRequest(NATIVE_WORKER_ENSURE, this.executionNodeId, args),
+    );
   }
-  resumeWorker(owner: string, params: NativeWorkerResumeParams, launch: NativeWorkerLaunch) {
-    if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
-      throw new Error('Native worker targets another execution node');
-    return this.call<NativeSessionInfo>({ method: NATIVE_WORKER_RESUME, owner, params, launch });
+  resumeWorker(...args: WorkerLaunchArgs<NativeWorkerResumeParams>) {
+    return this.call<NativeSessionInfo>(
+      workerLaunchRequest(NATIVE_WORKER_RESUME, this.executionNodeId, args),
+    );
   }
   private workerTarget(target: NativeWorkerTarget) {
     if (target.executionNodeId !== undefined && target.executionNodeId !== this.executionNodeId)

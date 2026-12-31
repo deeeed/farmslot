@@ -1,4 +1,5 @@
 import type { StartRecordingErrorCode } from '@siteed/audio-studio';
+import type { WaveformPoint } from '@siteed/audio-ui';
 
 import type { VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 
@@ -55,11 +56,7 @@ export interface LocalVoiceMicButtonState {
 }
 
 export const LOCAL_VOICE_DICTATION_BAR_COUNT = 28;
-export const LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL = 0.14;
 export const DICTATION_TEMP_FILE_PREFIX = 'farmslot-voice-dictation-';
-
-const DB_FLOOR = -55;
-const SPEECH_PEAK_AMPLITUDE = 0.35;
 
 /**
  * Append a dictated transcript into an existing composer draft with smart whitespace:
@@ -141,35 +138,37 @@ export function isMissingFileError(error: unknown): boolean {
   return /enoent/i.test(code) || /enoent|no such file|does not exist|not found/i.test(message);
 }
 
-function normalizeWaveformPoint(point: LocalVoiceDictationWaveformPoint): number {
-  if (point.silent) return LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL;
+const SILENT_WAVEFORM_POINT: WaveformPoint = { amplitude: 0, silent: true };
 
-  let normalized = 0;
-  if (typeof point.amplitude === 'number' && Number.isFinite(point.amplitude)) {
-    normalized = Math.min(1, Math.max(0, point.amplitude) / SPEECH_PEAK_AMPLITUDE);
-  } else if (typeof point.rms === 'number' && Number.isFinite(point.rms)) {
-    normalized = Math.min(1, Math.max(0, point.rms) / SPEECH_PEAK_AMPLITUDE);
-  } else if (typeof point.dB === 'number' && Number.isFinite(point.dB)) {
-    normalized = Math.min(1, Math.max(0, (point.dB - DB_FLOOR) / Math.abs(DB_FLOOR)));
-  }
-
-  const curved = Math.sqrt(normalized);
-  return Math.min(1, Math.max(LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL, curved));
+/**
+ * Loudness of a point as linear RMS. The recorder's `amplitude` is the peak of the segment,
+ * about three times higher in speech, which would pin normal speech to the top of the strip.
+ */
+function waveformPointLevel({ rms, amplitude, dB }: LocalVoiceDictationWaveformPoint): number {
+  if (typeof rms === 'number' && Number.isFinite(rms)) return Math.max(0, rms);
+  if (typeof amplitude === 'number' && Number.isFinite(amplitude)) return Math.max(0, amplitude);
+  if (typeof dB === 'number' && Number.isFinite(dB)) return 10 ** (dB / 20);
+  return 0;
 }
 
 /**
- * Slice the latest audio-studio analysis points into a fixed-window array of normalized
- * bar heights in `[LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL, 1]` for the inline waveform strip.
+ * Latest audio-studio analysis points for the inline waveform strip, unscaled: `WaveformPreview`
+ * applies the range, curve and sensitivity. Padded with leading silence to `maxBars` points so
+ * the wave enters from the right instead of stretching while the first points arrive.
  */
 export function buildDictationWaveformBars(
   dataPoints: readonly LocalVoiceDictationWaveformPoint[] | null | undefined,
   maxBars = LOCAL_VOICE_DICTATION_BAR_COUNT,
-): number[] {
+): WaveformPoint[] {
   const count = Math.max(0, Math.floor(maxBars));
-  if (!count || !dataPoints?.length) return [];
-  const start = Math.max(0, dataPoints.length - count);
-  const windowed = dataPoints.slice(start);
-  return windowed.map(normalizeWaveformPoint);
+  const latest = count ? (dataPoints ?? []).slice(-count) : [];
+  return [
+    ...Array.from({ length: count - latest.length }, () => SILENT_WAVEFORM_POINT),
+    ...latest.map((point) => ({
+      amplitude: waveformPointLevel(point),
+      silent: point.silent ?? false,
+    })),
+  ];
 }
 
 /**

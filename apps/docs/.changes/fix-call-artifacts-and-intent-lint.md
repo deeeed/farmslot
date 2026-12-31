@@ -1,0 +1,1 @@
+- The recipe CLI reference says to omit `--artifacts-dir` for exploratory `recipe call` runs.

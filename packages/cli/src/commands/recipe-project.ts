@@ -18,38 +18,13 @@ import { createEmitter, errorEnvelope, isMachineMode } from '../envelope.js';
 import { repoRoot, resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
+import {
+  collectRecipeOption,
+  executionArtifactsHelp,
+  recipeProjectOptions,
+  recipeRecordingOptions,
+} from './recipe-project-options.js';
 import { withRecordingResource } from './recipe-recording-resource.js';
-
-export function collectRecipeOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-export function recipeProjectOptions(command: Command): Command {
-  return command
-    .option('--project <name>', 'Select a registered project')
-    .option('--projects-dir <path>', 'Operator-owned project registry')
-    .option(
-      '--authorize-provider <module>',
-      'Authorize an exact discovered provider source',
-      collectRecipeOption,
-      [],
-    )
-    .option('--adapter <name>', 'Select the project runtime')
-    .option('--app <name>', 'Select a monorepo app')
-    .option('--slot <id>', 'Select one pool slot')
-    .option('--device <id>', 'Select one device')
-    .option('--platform <name>', 'Select a provider platform')
-    .option('--watcher-port <port>', 'Select the app transport port')
-    .option('--cdp-port <port>', 'Select the CDP transport port')
-    .option('--runtime-dir <path>', 'Target-relative recipe runtime directory')
-    .option('--library <name=path>', 'Override a recipe library', collectRecipeOption, []);
-}
-
-export function recipeRecordingOptions(command: Command): Command {
-  return command
-    .addOption(new Option('--record-video [mode]', 'Record evidence').choices(['full-run', 'off']))
-    .option('--recording-reason <text>', 'Explain an explicit recording opt-out');
-}
 
 /** Commander consumes host options; provider flags remain for strict validation after import. */
 export function projectCommandInvocation(
@@ -213,7 +188,7 @@ export function registerProjectExecutionCommand(
         .allowUnknownOption(),
     )
       .option('--target <path>', 'Checkout to execute against')
-      .option('--artifacts-dir <path>', 'Artifact directory for this execution')
+      .option('--artifacts-dir <path>', executionArtifactsHelp(operation))
       .option(
         '--unbound',
         'Diagnostic execution without task acceptance; task directory variables must be unset',

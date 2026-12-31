@@ -428,9 +428,38 @@ a current host refuses `true`. Codex's home is built in the slot runtime instead
 the native host's state directory. Antigravity uses the operator's own `agy` login.
 
 A native host is a detached process that outlives a node deploy until its sessions
-are idle. While a node reports an older `native/host.js` (`nativeHostSkew`), native
-eval trials that could land there are refused with `EVAL_NATIVE_HOST_STALE`, naming
-the machine and the host's runtime version. `farmslot doctor --nodes` warns about it.
+are idle. While it still runs an older `native/host.js` (`hostUpdatePending`, reported
+by a node as `nativeHostSkew`), a native eval trial depends on two versions the host
+recorded when it started:
+
+- Same `evalCapsuleVersion` and a compatible protocol: the trial is admitted and
+  dispatched at once, whatever the build. The host still refreshes when it is idle.
+- Another `evalCapsuleVersion`, none (a host or node from before the field) or an
+  incompatible protocol: trials that could land there are refused with
+  `EVAL_NATIVE_HOST_STALE`, naming the machine and the host's runtime version.
+
+The gateway compares the version with its own, so a node on another release is refused
+too when the versions differ, even if its host needs no refresh. Each launch or resume
+of a trial's worker then carries that version, and the node checks it on the host it
+selected, since that can be another host, or another release, than the one admitted. For
+a node too old to check, the gateway refuses when that node reports a stale host, and a
+blind launch from an older gateway needs the node's own version. The check
+refuses with `NATIVE_HOST_VERSION_SKEW` before anything starts, and
+the launch waits for the refresh within its usual budget. A worker the host already has
+is reconciled there.
+
+`farmslot doctor --nodes` warns about both. Bump `NATIVE_HOST_EVAL_CAPSULE_VERSION`
+(`packages/agent-runtime/src/native/ipc.ts`) in any change to the host's side of the
+capsule, its sandbox or the blind boundary that makes trials on older hosts invalid or
+not comparable. Nothing else detects such a change: without the bump, trials keep
+running on hosts that lack it.
+
+The reply to a launch or resume names the host that served it, and the trial records it
+in `engineState.evalExperiment.blind.nativeHost`: `workerGeneration`, the worker process
+it describes, `hostRuntimeBuild`, `hostEvalCapsuleVersion`, and `hostUpdatePending`,
+whether the host was waiting to refresh then. Reconciling the same process keeps the
+record; a resume replaces it. The record is absent when no reply named the host, as from
+a node older than these fields.
 
 ## Trial browser routing
 

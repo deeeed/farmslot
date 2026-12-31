@@ -1,0 +1,2 @@
+- `NodeNativeHostState` carries a native host's eval capsule version, and a skewed host's runtime build and eval compatibility, all optional.
+- `EvalBlindTrial.nativeHost` records the native host that started a trial's worker process, as `NativeSessionInfo.nativeHost` reports it.

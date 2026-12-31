@@ -41,6 +41,13 @@ export interface RecordedEvidencePackageReadIO {
   digestFile(relativePath: string): Promise<string>;
 }
 
+const PACKAGE_DOCUMENTS: ReadonlySet<string> = new Set([
+  'recipe.json',
+  'recipe-resolution.json',
+  'recipe-invocation.json',
+  'acceptance-status.json',
+]);
+
 async function readArtifactJsonIfPresent(
   io: RecordedEvidencePackageReadIO,
   relativePath: string,
@@ -71,6 +78,32 @@ async function listRelativeArtifactFiles(root: string): Promise<string[]> {
   return output.sort();
 }
 
+/**
+ * Recipe and claim files that a trimmed call's own action captured. They share the names of the
+ * engine's files, which the trim removed, and describe nothing about the call.
+ */
+function callOwnedPaths(summary: unknown, manifest: unknown): string[] {
+  if (!isRecord(summary) || !isRecord(summary.call)) return [];
+  const artifacts =
+    isRecord(manifest) && Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
+  return artifacts
+    .filter((entry) => isRecord(entry) && entry.nodeId === 'call')
+    .map((entry) => String(entry.path))
+    .filter((name) => PACKAGE_DOCUMENTS.has(name));
+}
+
+/** Read what says who owns each file, and the paths left to read as the engine's own documents. */
+async function readPackageIndex(
+  io: RecordedEvidencePackageReadIO,
+  availablePaths: readonly string[],
+) {
+  const summary = await readArtifactJsonIfPresent(io, 'summary.json');
+  const manifest = await readArtifactJsonIfPresent(io, 'artifact-manifest.json');
+  const owned = new Set(callOwnedPaths(summary.value, manifest.value));
+  const artifactPathSet = new Set(availablePaths.filter((file) => !owned.has(file)));
+  return { summary, manifest, artifactPathSet };
+}
+
 /** Read retained files and hash actual bytes before canonical package validation. */
 export async function readRecordedEvidencePackage(
   artifactDir: string,
@@ -89,12 +122,12 @@ async function readPackage(
 ): Promise<RecordedEvidencePackageReadResult> {
   const checks: RecordedEvidencePackageReadCheck[] = [];
   const availablePaths = await io.listPaths();
-  const artifactPathSet = new Set(availablePaths);
+  const { artifactPathSet, ...index } = await readPackageIndex(io, availablePaths);
   const consumedPaths = new Set(['artifact-manifest.json']);
   const reads = {
-    summary: await readArtifactJsonIfPresent(io, 'summary.json'),
+    summary: index.summary,
     trace: await readArtifactJsonIfPresent(io, 'trace.json'),
-    manifest: await readArtifactJsonIfPresent(io, 'artifact-manifest.json'),
+    manifest: index.manifest,
     recipe: artifactPathSet.has('recipe.json')
       ? await readArtifactJsonIfPresent(io, 'recipe.json')
       : { value: undefined },

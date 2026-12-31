@@ -14,7 +14,6 @@ import {
   isMissingFileError,
   isVoiceDictationActive,
   LOCAL_VOICE_DICTATION_BAR_COUNT,
-  LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL,
   mergeDictatedTranscript,
   resolveLocalVoiceMicButtonState,
   resolveLocalVoiceReadiness,
@@ -178,36 +177,43 @@ test('dictation temp filename helpers identify only abandoned dictation WAV file
   assert.equal(isMissingFileError(new Error('EACCES: permission denied')), false);
 });
 
-test('buildDictationWaveformBars windows to maxBars and normalizes amplitude, rms, dB, and silence', () => {
-  assert.deepEqual(buildDictationWaveformBars(undefined), []);
-  assert.deepEqual(buildDictationWaveformBars([]), []);
-  assert.deepEqual(buildDictationWaveformBars([{ amplitude: 0.2 }], 0), []);
-
-  const manyPoints = Array.from({ length: 50 }, (_, index) => ({
-    amplitude: index / 100,
-  }));
-  const defaultWindow = buildDictationWaveformBars(manyPoints);
-  assert.equal(defaultWindow.length, LOCAL_VOICE_DICTATION_BAR_COUNT);
-  assert.ok(defaultWindow.every((bar) => bar >= LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL && bar <= 1));
-
-  const customWindow = buildDictationWaveformBars(
-    [
-      { amplitude: 0.5, silent: true },
-      { amplitude: 0 },
-      { amplitude: 0.35 },
-      { rms: 0.175 },
-      { dB: -27.5 },
-      { dB: -80 },
-    ],
-    6,
+test('buildDictationWaveformBars keeps the latest points and pads the start with silence', () => {
+  const silence = { amplitude: 0, silent: true };
+  assert.deepEqual(
+    buildDictationWaveformBars(undefined),
+    Array.from({ length: LOCAL_VOICE_DICTATION_BAR_COUNT }, () => silence),
   );
-  assert.equal(customWindow.length, 6);
-  assert.equal(customWindow[0], LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL);
-  assert.equal(customWindow[1], LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL);
-  assert.equal(customWindow[2], 1);
-  assert.ok(customWindow[3]! > 0.6 && customWindow[3]! < 0.8);
-  assert.ok(customWindow[4]! > 0.6 && customWindow[4]! < 0.8);
-  assert.equal(customWindow[5], LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL);
+  assert.deepEqual(buildDictationWaveformBars([{ amplitude: 0.2 }], 0), []);
+  assert.deepEqual(buildDictationWaveformBars([{ rms: 0.05 }], 3), [
+    silence,
+    silence,
+    { amplitude: 0.05, silent: false },
+  ]);
+
+  const manyPoints = Array.from({ length: 50 }, (_, index) => ({ rms: index / 100 }));
+  const latest = buildDictationWaveformBars(manyPoints);
+  assert.equal(latest.length, LOCAL_VOICE_DICTATION_BAR_COUNT);
+  assert.equal(latest.at(-1)?.amplitude, 0.49);
+});
+
+test('buildDictationWaveformBars passes unscaled RMS, then peak, then dB, and keeps the silent flag', () => {
+  const points = buildDictationWaveformBars(
+    [
+      { rms: 0.05, amplitude: 0.2, dB: -26 },
+      { amplitude: 0.08 },
+      { dB: -40 },
+      { rms: 0.004, silent: true },
+      { rms: Number.NaN },
+    ],
+    5,
+  );
+  assert.deepEqual(points, [
+    { amplitude: 0.05, silent: false },
+    { amplitude: 0.08, silent: false },
+    { amplitude: 0.01, silent: false },
+    { amplitude: 0.004, silent: true },
+    { amplitude: 0, silent: false },
+  ]);
 });
 
 test('resolveLocalVoiceReadiness classifies runtime unavailable, pending, setup needed, and ready', () => {

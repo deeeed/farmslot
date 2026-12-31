@@ -5314,7 +5314,7 @@ __metadata:
     "@shopify/flash-list": "npm:2.3.2"
     "@shopify/react-native-skia": "npm:2.14.0"
     "@siteed/audio-studio": "npm:4.0.1"
-    "@siteed/audio-ui": "npm:1.1.3"
+    "@siteed/audio-ui": "npm:1.2.0"
     "@siteed/sherpa-onnx.rn": "npm:2.0.2"
     "@siteed/tinyasr.rn": "npm:0.1.0"
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
@@ -7489,9 +7489,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@siteed/audio-ui@npm:1.1.3":
-  version: 1.1.3
-  resolution: "@siteed/audio-ui@npm:1.1.3"
+"@siteed/audio-ui@npm:1.2.0":
+  version: 1.2.0
+  resolution: "@siteed/audio-ui@npm:1.2.0"
   peerDependencies:
     "@expo/vector-icons": "*"
     "@shopify/react-native-skia": ">= 1.3.0"
@@ -7501,7 +7501,7 @@ __metadata:
     react-native-gesture-handler: "*"
     react-native-reanimated: ">=3.0.0"
     react-native-worklets: ">=0.5.0"
-  checksum: 10c0/66b6e7ef091084a30c8d69d6d7791b7589b975c4be074ea5e63ee06fd4b7b20c178d0de4e55752a337bbb487fa2979431bf83d000d6361831583c1e25b045ae0
+  checksum: 10c0/c3978a2dee8f4c10631f4ab12963439b6f3373fb7ea158fc865e1f35d0b8ff8648338c14ac07b77b8421e0cd82e2f48d24f4360afe0985965281d761e75428ef
   languageName: node
   linkType: hard
 

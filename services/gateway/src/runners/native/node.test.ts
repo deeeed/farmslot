@@ -7,6 +7,8 @@ import {
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_COMPACT,
   NATIVE_WORKER_CONFIRM_STOPPED,
+  NATIVE_WORKER_ENSURE,
+  NATIVE_WORKER_RESUME,
   NATIVE_WORKER_TRANSFER,
 } from '@farmslot/agent-runtime/native';
 import {
@@ -696,6 +698,77 @@ test('older node decoders cannot silently drop explicit standalone session env o
       session,
     });
     assert.equal(requests, 1);
+  } finally {
+    unregisterByWs(ws);
+  }
+});
+
+test('a trial worker is not started on the skewed host of a node that ignores the eval capsule version', async () => {
+  const machine = 'eval-older-node';
+  const owner = 'native-owner';
+  const row = { ownerPrincipalId: owner, executionNodeId: machine, runner: 'codex', state: 'idle' };
+  const sessions = [
+    { ...row, id: 'live', generation: 'one' },
+    { ...row, id: 'stopped', generation: 'one', processStopped: true },
+  ];
+  let launched: string[] = [];
+  const refusal = { code: 'REACHED_NODE' };
+  const ws = {
+    readyState: WebSocket.OPEN,
+    send(raw: string) {
+      const { id, params } = JSON.parse(raw);
+      const list = params.method === Methods.NATIVE_SESSION_LIST;
+      if (!list) launched.push(`${params.method} ${params.params.sessionId}`);
+      // An older node would start the worker; answering with an error shows the request got there.
+      if (list) handleNodeResponse(id, true, { sessions }, undefined, undefined, ws);
+      else handleNodeResponse(id, false, undefined, 'reached', refusal.code, ws);
+    },
+  } as WebSocket;
+  registerNode(
+    machine,
+    1,
+    ws,
+    undefined,
+    undefined,
+    { ownerPrincipalId: owner, supportsWorkers: true },
+    { principalId: 'node', valid: () => true },
+  );
+  const node = getNode(machine)!;
+  const send = (method: string, sessionId: string, evalCapsuleVersion?: number) =>
+    routeNativeExecution(owner, method, {
+      executionNodeId: machine,
+      sessionId,
+      runner: 'codex',
+      cwd: '/tmp',
+      ...(evalCapsuleVersion ? { evalCapsuleVersion } : {}),
+    });
+  const starts = [
+    [NATIVE_WORKER_ENSURE, 'fresh'],
+    [NATIVE_WORKER_RESUME, 'stopped'],
+  ] as const;
+  try {
+    node.nativeHostSkew = true;
+    for (const [method, id] of starts) await assert.rejects(send(method, id, 1), skewed);
+    assert.deepEqual(launched, [], 'the older node never got a launch');
+    // Workers the host has are reconciled there, and other runs keep the older node's rules.
+    for (const [method, id] of [
+      [NATIVE_WORKER_ENSURE, 'live'],
+      [NATIVE_WORKER_ENSURE, 'stopped'],
+      [NATIVE_WORKER_RESUME, 'live'],
+    ] as const)
+      await assert.rejects(send(method, id, 1), refusal);
+    for (const [method, id] of starts) await assert.rejects(send(method, id), refusal);
+    assert.equal(launched.length, 5);
+    // Neither a current host nor a node that judges its host itself is refused here.
+    for (const facts of [
+      { nativeHostSkew: undefined },
+      { nativeHostSkew: true, nativeHostEvalCapsuleIncompatible: true },
+    ]) {
+      launched = [];
+      Object.assign(node, facts);
+      for (const [method, id] of starts) await assert.rejects(send(method, id, 1), refusal);
+      assert.equal(launched.length, 2);
+    }
   } finally {
     unregisterByWs(ws);
   }

@@ -36,13 +36,12 @@ import {
   writeDoctorVerdict,
 } from './doctor-nodes.js';
 import { withLiveRecipeAuthority } from './recipe-live-authority.js';
+import { projectCommandInvocation, projectRecipeHostOptions } from './recipe-project.js';
 import {
   collectRecipeOption,
-  projectCommandInvocation,
-  projectRecipeHostOptions,
   recipeProjectOptions,
   recipeRecordingOptions,
-} from './recipe-project.js';
+} from './recipe-project-options.js';
 
 export function registerDoctorCommand(program: Command): void {
   recipeRecordingOptions(

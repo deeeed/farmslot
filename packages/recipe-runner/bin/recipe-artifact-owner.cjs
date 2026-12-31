@@ -156,6 +156,19 @@ async function recordRecipeArtifactOwner(
   return owner;
 }
 
+/** The execution a bucket holds. A completed single-action call keeps its id only in summary.json. */
+async function bucketRecipeRunId(bucket) {
+  const invocation = await readJson(path.join(bucket, 'recipe-invocation.json'));
+  if (invocation)
+    return record(invocation.value) && invocation.value.version === 1
+      ? invocation.value.recipeRunId
+      : null;
+  const summary = await readJson(path.join(bucket, 'summary.json'));
+  return summary && record(summary.value) && record(summary.value.call)
+    ? summary.value.recipeRunId
+    : null;
+}
+
 async function snapshot(repo, relativeDir, owner, maxBytes) {
   if (!relative(relativeDir) || !ROOTS.some((root) => path.posix.dirname(relativeDir) === root)) {
     throw new Error('Invalid recipe artifact directory');
@@ -164,14 +177,7 @@ async function snapshot(repo, relativeDir, owner, maxBytes) {
   const entry = await fs.lstat(bucket);
   if (!entry.isDirectory() || entry.isSymbolicLink() || (await fs.realpath(bucket)) !== bucket)
     throw new Error('Recipe artifact directory changed: ' + relativeDir);
-  const invocation = await readJson(path.join(bucket, 'recipe-invocation.json'));
-  if (
-    !invocation ||
-    !record(invocation.value) ||
-    invocation.value.version !== 1 ||
-    invocation.value.recipeRunId !== owner.recipeRunId
-  )
-    return null;
+  if ((await bucketRecipeRunId(bucket)) !== owner.recipeRunId) return null;
   const hash = createHash('sha256');
   const files = [];
   let bytes = 0;

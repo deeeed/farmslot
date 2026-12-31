@@ -1,7 +1,7 @@
 import { isRecord as isPlainRecord } from '../recipe/common.js';
 
 import type { WorkerTransport } from './agents.js';
-import type { EvalTrialIsolation } from './eval-isolation.js';
+import type { EvalTrialIsolation, EvalTrialNativeHost } from './eval-isolation.js';
 import {
   type EvalProofInput,
   type EvalTaskProfile,
@@ -336,6 +336,8 @@ export interface EvalBlindTrial extends EvalFixTurnState {
   reviewInput?: EvalReviewInput;
   forbiddenInputs: string[];
   isolation?: EvalTrialIsolation;
+  /** The native host that started the worker; absent for terminal workers and older nodes. */
+  nativeHost?: EvalTrialNativeHost;
   /** A capsule worker launched, and no dispatch before the latest one delivered a prompt. */
   unprompted?: true;
   firstOutput?: {

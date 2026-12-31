@@ -22,7 +22,13 @@ import {
 } from '@farmslot/protocol';
 
 import { groupRecipeCaptureComparisons } from './capture-comparisons.js';
-import { compareStoredClaims, deriveClaimsFromInput } from './package-claims.js';
+import {
+  compareStoredClaims,
+  deriveClaimsFromInput,
+  missingClaims,
+  namesPackageClaim,
+  stateProofSourceMismatch,
+} from './package-claims.js';
 
 /** A claim's engine-selected recorded source; fresh claims come from the package itself. */
 export interface RecordedClaimSource {
@@ -205,39 +211,6 @@ function repairFindings(
   return findings;
 }
 
-/**
- * Proof without an after capture (state-only, transcript) follows the capture rule: a recorded
- * product checkout must be the clean frozen head, or the transcript proves another commit. As for
- * captures, an unrecorded source is unavailable rather than a mismatch.
- */
-function stateProofSourceMismatch(
-  input: RecordedEvidencePackageInput,
-  indexed: readonly Record<string, unknown>[],
-  headSha: string,
-): RecipeValidationFinding | undefined {
-  // Only a qualified after capture (clean, on this head) of the selected execution's own claim
-  // stands in for the check; an unknown or retained capture does not.
-  const compared = groupRecipeCaptureComparisons(input, input.claims?.criteria ?? [], {
-    headSha,
-  }).rows.some((row) => row.after.some((media) => media.root === '' && media.eligible));
-  const product = indexed.find((entry) => entry.path === 'product-provenance.json')?.metadata;
-  if (compared || !isRecord(product)) return undefined;
-  const message =
-    product.dirty === true
-      ? 'Proof source has tracked changes'
-      : typeof product.git_ref === 'string' && product.git_ref !== headSha
-        ? `Proof ran on ${product.git_ref}, not the frozen review revision ${headSha}`
-        : undefined;
-  return message
-    ? {
-        severity: 'error',
-        code: 'comparison-source-mismatch',
-        path: 'product-provenance.json',
-        message,
-      }
-    : undefined;
-}
-
 /** Validate actual package identities before consumers derive a moment or publish evidence. */
 export function validateRecordedEvidencePackage(
   input: RecordedEvidencePackageInput,
@@ -276,9 +249,7 @@ function validatePackage(
       capture.recipeRunId !== recipeRunId ||
       !isRecord(occurrence) ||
       occurrence.nodeId !== capture.nodeId ||
-      (capture.ac !== undefined &&
-        (typeof capture.ac !== 'string' ||
-          !input.claims?.criteria.some((claim) => claim.id === capture.ac))) ||
+      (capture.ac !== undefined && !namesPackageClaim(input, capture.ac)) ||
       (capture.role !== undefined &&
         !['before', 'after', 'review'].includes(String(capture.role))) ||
       (capture.sourceCommit !== undefined &&
@@ -389,17 +360,9 @@ function validatePackage(
       issue('recipeRunId', 'Retained execution differs from the requested execution.');
     if (!isRecord(input.invocation) || input.invocation.recipeRunId !== recipeRunId)
       issue('recipe-invocation.json.recipeRunId', 'Invocation belongs to another execution.');
-  } else if (
-    indexed.some((artifact) => artifact.path === 'acceptance-status.json') ||
-    recipeRunId
-  ) {
-    issue('acceptance-status.json', 'The retained claim package must be supplied for validation.');
   } else {
-    issue(
-      'acceptance-status.json',
-      'Legacy package has no automatic claim identity; media remains explicitly untimed.',
-      'warning',
-    );
+    const missing = missingClaims(input, indexed, recipeRunId);
+    if (missing) issue('acceptance-status.json', missing.message, missing.severity);
   }
   if (input.claims && input.claims.schemaVersion !== 2) {
     issue(

@@ -56,6 +56,11 @@ mock.module('@expo/vector-icons', {
   },
 });
 
+// Skia draws the recording wave; NativeVoiceDictationBar.test.ts covers its shape.
+mock.module('@siteed/audio-ui', {
+  namedExports: { SPEECH_AMPLITUDE_RANGE: { min: 0, max: 0.2 }, WaveformPreview: () => null },
+});
+
 mock.module('expo-clipboard', {
   namedExports: {
     setStringAsync: async (value: string) => {

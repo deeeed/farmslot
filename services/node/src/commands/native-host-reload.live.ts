@@ -163,9 +163,16 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
       assert.ok(alive(pid), `native host process ${pid} survived the reload`);
     const restarted = (await call(second.port, '/state')) as {
       drainArmed: boolean;
-      host: { nativeHostSkew?: boolean; nativeHostRuntimeVersion?: string };
+      host: Record<string, unknown>;
     };
-    assert.deepEqual(restarted.host, { nativeHostSkew: true, nativeHostRuntimeVersion: '0.0.0' });
+    assert.deepEqual(restarted.host, {
+      nativeHostSkew: true,
+      nativeHostRuntimeVersion: '0.0.0',
+      nativeHostRuntimeBuild: host.runtimeBuild,
+      nativeHostEvalCapsuleVersion: host.evalCapsuleVersion,
+      // Its protocol is below what this node supports.
+      nativeHostEvalCapsuleIncompatible: true,
+    });
     assert.equal(restarted.drainArmed, true, 'the new daemon waits for idle to refresh the host');
 
     await fixture.completeTurn();

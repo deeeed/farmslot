@@ -1,0 +1,1 @@
+- Voice dictation now shows a live mirrored wave while recording. It follows quiet, normal and loud speech, and rests on a flat line when you pause.

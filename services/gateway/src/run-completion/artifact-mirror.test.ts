@@ -1182,7 +1182,7 @@ test('refreshArtifactMirror counts the promoted snapshot before clearing the mir
       assert.match(error.message, /would mirror 5 file\(s\), 1\.4 GB /);
       assert.match(
         error.message,
-        /Largest directories: artifacts\/recipe-runs\/run-1\/ 1\.4 GB in 3 file\(s\); artifacts\/ \(top-level files\)/,
+        /Largest directories by size: artifacts\/recipe-runs\/run-1\/ 1\.4 GB in 3 file\(s\); artifacts\/ \(top-level files\)/,
       );
       return true;
     },
@@ -1208,10 +1208,10 @@ test('refreshArtifactMirror fails fast on an oversized package, listing the five
     () => refreshArtifactMirror(run),
     (error: Error) => {
       assert.match(error.message, /publish package would mirror 7 file\(s\), 2\.1 GB from /);
-      assert.match(error.message, /over the cap of 2000 files \/ 1\.0 GB/);
+      assert.match(error.message, /over the size cap of 1\.0 GB\./);
       assert.match(
         error.message,
-        /Largest directories: artifacts\/recipe-library\/scratch-6\/ 600\.0 MB in 1 file\(s\); artifacts\/recipe-library\/scratch-5\/ 500\.0 MB/,
+        /Largest directories by size: artifacts\/recipe-library\/scratch-6\/ 600\.0 MB in 1 file\(s\); artifacts\/recipe-library\/scratch-5\/ 500\.0 MB/,
       );
       assert.match(error.message, /scratch-2\/ 200\.0 MB in 1 file\(s\)\. Keep clones/);
       assert.doesNotMatch(error.message, /scratch-1\//);

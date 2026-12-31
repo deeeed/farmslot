@@ -12,7 +12,7 @@ import {
   NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
   NATIVE_HOST_PROTOCOL_VERSION,
 } from './host-runtime.js';
-import { socketDirectory } from './ipc.js';
+import { NATIVE_HOST_EVAL_CAPSULE_VERSION, socketDirectory } from './ipc.js';
 import { readLastJournalInfoEntrySync } from './journal-tail.js';
 import { NativeProcessTree } from './process-tree.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
@@ -100,6 +100,7 @@ durableWrite(join(root, 'host.json'), {
   runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
   protocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
   minSupportedProtocolVersion: NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
+  evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
   supportsRuntimeUpgrade: true,
   supportsIdleRunnerUpgrade: true,
   supportsApprovalMode: true,

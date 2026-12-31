@@ -340,9 +340,10 @@ export function publishPackageWithinCaps(
 
 /**
  * Throw when the mirror would exceed PUBLISH_PACKAGE_MAX_BYTES or
- * PUBLISH_PACKAGE_MAX_FILES, naming the five largest directories (grouped two
- * levels under artifacts/) so the operator can see what to move out. A
- * truncated listing is over the file cap by construction.
+ * PUBLISH_PACKAGE_MAX_FILES, naming the cap that tripped and the five
+ * directories (grouped two levels under artifacts/) that weigh most on it, so
+ * the operator can see what to move out: by file count when the file cap
+ * tripped, else by size. A truncated listing is over the file cap by construction.
  */
 export function assertPublishPackageWithinCaps(
   entries: readonly PublishPackageEntry[],
@@ -362,17 +363,29 @@ export function assertPublishPackageWithinCaps(
     totals.files += 1;
     dirs.set(key, totals);
   }
+  const overFiles = entries.length > maxFiles || options.truncated === true;
+  const overBytes = totalBytes > maxBytes;
   const largest = [...dirs]
-    .sort((a, b) => b[1].bytes - a[1].bytes || b[1].files - a[1].files)
+    .sort(([, a], [, b]) =>
+      overFiles ? b.files - a.files || b.bytes - a.bytes : b.bytes - a.bytes || b.files - a.files,
+    )
     .slice(0, 5)
-    .map(([dir, totals]) => `${dir} ${formatBytes(totals.bytes)} in ${totals.files} file(s)`);
+    .map(([dir, totals]) =>
+      overFiles
+        ? `${dir} ${totals.files} file(s), ${formatBytes(totals.bytes)}`
+        : `${dir} ${formatBytes(totals.bytes)} in ${totals.files} file(s)`,
+    );
+  const tripped = [
+    ...(overFiles ? [`file cap of ${maxFiles} files`] : []),
+    ...(overBytes ? [`size cap of ${formatBytes(maxBytes)}`] : []),
+  ].join(' and the ');
   const counted = options.truncated
     ? `more than ${entries.length} file(s) (listing stopped), at least ${formatBytes(totalBytes)}`
     : `${entries.length} file(s), ${formatBytes(totalBytes)}`;
   throw new Error(
     `publish package would mirror ${counted} from ${workerArtifactsDir}, ` +
-      `over the cap of ${maxFiles} files / ${formatBytes(maxBytes)}. ` +
-      `Largest directories: ${largest.join('; ')}. ` +
+      `over the ${tripped}. ` +
+      `Largest directories by ${overFiles ? 'file count' : 'size'}: ${largest.join('; ')}. ` +
       'Keep clones, installs and scratch workspaces out of artifacts/.',
   );
 }

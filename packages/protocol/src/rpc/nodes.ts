@@ -10,6 +10,12 @@ export interface NodeNativeHostState {
   nativeHostRuntimeVersion?: string;
   /** The native host runs an older runtime and refreshes once its sessions go idle. */
   nativeHostSkew?: boolean;
+  /** Content hash of the runtime code a skewed native host loaded. */
+  nativeHostRuntimeBuild?: string;
+  /** Eval capsule version its native host runs, or would start on; absent from older ones. */
+  nativeHostEvalCapsuleVersion?: number;
+  /** A skewed host must not run native eval trials; older nodes omit it, which reads as true. */
+  nativeHostEvalCapsuleIncompatible?: boolean;
 }
 
 export interface NodeInfo extends PeerVersionDeclaration, NodeBuildProvenance, NodeNativeHostState {

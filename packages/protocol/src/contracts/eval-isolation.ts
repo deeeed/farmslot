@@ -19,6 +19,16 @@ export interface EvalTrialIsolation {
   probe?: { path: string; sha256: string; probedAt: string };
 }
 
+/** The native host that started a trial's worker process. */
+export interface EvalTrialNativeHost {
+  /** The worker process it describes; a resume starts another, maybe on another host. */
+  workerGeneration: string;
+  hostRuntimeBuild?: string;
+  hostEvalCapsuleVersion?: number;
+  /** The host ran an older, eval-compatible runtime and was waiting to refresh. */
+  hostUpdatePending: boolean;
+}
+
 /** Why an exposed trial carries no comparison verdict. */
 export const EVAL_EXPOSED_TRIAL_REASON =
   'Exposed trial: the operator ran it outside the blind capsule, so it is excluded from scoring.';

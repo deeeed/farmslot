@@ -27,7 +27,10 @@ import {
   addNativeProfile,
   listNativeProfiles,
 } from '@farmslot/agent-runtime/native/account-profiles';
-import { decodeRequest } from '@farmslot/agent-runtime/native/ipc';
+import {
+  decodeRequest,
+  NATIVE_HOST_EVAL_CAPSULE_VERSION,
+} from '@farmslot/agent-runtime/native/ipc';
 import { NativeSessionManager } from '@farmslot/agent-runtime/native/manager';
 import { nativeWorkerLaunchDigest } from '@farmslot/agent-runtime/native/worker-launch';
 import {
@@ -755,4 +758,34 @@ test('a replacement process that fails to start is started again on Continue', a
   assert.equal(manager.inspect('owner', worker.session.id).state !== 'failed', true);
   assert.equal(resumeRequests.length, 2);
   assert.equal(worker.events().length, 1);
+});
+
+test("a trial worker's resume carries the eval capsule version its host must have", async (t) => {
+  const worker = await exhaustedWorker(t, {
+    policy: 'same-runner-only',
+    seats: [{ id: 'a' }, { id: 'b' }],
+  });
+  writeFileSync(path.join(worker.profiles[1]!.directory, 'fails-to-start'), '');
+  const observing = worker.observe();
+  const decision = await worker.card();
+  // An eval run never switches accounts by itself, so it becomes a trial before the next resume.
+  updateRun(worker.run.id, {
+    engineState: {
+      ...getRun(worker.run.id)!.engineState,
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'experiment',
+        experimentManifestPath: '/experiment.json',
+        packagePath: '/package.json',
+        candidateStrategyFingerprint: 'fixture',
+        trialId: 'trial',
+      },
+    },
+  });
+  resolveMonitorDecision(decision.id, 'continue');
+  assert.equal(await observing, 'working');
+  assert.deepEqual(
+    resumeRequests.map((request) => request.evalCapsuleVersion),
+    [undefined, NATIVE_HOST_EVAL_CAPSULE_VERSION],
+  );
 });

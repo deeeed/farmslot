@@ -1,4 +1,4 @@
-import type { NodeBuildProvenance, NodeNativeHostState } from '@farmslot/protocol';
+import { isRecord, type NodeBuildProvenance, type NodeNativeHostState } from '@farmslot/protocol';
 
 /** A full commit id (SHA-1 or SHA-256): never a branch or other ref git would resolve. */
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -41,11 +41,35 @@ export function nodeBuildFacts(value: {
 
 /** A node's native host state, from `node.connect` or its `node.native.host` push. */
 export function nodeNativeHostFacts(value: unknown): NodeNativeHostState {
-  if (!value || typeof value !== 'object' || !('nativeHostSkew' in value)) return {};
-  if (value.nativeHostSkew !== true) return {};
-  const version =
-    'nativeHostRuntimeVersion' in value
-      ? matching(RELEASE, value.nativeHostRuntimeVersion)
-      : undefined;
-  return { nativeHostSkew: true, ...(version ? { nativeHostRuntimeVersion: version } : {}) };
+  if (!isRecord(value)) return {};
+  const reported = value.nativeHostEvalCapsuleVersion;
+  const capsule =
+    typeof reported === 'number' && Number.isSafeInteger(reported) && reported > 0
+      ? { nativeHostEvalCapsuleVersion: reported }
+      : {};
+  if (value.nativeHostSkew !== true) return capsule;
+  const version = matching(RELEASE, value.nativeHostRuntimeVersion);
+  const build = matching(DIGEST, value.nativeHostRuntimeBuild);
+  const incompatible = value.nativeHostEvalCapsuleIncompatible;
+  return {
+    nativeHostSkew: true,
+    ...(version ? { nativeHostRuntimeVersion: version } : {}),
+    ...(build ? { nativeHostRuntimeBuild: build } : {}),
+    ...capsule,
+    ...(typeof incompatible === 'boolean'
+      ? { nativeHostEvalCapsuleIncompatible: incompatible }
+      : {}),
+  };
+}
+
+/** The same state from a `native.session.metadata` answer. */
+export function nodeMetadataHostFacts(metadata: unknown): NodeNativeHostState {
+  if (!isRecord(metadata)) return {};
+  return nodeNativeHostFacts({
+    nativeHostSkew: metadata.hostUpdatePending,
+    nativeHostRuntimeVersion: metadata.hostRuntimeVersion,
+    nativeHostRuntimeBuild: metadata.hostRuntimeBuild,
+    nativeHostEvalCapsuleVersion: metadata.hostEvalCapsuleVersion,
+    nativeHostEvalCapsuleIncompatible: metadata.hostEvalCapsuleIncompatible,
+  });
 }

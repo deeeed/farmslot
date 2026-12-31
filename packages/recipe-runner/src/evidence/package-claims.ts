@@ -6,6 +6,8 @@ import {
   type RecipeClaimDeclaration,
   type RecipeClaimEvidence,
   type RecipeResolutionDocument,
+  recipeTraceEntries,
+  type RecipeValidationFinding,
   type RecipeVisualJudgment,
   type RecordedEvidencePackageInput,
 } from '@farmslot/protocol';
@@ -17,6 +19,7 @@ import {
   recordedProofRule,
   supportedProofRule,
 } from './assertions.js';
+import { groupRecipeCaptureComparisons } from './capture-comparisons.js';
 import { deriveRecipeClaims } from './claims.js';
 import { indexRecordingTimelines } from './moments.js';
 import { planRecipeEvidence } from './plan.js';
@@ -131,4 +134,105 @@ export function compareStoredClaims(
         'Stored evidence files differ from the files this execution bound to the claim.',
       );
   }
+}
+
+/**
+ * A completed `call` keeps its trace and media but no recipe, so it states no claims to verify.
+ * Its trace has to agree: the one node `call`, which ran the action the summary names, with
+ * nothing beside it but the end and HUD steps. A run stripped of its claims does not qualify:
+ * its summary has no call timings, and what is left of it still indexes a run's own records.
+ */
+function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
+  if (!isRecord(input.summary) || !isRecord(input.summary.call)) return false;
+  const { action, timings } = input.summary.call;
+  if (typeof action !== 'string' || !action || input.summary.recipeSelection) return false;
+  if (!isRecord(timings) || typeof timings.wallMs !== 'number' || indexesRunRecords(input.manifest))
+    return false;
+  if (input.recipe || input.recipeResolution || input.claims || input.invocation) return false;
+  const steps = (recipeTraceEntries(input.trace) ?? [])
+    .filter(isRecord)
+    .filter(
+      (entry) => entry.nodeId === 'call' || !['end', 'app.hud'].includes(String(entry.action)),
+    );
+  return steps.length > 0 && steps.every((e) => e.nodeId === 'call' && e.action === action);
+}
+
+/** Files a run indexes about itself; a trimmed call has none, and an action's own file names its node. */
+const RUN_RECORDS: ReadonlySet<unknown> = new Set([
+  'recipe.json',
+  'recipe-resolution.json',
+  'recipe-invocation.json',
+  'execution-provenance.json',
+  'evidence-manifest.json',
+]);
+
+function indexesRunRecords(manifest: unknown): boolean {
+  return (
+    isRecord(manifest) &&
+    Array.isArray(manifest.artifacts) &&
+    manifest.artifacts.some(
+      (entry) => isRecord(entry) && entry.nodeId === undefined && RUN_RECORDS.has(entry.path),
+    )
+  );
+}
+
+/** Whether a capture's `ac` is a claim of its package; a single-action call has none to check. */
+export function namesPackageClaim(input: RecordedEvidencePackageInput, ac: unknown): boolean {
+  if (typeof ac !== 'string') return false;
+  return isSingleActionCall(input) || !!input.claims?.criteria.some((claim) => claim.id === ac);
+}
+
+/** What to report about a package without claims; nothing when it is a single-action call. */
+export function missingClaims(
+  input: RecordedEvidencePackageInput,
+  indexed: readonly Record<string, unknown>[],
+  recipeRunId: string | undefined,
+): Pick<RecipeValidationFinding, 'message' | 'severity'> | undefined {
+  const indexesClaims = indexed.some(
+    ({ path, nodeId }) => path === 'acceptance-status.json' && nodeId === undefined,
+  );
+  if (recipeRunId && !indexesClaims && isSingleActionCall(input)) return undefined;
+  return indexesClaims || recipeRunId
+    ? {
+        severity: 'error',
+        message: 'The retained claim package must be supplied for validation.',
+      }
+    : {
+        severity: 'warning',
+        message:
+          'Legacy package has no automatic claim identity; media remains explicitly untimed.',
+      };
+}
+
+/**
+ * Proof without an after capture (state-only, transcript) follows the capture rule: a recorded
+ * product checkout must be the clean frozen head, or the transcript proves another commit. As for
+ * captures, an unrecorded source is unavailable rather than a mismatch.
+ */
+export function stateProofSourceMismatch(
+  input: RecordedEvidencePackageInput,
+  indexed: readonly Record<string, unknown>[],
+  headSha: string,
+): RecipeValidationFinding | undefined {
+  // Only a qualified after capture (clean, on this head) of the selected execution's own claim
+  // stands in for the check; an unknown or retained capture does not.
+  const compared = groupRecipeCaptureComparisons(input, input.claims?.criteria ?? [], {
+    headSha,
+  }).rows.some((row) => row.after.some((media) => media.root === '' && media.eligible));
+  const product = indexed.find((entry) => entry.path === 'product-provenance.json')?.metadata;
+  if (compared || !isRecord(product)) return undefined;
+  const message =
+    product.dirty === true
+      ? 'Proof source has tracked changes'
+      : typeof product.git_ref === 'string' && product.git_ref !== headSha
+        ? `Proof ran on ${product.git_ref}, not the frozen review revision ${headSha}`
+        : undefined;
+  return message
+    ? {
+        severity: 'error',
+        code: 'comparison-source-mismatch',
+        path: 'product-provenance.json',
+        message,
+      }
+    : undefined;
 }

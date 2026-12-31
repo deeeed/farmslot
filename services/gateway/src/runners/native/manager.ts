@@ -30,17 +30,19 @@ class GatewayNativeSessions extends NativeSessionClient {
     owner: string,
     params: NativeSessionEnsureParams,
     launch: NativeWorkerLaunch,
+    evalCapsuleVersion?: number,
   ) {
     validateNativeRunner(params.runner, params.model);
-    return super.ensureWorker(owner, params, launch);
+    return super.ensureWorker(owner, params, launch, evalCapsuleVersion);
   }
   override resumeWorker(
     owner: string,
     params: NativeWorkerResumeParams,
     launch: NativeWorkerLaunch,
+    evalCapsuleVersion?: number,
   ) {
     validateNativeRunner(params.runner, params.model);
-    return super.resumeWorker(owner, params, launch);
+    return super.resumeWorker(owner, params, launch, evalCapsuleVersion);
   }
   override ensure(
     owner: string,

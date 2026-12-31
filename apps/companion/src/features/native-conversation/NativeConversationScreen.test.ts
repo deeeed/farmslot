@@ -45,6 +45,11 @@ mock.module('@expo/vector-icons', {
   },
 });
 
+// Skia draws the recording wave; NativeVoiceDictationBar.test.ts covers its shape.
+mock.module('@siteed/audio-ui', {
+  namedExports: { SPEECH_AMPLITUDE_RANGE: { min: 0, max: 0.2 }, WaveformPreview: () => null },
+});
+
 mock.module('expo-file-system/legacy', {
   namedExports: {
     cacheDirectory: '/tmp/',
@@ -784,7 +789,7 @@ test('inline local voice dictation bar renders recording controls, inline downlo
       active: true,
       showBar: true,
       elapsedMs: 12_000,
-      waveformBars: [0.2, 0.7, 0.9],
+      waveformBars: [{ amplitude: 0.02 }, { amplitude: 0.07 }],
       canStopAndSend: true,
       micButton: {
         disabled: false,

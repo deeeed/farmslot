@@ -1,0 +1,2 @@
+- Native hosts record an `evalCapsuleVersion`, and `metadata()` reports the running host's build, that version and whether a host waiting to refresh can still run native eval trials.
+- A worker launch or resume can name the eval capsule version it needs. A host on another version refuses it with `NATIVE_HOST_VERSION_SKEW`, and the reply names the host that served it.

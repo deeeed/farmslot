@@ -49,6 +49,11 @@ function decodeWorkerRequest(method: string, owner: string, params: Record<strin
   }
 }
 
+function requiredEvalCapsule(version: unknown): number | undefined {
+  if (version === undefined || typeof version === 'number') return version;
+  throw new NativeSessionMethodError('INVALID_PARAMS', 'Expected an eval capsule version');
+}
+
 /** Private execution-node operation. The gateway derives launch settings from its run/slot config. */
 export async function routeNativeWorkerSession(
   client: NativeSessionClient,
@@ -76,6 +81,7 @@ export async function routeNativeWorkerSession(
     };
   }
   const request = decodeWorkerRequest(method, owner, params);
+  const evalCapsule = requiredEvalCapsule(params.evalCapsuleVersion);
   try {
     if (request.method === NATIVE_WORKER_COMPACT)
       return await client.compact(
@@ -112,9 +118,13 @@ export async function routeNativeWorkerSession(
         resumeCommandId: request.resumeCommandId,
       });
     if (request.method === NATIVE_WORKER_ENSURE)
-      return { session: await client.ensureWorker(owner, request.params, request.launch) };
+      return {
+        session: await client.ensureWorker(owner, request.params, request.launch, evalCapsule),
+      };
     if (request.method === NATIVE_WORKER_RESUME)
-      return { session: await client.resumeWorker(owner, request.params, request.launch) };
+      return {
+        session: await client.resumeWorker(owner, request.params, request.launch, evalCapsule),
+      };
     if (
       request.method === NATIVE_WORKER_SEND ||
       request.method === NATIVE_WORKER_STEER ||

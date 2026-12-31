@@ -1,16 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SPEECH_AMPLITUDE_RANGE, type WaveformPoint, WaveformPreview } from '@siteed/audio-ui';
+import { useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ScalePressable } from '../../../components/ui/ScalePressable';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
-import {
-  formatDictationElapsed,
-  LOCAL_VOICE_DICTATION_BAR_COUNT,
-  LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL,
-  type LocalVoiceDictationPhase,
-} from '../local-voice-dictation';
+import { formatDictationElapsed, type LocalVoiceDictationPhase } from '../local-voice-dictation';
 
-const WAVEFORM_MAX_BAR_HEIGHT = 20;
+const WAVEFORM_HEIGHT = 34;
 
 export interface NativeVoiceDictationBarProps {
   phase: LocalVoiceDictationPhase;
@@ -19,7 +16,7 @@ export interface NativeVoiceDictationBarProps {
   downloadProgress: number | null;
   canDownloadInline: boolean;
   elapsedMs: number;
-  waveformBars: readonly number[];
+  waveformBars: WaveformPoint[];
   canStopAndSend: boolean;
   onStopToDraft: () => void;
   onStopAndSend: () => void;
@@ -45,6 +42,34 @@ function CancelDictationButton({ onCancel }: { onCancel: () => void }) {
   );
 }
 
+function DictationWaveform({ points }: { points: WaveformPoint[] }) {
+  const [width, setWidth] = useState(0);
+  return (
+    <View
+      testID="companion-native-voice-waveform"
+      style={styles.waveformTrack}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+    >
+      {width > 0 ? (
+        <WaveformPreview
+          testID="companion-native-voice-waveform-preview"
+          variant="mirror-wave"
+          dataPoints={points}
+          width={width}
+          height={WAVEFORM_HEIGHT}
+          amplitudeRange={SPEECH_AMPLITUDE_RANGE}
+          sensitivity={1.4}
+          barColor={colors.accent}
+          silentBarColor={colors.textMuted}
+          centerLineColor={colors.borderSubtle}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export function NativeVoiceDictationBar({
   phase,
   statusMessage,
@@ -64,17 +89,6 @@ export function NativeVoiceDictationBar({
   if (phase === 'idle' && !statusMessage?.trim()) return null;
 
   if (phase === 'recording') {
-    const paddedBars =
-      waveformBars.length >= LOCAL_VOICE_DICTATION_BAR_COUNT
-        ? waveformBars
-        : [
-            ...Array.from(
-              { length: LOCAL_VOICE_DICTATION_BAR_COUNT - waveformBars.length },
-              () => LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL,
-            ),
-            ...waveformBars,
-          ];
-
     return (
       <View testID="companion-native-voice-bar" style={[styles.bar, styles.recordingBar]}>
         <View style={styles.recordingTopRow}>
@@ -84,25 +98,7 @@ export function NativeVoiceDictationBar({
               {formatDictationElapsed(elapsedMs)}
             </Text>
           </View>
-          <View
-            testID="companion-native-voice-waveform"
-            style={styles.waveformTrack}
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-          >
-            {paddedBars.map((level, index) => (
-              <View
-                key={index}
-                style={[
-                  styles.waveformBar,
-                  {
-                    height: Math.max(3, Math.round(level * WAVEFORM_MAX_BAR_HEIGHT)),
-                    opacity: level <= LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL + 0.02 ? 0.35 : 0.95,
-                  },
-                ]}
-              />
-            ))}
-          </View>
+          <DictationWaveform points={waveformBars} />
         </View>
         <View style={styles.recordingActions}>
           <CancelDictationButton onCancel={onCancel} />
@@ -305,17 +301,8 @@ const styles = StyleSheet.create({
   },
   waveformTrack: {
     flex: 1,
-    height: WAVEFORM_MAX_BAR_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 2,
-  },
-  waveformBar: {
-    flex: 1,
-    maxWidth: 4,
-    borderRadius: 2,
-    backgroundColor: colors.accent,
+    height: WAVEFORM_HEIGHT,
+    overflow: 'hidden',
   },
   recordingActions: {
     flexDirection: 'row',
