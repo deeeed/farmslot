@@ -1,3 +1,0 @@
-- The dispatch disk floor is held against the volume that holds the workload. A host with a small `/` and a roomy `/home` takes runs again; a root that is nearly full by its own share still refuses them.
-- A disk alert drops back by the same rule that raised it, so a small root partition that recovered from critical alerts again on its next drop without a gateway restart.
-- Slot release collects recipe artifacts with the farm's own Node. A checkout whose `.nvmrc` names a version the host never installed no longer leaves the slot held for recovery.

@@ -1,1 +1,0 @@
-- Blind review trials install the JS dependencies their checkout locks, so a reviewer no longer reads stale packages left by an earlier run. The project's install hook is told to skip skills, a failed install or a changed tracked file stops the trial, and the slot's next normal prepare does not treat that install as complete.

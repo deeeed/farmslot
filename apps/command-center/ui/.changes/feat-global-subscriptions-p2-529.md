@@ -1,1 +1,0 @@
-- Show banked resets and their expiry in Settings → Subscriptions, with a confirmed **Use reset** action for Codex accounts.

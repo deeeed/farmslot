@@ -1,12 +1,12 @@
 {
-  "version": "0.46.0",
-  "date": "2026-12-28",
+  "version": "0.47.0",
+  "date": "2026-12-31",
   "items": [
-    "Run blind review evals: a reviewer reads a pinned change and is scored on its findings",
-    "Recipe proof counts only when it ran on the commit under review with no uncommitted changes. The publish gate refuses the rest",
-    "Task and run records name the source revision of each pinned recipe library",
-    "Acceptance criteria keep only the real criteria, without subheadings, doubled labels or repeats",
-    "Projects can unlock their app before each blind eval worker with a `pre_worker_unlock` hook",
-    "Blind eval workers can no longer read reference checkouts outside their own trial"
+    "Breaking: run checks and terminals on remote machines use only the node link, with no SSH fallback. Remove `FARMSLOT_NODE_LINK_ENABLED=\"0\"` from pool settings on the gateway and the node, then restart the node",
+    "Import, update and export project packs. The gateway looks for updates about every six hours without installing them",
+    "A lead session can drive an interactive `dev` run turn by turn, then review and close it",
+    "One run at a time can use a Mac's screen. On an `attended` Mac, a signed-in person must allow each interactive run",
+    "Rate-limited chats can resume once their limit resets, and banked Codex resets can be used from Settings",
+    "A gateway restart or drain no longer fails a run whose worker is applying review fixes"
   ]
 }

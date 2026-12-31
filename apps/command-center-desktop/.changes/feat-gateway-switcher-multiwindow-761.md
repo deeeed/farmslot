@@ -1,1 +1,0 @@
-- Keep several gateways open at once, each in its own window with its own sign-in, storage and title. Switch or open them from the top bar, the Gateway menu or its shortcuts; a `farmslot://` link opens in the window used last and never changes its gateway.

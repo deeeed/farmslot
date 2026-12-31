@@ -1,1 +1,0 @@
-- The top bar shows the gateway's name and connection status. Click it to switch gateway, open one in a new window (Desktop), or manage the saved ones.

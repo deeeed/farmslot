@@ -1,3 +1,0 @@
-- Tell a parent chat once when a child's turn ends without a report, also across a gateway restart.
-- Link the PRs a standalone chat opens as created, from its `gh pr create` calls and the open PRs of its branch.
-- Show session PRs newest first, with merged and closed ones last.

@@ -1,4 +1,0 @@
-- Lease a Mac's screen to one run at a time through the capability broker (ADR-090). A second run waits in the queue, and nothing else can start on a Mac whose policy is `off`.
-- Add `computerUse.install`, `computerUse.approve` and `computerUse.revoke`. On an `attended` Mac, a signed-in person must allow each interactive run; the approval covers one lease and lapses after 10 minutes or when someone stops computer use. A gateway without accounts cannot approve.
-- When a node reconnects, the gateway asks it which lease it still holds and releases one that ended while the link was down.
-- `gateway doctor --nodes` reports each Mac's computer-use blockers.

@@ -1,2 +1,0 @@
-- Upcoming Work keeps its rows in place while queued items are retried. It shows the gateway's reason for a wait, and `Starting...` with priority and remove disabled while an item starts.
-- Upcoming Work no longer flashes its saved-queue notice, which moved the rows, on every queue update. The notice still shows when the queue cannot be refreshed.

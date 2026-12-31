@@ -1,3 +1,0 @@
-- Voice transcription takes an optional context of names. Whisper models get it as a prompt; every model has its text corrected by a fast glossary.
-- Voice transcription streams progress and partial text to clients that ask for it (`application/x-ndjson` or `text/event-stream`). Other clients get the same JSON as before.
-- `gateway.status` and sign-in name the speech-to-text model in use. `whisper-cli` commands may use `{prompt}` and `{language}`.

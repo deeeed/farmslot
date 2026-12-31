@@ -1,1 +1,0 @@
-- A native worker launch that fails because the node support bundle is still being delivered, or the node is at capacity, is retried when no worker launch was sent yet, instead of leaving the run stuck in `reconciling`.

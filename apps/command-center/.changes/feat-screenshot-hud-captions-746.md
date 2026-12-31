@@ -1,1 +1,0 @@
-- The browser proof for Run Detail captures checks screenshot captions, `agent-previews` copies and the caption position at 1440x900 and 390x844.

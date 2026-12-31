@@ -1,1 +1,0 @@
-- The publish package cap error names the cap that tripped and ranks directories by file count when it is the file cap, by size when it is the size cap.

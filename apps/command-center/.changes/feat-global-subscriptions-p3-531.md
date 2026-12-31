@@ -1,1 +1,0 @@
-- Add a browser and gateway proof for resuming rate-limited chats.

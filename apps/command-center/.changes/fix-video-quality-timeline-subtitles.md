@@ -1,1 +1,0 @@
-- `scripts/prove-recording-steps.mjs` plays a retained recording in real Chrome and checks its step bookmarks and subtitle at desktop and phone widths.

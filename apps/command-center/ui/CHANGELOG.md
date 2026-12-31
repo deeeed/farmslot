@@ -6,6 +6,101 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.44.0 - 2026-12-31
+
+- The run page of a lead-driven run shows whose turn it is, its turn and steer counts, the changes since it started, review findings, drops from its worker, and how it was closed.
+- Import a project pack from Git or an archive at `#import`. You see its commits, scripts and files before anything is installed, then follow each step live.
+- An empty farm shows "Import a farm" on Home, Fleet and Runs. Fleet says "No slots configured" instead of waiting forever.
+- Fleet and Runs show "Farm update" when a pack has a newer version.
+- The project page in Settings shows where a project came from, checks for updates, reviews them, switches automatic checks and the pack's own updater, and exports the project.
+- Runtime capabilities show whether each Mac's screen can be used, what blocks it and which run holds it, with buttons to install the driver, allow one run and stop computer use at once.
+- Show image thumbnails and file chips on queued messages, from this browser or another client, and open each in a preview with its name, type, size and a download.
+- The chat composer has one microphone button for voice dictation. Its tooltip names the engine and the shortcut, and it turns into Stop while recording. Choose On device or Gateway in Settings → Chat composer.
+- Start and stop voice dictation with `Cmd+Option+V` (`Ctrl+Alt+V` elsewhere), also while typing. Rebind it in Settings → Keyboard Shortcuts.
+- Choose the microphone for voice dictation in Settings → Chat composer. While the chosen one is not connected, the system default records.
+- Dictate into text fields outside the chat composer: the custom answers and notes of cards, queued message edits, review and decision reasons, PR comments, drop notes, and the prompts of plans, the session launcher, roadmap, backlog, quick asks, Co-Pilot instructions and the work graph quick drop. Press the microphone in the corner of the field, watch the waveform, then transcribe or cancel. Only one field or chat records at a time: starting another keeps what the first one heard, for you to transcribe or discard.
+- Settings → Chat composer has a Test microphone button. It names the microphone that really opens, shows its live level, says when it hears only silence, and records a short clip to play back.
+- A failed voice recording names the microphone it was recorded with and links to the microphone settings.
+- While you record a voice message, the bar draws what the microphone hears as a moving waveform. After 2.5 seconds of silence it says "No sound heard", so a muted or virtual microphone shows at once.
+- Dictate in English without a gateway speech service: TinyASR transcribes in the browser after one 35 MB model download, which is checked against a pinned SHA-256 and kept across reloads.
+- When the gateway also has speech-to-text, choose On device or Gateway beside Mic or in Settings. The choice is saved in the browser, and Gateway stays first until you choose.
+- Download, test and delete the English model in Settings → Chat composer.
+- Stream and control devices that no slot uses, with a notice that they are unmanaged.
+- Boot an idle simulator from the device view, and take control without a warning when no run would stop.
+- Show how many slots share a device and plain device states.
+- Over HTTPS or on localhost, a sign-in is bound to a key this browser cannot export, so a copied session token no longer connects. Existing sessions are bound on their next refresh.
+- Compare up to three live trials of one eval case from the live matrix or from the case itself, in the same workbench as archived benchmark trials.
+- Compared diffs are highlighted, with a file filter, the shared "hide tests" toggle and a unified or split layout. Diff-of-diffs and the exported HTML report colour added and removed lines.
+- The new Evidence tab shows each compared trial's screenshots and videos, its proof of every acceptance criterion and its review findings side by side.
+- The comparison scorecard covers outcome, efficiency, code footprint and configuration, each against a baseline you can choose.
+- Evals lists sort by date: choose "Newest first" (the default) or "Oldest first" on the live matrix, archived trials, datasets, their cases and a case's live trials. The choice stays in the link.
+- Eval datasets and cases show their tags. Click one to filter the list by it, or edit them in place on a dataset or an open case.
+- The `Domain` field is gone from eval case provenance. Use a tag instead.
+- Saving the provenance or tags of an eval case no longer undoes a change someone else made to it meanwhile, and the page always shows what was saved.
+- Evals datasets load their live trial counts and import marks with one `eval.dataset.list` read instead of one read per dataset. Against an older gateway each dataset is still read on its own.
+- Evals views show the newest known cases of a dataset, whether the list or the dataset's own read brought them, and a listed dataset opens without a connection.
+- Evals Datasets has a Cases list that shows every stored case once, with the datasets that hold it, its live trials from all of them, and a direct launch. Its trials open in place beside the list.
+- Datasets and cases filter by whether they have live trials. `Hide empty & superseded` leaves unused and replaced datasets out of the list, and a count brings them back.
+- Evals Launch can skip the LLM judge. Those trials are labeled `Unjudged (no LLM judge)` and never count as the same arm as a judged one.
+- An eval case shows its pull request, Jira ticket, base and merge commits as links under its title, with its domain, split, cohort and merge date. They can be edited there and never reach a worker.
+- Eval cases switch from a `Case X of Y` list between Previous and Next, and `Launch trial` opens Launch with only that case picked.
+- The worker prompt of an eval case is formatted and has a Copy button. Its intake stays closed when nothing was stored.
+- Live trials of an eval case show side by side with their status, duration, turns and cost against a baseline you can pin, and link to Run details and the diff.
+- Cases imported from past runs keep the pull request, commits and Jira ticket their run recorded.
+- Evals Results shows live trials by case, with every rerun of a task in order and what changed on each relaunch. Switch to "By batch" for the previous grouping; the choice and the folded groups stay in the link.
+- Long live lists render only the rows near the viewport. Fold a case, fold them all, or jump straight to one.
+- "Live matrix" and "Scorecards" are now "Cases" and "By setup", each with a line that says what it shows.
+- The publication gate button reads "Attest and publish PR" when publishing also records your attestation.
+- Every Evals view shows the same runner, model and effort badge as Runs, with a chip for the slot or a harness that differs from its runner. Task profiles and recipe arms are badges too.
+- A live scorecard opens its trials in the right panel, where each trial opens as run details and trials of one case can be compared, across scorecards too. Picked trials stay picked in the list, so a phone can compare across scorecards as well.
+- An exported comparison names a dataset only when every compared trial was launched from it.
+- A live trial of an eval case opens its run details and diff in the right panel, with a way back to the case.
+- Live scorecards show done, active and failed trials as pills, and count unreviewed trials apart from the pass rate. On narrow screens each scorecard is a card.
+- Area and size filters stand with the benchmark archive, which is all they narrow.
+- The Evals guide starts closed on a gateway that already has datasets or trials. `? Guide` opens it.
+- The top bar shows the gateway's name and connection status. Click it to switch gateway, open one in a new window (Desktop), or manage the saved ones.
+- Add Settings → Subscriptions with quota pace, login health and usage per account, opened with `Mod+U`.
+- Mask account emails by default and shorten the per-machine quota rows to the window closest to its limit.
+- Show banked resets and their expiry in Settings → Subscriptions, with a confirmed **Use reset** action for Codex accounts.
+- Rate-limited chats show a banner with Resume at reset, Switch account and Dismiss. Settings can resume them automatically; it is off by default.
+- Show skeletons while views, chats, slots and workspace files load over a slow link. Views that were still loading used to be blank.
+- Cache the app's files in a service worker for browser users, so reloads start without waiting for the network. It leaves `/ws`, `/api/*`, sign-in and media alone, and Desktop does not use it.
+- Pause and resume eval groups from Plan, Backlog & Queue. Queued cells stay listed while paused.
+- Adopt a published PR from the publish gate or a held run: enter the PR URL, the reviewed commit and a reason. It needs a person's sign-in. A held review result is accepted at the same time, which closes the run; the form says so first.
+- The lightbox, comparison view and evidence strips title each screenshot with its intent, outcome, step number and duration, below the image.
+- `agent-previews/*.webp` copies no longer repeat a screenshot that is already in the list.
+- Show a session's open and newest PR first in pills and linked work.
+- A dictated recording appears at once and is kept until its text is in your message. If the gateway cannot be reached, play it, retry the gateway, transcribe it on this device or discard it, also after a reload.
+- Dictation shows the upload percentage and the words as the gateway recognizes them, and spells the names of your repositories, branches, nodes and slots.
+- The Mic button is now Voice. A microphone that does not open explains the cause and how to fix it, with Try again and Dismiss.
+- Voice settings show the speech-to-text model of the gateway.
+- Press Enter, Cmd+Enter or Ctrl+Enter in a chat card's text field to send the card's main action.
+- Checklist steps in Slot View's Task tab open when clicked and stay open as the worker goes on. Folders and filters open beside them stay as they were too.
+- Step progress in Run details lists every step whenever it is open, also while the worker fixes a review, instead of only the current one.
+- Long runner and model names wrap inside their card in Run details.
+- Back and Forward (`Cmd+[`, `Cmd+]`, `Alt+Left`, `Alt+Right`) move one screen at a time: opening a panel, step or folder no longer adds a stop. In the Desktop app `Cmd+[` and `Cmd+]` also work on keyboards that have no bracket key, and on Dvorak in both.
+- In Slot View the chat docked `Left` or `Right` has a full-height column of its own, outside the files and the editor. Terminal, Task and Problems stay in a panel below the editor that opens, closes and resizes separately. Docked `Bottom`, the chat is a tab of that panel as before.
+- Runner names in the runner badge, and the `EVAL` and `BLIND` markers, are readable on every row: at least 4.5:1 contrast for every runner.
+- Dispatch queue rows show the project, flow, runner, model, effort and slot as the same badges Runs and Evals use.
+- The compact queue above Runs can be minimized to a short summary, and opens minimized when it has more than three items.
+- The Devices page says a missing device tool "is not installed on this host" instead of showing the raw shell error.
+- Eval badges use the colors of regular flow badges: `EVAL · QA` is teal for QA and proof trials, `EVAL · REVIEW` is cyan, and `EVAL · DEV` and `EVAL · BUG` match `DEV` and `BUG`.
+- A terminal no longer resizes the shared tmux session when the layout shifts by less than a text row, and no longer re-renders when its tmux windows did not change.
+- The chat composer no longer shows the "An earlier generation has an unconfirmed outcome" notice after a resume.
+- The running count beside Runs in the sidebar is white on a deeper accent fill, so it is easier to read.
+- Upcoming Work keeps its rows in place while queued items are retried. It shows the gateway's reason for a wait, and `Starting...` with priority and remove disabled while an item starts.
+- Upcoming Work no longer flashes its saved-queue notice, which moved the rows, on every queue update. The notice still shows when the queue cannot be refreshed.
+- Send any number of messages in a row: each shows as "Sending…" in the queued strip and goes out in order. One whose delivery is unconfirmed has its own Retry and Dismiss, and the rest continue.
+- The Pinned Workspaces "stale" notice is now a small pill in the section's header, so the cards no longer jump. It waits 10 seconds instead of one.
+- Blind review trials show as `EVAL · REVIEW` in Runs, run detail, compare and family views, not as the flow that carries them.
+- The recording viewer marks every step on the scrubber: click a bookmark, or use Previous step and Next step, to jump to it.
+- A subtitle over the video shows the running step and whether it passed; the Subtitles button hides it.
+- Where several steps share one spot on the scrubber, a click lists them to choose from. A tall phone recording is no longer cut off at the top on a desktop. On a phone the viewer's header scrolls away, so the picture, subtitle and bookmarks fit on screen.
+- Space activates a viewer button reached with the keyboard instead of toggling playback.
+- Open Command Center with about 17 kB less compressed JavaScript: the step bar of pinned runs and four chat, plan and fleet data modules now load when first needed.
+- Evals and Runs no longer time out on a farm with more than 1,000 live runs. Opening them and `Refresh runs` read a version list and compact rows of the runs that changed, where they used to read every run in full each time.
+- Lists show every live run, not only the newest 1,000.
+
 ## 0.43.0 - 2026-12-28
 
 - Add review cases to the Evals launch form and the dataset editor, with base and head commits, and show finding counts beside each result package.

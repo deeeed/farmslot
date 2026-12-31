@@ -1,2 +1,0 @@
-- Use a banked Codex reset with `providerAccounts.useReset`: one attempt per account across machines, the same idempotency key after a timeout or restart, and an audit trail in `account-resets.ndjson`.
-- End an account's cooling after a reset only when a new sample shows quota in every window.

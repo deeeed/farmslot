@@ -1,1 +1,0 @@
-- A terminal no longer resizes the shared tmux session when the layout shifts by less than a text row, and no longer re-renders when its tmux windows did not change.

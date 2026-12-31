@@ -1,2 +1,0 @@
-- Evals and Runs no longer time out on a farm with more than 1,000 live runs. Opening them and `Refresh runs` read a version list and compact rows of the runs that changed, where they used to read every run in full each time.
-- Lists show every live run, not only the newest 1,000.

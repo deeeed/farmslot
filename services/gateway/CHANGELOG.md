@@ -6,6 +6,146 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.47.0 - 2026-12-31
+
+- Breaking: the program check before a run prepares a remote slot always uses the node link. On a machine whose pool sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`, runs that prepare the slot now fail; remove the setting on the gateway and the node, then restart the node. An offline node fails the check and is named in the error.
+- Report slot connectivity as `node-link` instead of `ssh` in `slot check` and prepare steps: `Connected via node-link` or `Node offline`, with the reason. The `health.ssh` field keeps its name for existing clients, and the unused `host` value is gone from `slot.check.info`.
+- Breaking: remote terminals open and scroll only over the node link; the gateway no longer runs `ssh -t … tmux attach`. On a machine whose pool sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`, opening, scrolling or reinitializing a terminal now fails with `NODE_LINK_DISABLED` and names the setting to remove. An offline node is named in its own error. On the gateway's own machine, a terminal opened after the setting changed replaces the one opened before.
+- Stop terminals on the gateway's own machine from tearing during full-screen repaints: with tmux 3.2 or later, each repaint now arrives as one update, as it already did for remote terminals.
+- Run lead-driven interactive `dev` runs (ADR-088). The checkout uses a built-in `interactive` prepare profile that only runs Git and warns when dependencies are older than the lockfile. A pack opts in for lead sessions with `default_lead_run_mode: "interactive"`.
+- The lead gets one message when its worker ends a turn, asks a question or reports it is done, with the name of whoever spoke to the worker last. The stall timer stops while the run waits on the lead, and the lead gets one reminder after 4 hours.
+- Add `run.review` and `run.close`. Close saves the final diff, a patch of uncommitted files and the cost, then frees the slot. The branch SHA of discarded work is recorded on the run. A close interrupted by a gateway stop finishes when you run it again without flags, and its slot cannot be released while the cleanup still runs. Close deletes only files it recorded and never moves an existing branch. It refuses, and names the paths, when it would take away the ignore rule of a file on disk.
+- A worker of a lead-driven run gets `FARMSLOT_RUN_ID` and `FARMSLOT_TASK_DIR`; no launch option can override them.
+- Dispatch records how long admission, the auth check, launch and the first prompt took.
+- Import, update and export project packs, and check them for updates, through six administrator RPCs. An import runs in its own process and survives a gateway restart.
+- Look for pack updates about every six hours, without installing them.
+- Run a pack's `hooks.auto_update` only when the operator allows it. Packs installed before keep running theirs.
+- Refuse new runs, slot prepares and reservations for a project while it is being imported or updated.
+- Report an empty fleet, not an unreadable one, on a farm without machines.
+- Refuse a pool edit when the file changed since it was opened, so an import's new slots are not lost.
+- Lease a Mac's screen to one run at a time through the capability broker (ADR-090). A second run waits in the queue, and nothing else can start on a Mac whose policy is `off`.
+- Add `computerUse.install`, `computerUse.approve` and `computerUse.revoke`. On an `attended` Mac, a signed-in person must allow each interactive run; the approval covers one lease and lapses after 10 minutes or when someone stops computer use. A gateway without accounts cannot approve.
+- When a node reconnects, the gateway asks it which lease it still holds and releases one that ended while the link was down.
+- `gateway doctor --nodes` reports each Mac's computer-use blockers.
+- Route `native.session.attachment.read` to the node that holds the session, for its owner or a pinned worker view.
+- Stream and control simulators and Android devices that no slot uses. Devices a slot uses keep their run fence.
+- Show the real name and connection state of paired iPhones and iPads.
+- A person's device session can be bound to a key that stays on the device (ADR-087). It then connects with a single-use ticket, and its access and refresh tokens open no socket without that key. `FARMSLOT_GATEWAY_DPOP` is `optional` by default, so older clients still sign in. `required` refuses people without a key and `off` hides the new routes.
+- `farmslot_auth_connects_total` counts sign-ins by client kind and method.
+- Native eval trials start on a host that is waiting to refresh when its protocol and eval capsule version match. Only an incompatible host, or one from before the version existed, is refused with `EVAL_NATIVE_HOST_STALE`.
+- A native eval trial records the runtime build and eval capsule version of the host that ran it, and whether that host was waiting to refresh.
+- Archived benchmark comparisons count patch lines with the same shared reader as live ones. An empty patch now counts no files.
+- Eval datasets and cases store `tags`, and `eval.dataset.update` edits a dataset in place. An upsert that names no tags keeps the stored ones, and tags never reach a worker.
+- `eval.dataset.list` returns the cases of every listed dataset in one answer when `includeCases` is true, in the order and form of `eval.dataset.get`. The operator-only reference facts stay with `eval.dataset.get`.
+- `eval.dataset.get` returns the pull request, commits, branch, merge date and diff size held in each case's reference package, and skips packages it cannot read.
+- `eval.dataset.case.upsert` refuses provenance links that are not `http` or `https`, short commit ids and malformed Jira keys or dates.
+- Run lists say which skills, harness and library versions an eval trial ran with. Rows of such trials that a client kept from an earlier version are read again once.
+- The gateway warns once when RPC responses pass 8 MiB, reads stay over 5 seconds, the event loop stalls or requests pile up waiting for a node, and when a disk is falling fast enough to fill within an hour. A tripwire that alerted stays quiet for an hour.
+- A node reconnect no longer stops the orphaned-slot pass with "Native worker belongs to another principal". The pass acts for the gateway instead of the node that connected, and a slot whose worker belongs to another principal is left to its owner while the other slots are still cleaned up.
+- Task debriefs whose retained bundle is no longer stored are listed in one line after a restart instead of one warning each.
+- Attribute subscription usage to an opaque account reference, including chats that switch profile midway.
+- Cool only the spent Antigravity model pool, so the other pool keeps serving.
+- Serve the `90d` analytics window.
+- Use a banked Codex reset with `providerAccounts.useReset`: one attempt per account across machines, the same idempotency key after a timeout or restart, and an audit trail in `account-resets.ndjson`.
+- End an account's cooling after a reset only when a new sample shows quota in every window.
+- Resume a rate-limited chat once after its usage limit resets, when asked for or when the new setting is on. A limit that still applies is retried after 2, 5 and 15 minutes, then the chat's owner is told.
+- Gzip Command Center HTML, scripts, styles, JSON and SVG for clients that accept it.
+- Answer a missing `/assets/*` file with 404 instead of the app's page, so a reverse proxy can cache `/assets/` for a year. Real assets stay `immutable`.
+- Answer `HEAD` for the UI like `GET`, without a body.
+- Drop a node connection that stops answering within 40 seconds. `FARMSLOT_NODE_HEARTBEAT_MS` changes the 10-second interval.
+- Open slot terminals over the node's own connection when its pool names no SSH host, or the gateway cannot reach that host. `FARMSLOT_NODE_LINK_ENABLED` still decides when it is set.
+- Serve the next run waiting for a shared simulator or phone when a queued run ends, is cancelled or its slot is reset.
+- Count failed runs as settled, so retention sweeps their storage without archiving them first.
+- Collect the bundles only a deleted run used when `run.delete` asks for it.
+- When a host loses its outbound network (no probe target answers, twice in a row), the gateway warns once, and `fleet.status` shows the failed probes under `machines[].system.egress`. New runs go to another host, or wait there until the network is back, pinned runs included. A run that already prepared waits before its worker launches.
+- Automatic stuck, idle and waiting nudges are held while the worker's host has no outbound network, so an outage no longer spends nudges or disqualifies a blind trial. The run records the hold on its monitor step.
+- A slot whose configured iOS simulator or Android AVD does not exist on its host is skipped before it is claimed. A run pinned to it, or with no other slot, fails at find-slot with the device and host named instead of partway through prepare.
+- `slot.prepare` checks that the simulator or AVD exists before it stops the slot's old worker or starts any prepare phase.
+- Breaking: every remote machine now uses its node link unless its pool sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`. The gateway no longer tries SSH first or falls back to it. While a node is offline, work for its slots fails and names the node to start.
+- Push fixtures to remote slots over the node link instead of running `sync-fixtures.sh` through SSH. The files are checked and installed in one step on the node.
+- Run node commands with fewer round trips: a durable command to an up-to-date node takes two requests instead of three and half the disk syncs, and `file.inspect` and tmux session checks no longer write receipts.
+- Warn at startup and in `farmslot doctor` when the gateway accepts unencrypted connections on every network interface. A gateway bound to one address, such as a Tailscale IP, now also listens on `127.0.0.1` for local clients.
+- Stop pages served from other `localhost` ports from sending the sign-in cookie to the gateway or making credentialed cross-origin requests.
+- Pause an eval group: its queued cells stay in the queue and none starts until it is resumed. The pause survives a gateway restart.
+- An eval trial started outside the queue counts toward its group's cap even when its tag has stray spaces, and the queue shows the new running count.
+- Acceptance criteria read from a ticket no longer keep their authored `AC-7:` or `AC7:` label, and a heading inside the list is no longer listed as a criterion.
+- If the saved eval caps cannot be read at startup, every eval group is held instead of losing its pause.
+- Remote clients keep one compression window per connection, so a streamed turn costs a fraction of the bytes it did. Frames that carry a credential, and every request to a node, stay outside it.
+- CI fails a change that makes a remote client pay more bytes or frames for sign-in, opening a chat, streaming a turn or resuming after a drop.
+- Keep a chat's live copy for five minutes after its only viewer leaves or loses its connection, so a phone that comes back receives only what it missed.
+- Tell a parent chat once when a child's turn ends without a report, also across a gateway restart.
+- Link the PRs a standalone chat opens as created, from its `gh pr create` calls and the open PRs of its branch.
+- Show session PRs newest first, with merged and closed ones last.
+- Measure a key typed during the attach, and a viewer that stops reading, in the terminal link benchmark.
+- Voice transcription takes an optional context of names. Whisper models get it as a prompt; every model has its text corrected by a fast glossary.
+- Voice transcription streams progress and partial text to clients that ask for it (`application/x-ndjson` or `text/event-stream`). Other clients get the same JSON as before.
+- `gateway.status` and sign-in name the speech-to-text model in use. `whisper-cli` commands may use `{prompt}` and `{language}`.
+- `farmslot run adopt-published-pr --attest-reviewed-publication` on an already merged PR no longer refuses to continue the run because its local CI receipts are stale or missing. Acceptance, worker progress, slot ownership and pending decisions are still checked, and an unmerged PR, an unattested content match or a service adoption still needs current receipts.
+- `farmslot run adopt-published-pr` works for a global-admin service principal when the PR matches the reviewed patch. Attesting a head still needs a person's device session.
+- Publishing refuses a repository owner missing from `github-accounts.json` before it uploads, pushes or opens a PR, instead of using the active `gh` account. Other GitHub writes to that owner, such as review comments, refuse too. Without that file nothing changes.
+- Blind review trials launch Claude in a terminal without the operator's own `~/.claude/CLAUDE.md`, rules and settings.
+- Retrying `run adopt-published-pr` on an attested merged PR now continues a run whose finalize or complete step was refused right after the adoption, for example by a gateway restart. Holds from before the adoption, other refusal reasons and service retries still wait for a person.
+- Blind eval reviewers may read their recipe library's review rules, and record checklist rows that need a reference checkout as `N/A: blind eval` instead of closing the review as blocked.
+- A reviewer that closes as blocked or failed is reported as `review-blocked` or `review-failed` with its own reason, not as `no-feedback-file` or a missing result file, also after a partial worker fix. The review timeline shows that round as skipped instead of passed.
+- Blind review trials prepare their slot with Git only. They no longer sync fixtures, install dependencies, run preflight or wait for a device, a browser permit or the project's prerequisites, so a missing Runway build cannot stop a trial whose worker only reads code. Their readiness and launch checks need a Node that starts and run no package manager or Ruby, and dispatch starts no trial browser. A run that names a prepare profile still gets that profile.
+- Blind review trials install the JS dependencies their checkout locks, so a reviewer no longer reads stale packages left by an earlier run. The project's install hook is told to skip skills, a failed install or a changed tracked file stops the trial, and the slot's next normal prepare does not treat that install as complete.
+- The publish package cap error names the cap that tripped and ranks directories by file count when it is the file cap, by size when it is the size cap.
+- The device list no longer reports a missing `simctl`, `adb` or `emulator` on a machine whose slots configure no device for that tool. A missing tool that is needed is reported as "not installed on this host".
+- `farmslot gateway drain`, `farmslot node drain` and `--drain` deploys no longer wait for a run whose worker is applying review fixes, blind eval trials included. The re-review starts once the drain ends, or after the restart. Runs still launching a worker, delivering feedback or running a reviewer keep blocking a drain.
+- A gateway restart while a blind eval trial's worker holds an accepted review fix resumes that fix instead of ending the trial's fix turn. The findings are not sent again, and the round counts once. A restart at any other point of the fix turn still ends it with the completed rounds.
+- A review waiting on its worker's fix no longer fails when its node is draining or briefly unreachable.
+- A gateway restart during a second or later automatic review fix no longer allows an extra fix pass.
+- A gateway restart no longer fails a run whose worker is applying review fixes when the slot's node takes longer than 15 seconds to reconnect. Recovery waits up to two minutes for the node, without holding back runs on other nodes.
+- A review fix whose worker started or reopened it while the gateway was down is no longer ignored when it completes on a remote node.
+- Replaying the review step while a review fix is still active keeps the fix passes already used, so the replay allows no extra automatic pass.
+- After a gateway restart, a last automatic review fix whose worker never answers is reported as sent but unanswered.
+- Acceptance criteria written as `AC-1. …`, `AC-1) …` or `AC-1 - …` lines are read like `AC-1: …`, so a blind eval run checks each one instead of a single wrong criterion.
+- A blind eval problem that lists no criteria is named by its task, not by an opening isolation paragraph.
+- Open `127.0.0.1` first when the gateway binds one network interface, and keep serving it while that address is missing, such as before Tailscale starts. The gateway retries every 5 seconds and `gateway.doctor` warns until the address opens.
+- Serve `wss://` on `127.0.0.1` too when the gateway binds one network interface.
+- Offer the Tailscale Serve URL when pairing with a gateway bound to one interface, and offer direct URLs only for listeners that are open.
+- Report every listener in `/health` and `gateway.status`, and include the TLS port in `gateway.status`.
+- Point local Co-Pilot sessions at the loopback listener when there is one.
+- Blind Pi trials read only the checkout's own `AGENTS.md` or `CLAUDE.md`, never one from a parent directory such as the operator's home.
+- An eval run that enters review while its node reconnects, as after a gateway restart, now waits about a minute for the worker's state, and longer for its node to admit the run's sources, instead of failing at once. A failure names the state it saw.
+- A review launch waits for a node support bundle that is still being delivered instead of failing with `is not valid JSON`.
+- The cleanup retry of a cancelled eval run returns its dirty checkout to idle and frees the slot instead of repeating every minute.
+- An eval run sent back to its worker, for example for stale CI receipts, goes on monitoring that worker instead of preparing the slot again over its changes.
+- Honor a valid no-rerun decision when a PR is prepared: recipe captures recorded before the publication head are left out of the PR instead of being published as its evidence. A no-rerun file that is malformed or gives no reason refuses the stale attempt and says what to correct.
+- Drop a frozen node over `wss://`, and keep workspace panels working when the system has no file watchers left.
+- Send device video to remote viewers without recompressing it. H.264 did not shrink, so the gateway spent CPU on every frame for nothing.
+- Closing a lead-driven run again after an interrupted close no longer fails at random with "The checkout changed since it was read", and no longer misses an edit made in the same second as the last Git command.
+- Closing a lead-driven run refuses, and names the file, when an ignored file stands where a tracked directory has to be restored. It was deleted before.
+- Closing a lead-driven run checks all directories that lose their ignore rule together, where it ran two Git commands for each.
+- The dispatch disk floor is held against the volume that holds the workload. A host with a small `/` and a roomy `/home` takes runs again; a root that is nearly full by its own share still refuses them.
+- A disk alert drops back by the same rule that raised it, so a small root partition that recovered from critical alerts again on its next drop without a gateway restart.
+- Slot release collects recipe artifacts with the farm's own Node. A checkout whose `.nvmrc` names a version the host never installed no longer leaves the slot held for recovery.
+- A native worker launch that fails because the node support bundle is still being delivered, or the node is at capacity, is retried when no worker launch was sent yet, instead of leaving the run stuck in `reconciling`.
+- The idle dev-server cap no longer stops Metro while the slot holds a device lease (simulator, emulator or phone) or the gateway runs a recipe on it, even after the worker session ended. The idle limit applies again once they are released.
+- `farmslot doctor --nodes` now warns when the gateway's own `native/host.js` still runs an older runtime after a deploy, not only when a node's does.
+- A reviewer can confirm or reject a visual claim backed only by a screenshot when the recipe's target cannot record video.
+- Terminal performance checks now measure half-drawn repaints, redundant resizes, and keystroke echo on a slot session.
+- A blind review trial's `TASK.md` holds only its checklist and the blind review rules; the pack's task addendum, the diff-scope rule and the runtime capability plan are left out.
+- Blind trials with their own template no longer fail the blind input guard: the worker gets a neutral template name instead of the gateway path, which could contain the source PR number.
+- Blind review trials run without agent skills: the runner's skill discovery is off, and the checkout's installed skills are parked until the slot is restored.
+- Blind review trials no longer start the slot's dev server, browser or device, and skip the `pre_worker_unlock` hook.
+- A review whose native reviewer could not be confirmed as started now asks what to do. Replay reattaches to that reviewer and takes its verdict instead of refusing with `session-unavailable`; when the earlier review session cannot be continued, a fresh one reviews the changes since that round, or says when that round's findings are gone and a COLD review is needed.
+- A blind trial whose native host stops now waits 15 minutes for `farmslot run resume` instead of failing within a minute, and shows the deadline. Other runs go straight to their operator.
+- A tmux log pipe left in one slot's checkout no longer blocks that slot's cleanup, and gateway-started tmux servers no longer run inside a checkout.
+- Fix slot prepare failing with "not on this machine" on Macs whose `hostname` ends in `.local`.
+- A request path the filesystem cannot look up, such as one with a segment over 255 characters, no longer crashes the gateway. It is answered like any other missing file.
+- Queued eval cells that wait for a stale native host stay queued, instead of starting and being put back on every dispatch attempt.
+- `dispatch.queue.list` and `queue.updated` keep a row that is starting, with status `dispatching`, until its run exists or it is queued again. `dispatch.queue.remove` refuses a row that is starting.
+- A queued eval cell whose trial is already recorded is still returned at once when its native host is stale.
+- A recipe recording retained straight from its slot keeps its step timeline, so the viewer no longer reports "No verified recording timeline is available." Output captured before this change gets it on its next capture.
+- Mobile and browser slots on one host now take turns for the heavy parts of a run: dependency install, preflight through its health check, and the runtime boot before a worker launches. Git, fixtures and task setup no longer wait for another slot. A run that waits shows a `host-permit` step naming the slot and phase it queued behind. The default is one at a time per host; set `FARMSLOT_MAX_CONCURRENT_HEAVY_PREPARE` in the pool `env` or on the gateway to allow more. It replaces `FARMSLOT_MAX_CONCURRENT_BROWSER_PREPARE`, which is no longer read.
+- Fixture sync installs its rendered files in one step instead of several processes or SSH calls per file, and refuses destinations that leave the checkout on remote slots too.
+- A native dispatch checks a retained task's receipt first and verifies the whole pinned installation once, right before the worker starts, instead of twice.
+- A remote viewer of a streaming chat gets about 8 frames a second instead of about 30: updates gather for 100 ms. A client on the gateway's own machine still gets each update at once.
+- Retained run artifacts answer `If-None-Match` with 304, and JSON, logs, reports and other text are sent gzipped to clients that accept it.
+- The CI wire budget holds a streamed turn to 40 frames and 31,000 bytes, from 140 and 42,000.
+- Build each run's `run.list` summary row once per change, together with its version, so a list of 1,000 rows is served from memory.
+
 ## 0.46.0 - 2026-12-28
 
 - Run blind `review` eval trials: a reviewer reads a frozen base to head change on neutral commits, leaves `review-report.md` and `line-comments.json`, and is scored on its findings. A trial that changes its checkout is invalid, also after its reviewer reports completion.

@@ -1,5 +1,0 @@
-- Gzip Command Center HTML, scripts, styles, JSON and SVG for clients that accept it.
-- Answer a missing `/assets/*` file with 404 instead of the app's page, so a reverse proxy can cache `/assets/` for a year. Real assets stay `immutable`.
-- Answer `HEAD` for the UI like `GET`, without a body.
-- Drop a node connection that stops answering within 40 seconds. `FARMSLOT_NODE_HEARTBEAT_MS` changes the 10-second interval.
-- Open slot terminals over the node's own connection when its pool names no SSH host, or the gateway cannot reach that host. `FARMSLOT_NODE_LINK_ENABLED` still decides when it is set.

@@ -1,2 +1,0 @@
-- Honor a valid no-rerun decision when a PR is prepared: recipe captures recorded before the publication head are left out of the PR instead of being published as its evidence. A no-rerun file that is malformed or gives no reason refuses the stale attempt and says what to correct.
-- Drop a frozen node over `wss://`, and keep workspace panels working when the system has no file watchers left.
