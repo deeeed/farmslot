@@ -9,7 +9,7 @@ import {
   type RuntimeCapabilityProviderConfig,
 } from '@farmslot/protocol';
 
-import { nodeOnSocket } from '../fleet/machine-registry.js';
+import { getNode, nodeOnSocket } from '../fleet/machine-registry.js';
 import { getMachineHealth, setComputerUseHealth } from '../fleet/node-health.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
@@ -87,13 +87,21 @@ export function acceptComputerUseHealth(ws: WebSocket, payload: unknown): string
   return machine;
 }
 
+/** What the previous connection reported says nothing about this node, which may be an older one. */
+export function forgetComputerUse(machine: string): void {
+  if (getMachineHealth(machine)?.computerUse) setComputerUseHealth(machine);
+}
+
 /**
  * A node (re)connected. Its lease ended with the old connection, so drop the record at once:
  * reading full readiness takes seconds, and until then the record would look alive.
  */
 export async function reconcileComputerUse(machine: string): Promise<void> {
   if ((await computerUsePolicy(machine)) === 'off') return;
+  const connection = getNode(machine)?.ws;
   const health = (await askNode(machine, 'status', {}, STATUS_TIMEOUT_MS)) as NodeComputerUseHealth;
+  // Another connection took over meanwhile; its own reconcile asks again.
+  if (getNode(machine)?.ws !== connection) return;
   // Before any lease moves on: the next run is refused on a Mac that has reported nothing.
   setComputerUseHealth(machine, health);
   if (!health.lease) await releaseEndedLeases(machine);

@@ -13,6 +13,8 @@ export interface LeaseRecord extends NodeComputerUseLease {
   driver?: ProcessIdentity;
   /** Apps this lease launched. An app that was already open is never listed. */
   apps: ProcessIdentity[];
+  /** Apps that opened during a launch the driver did not live to report: maybe a person's. */
+  unsure?: ProcessIdentity[];
 }
 
 /**
@@ -79,13 +81,14 @@ export async function claimLease(directory: string, record: LeaseRecord): Promis
 }
 
 /** Save changes to a lease that still stands; one that was ended meanwhile is never written back. */
-export async function updateLease(directory: string, record: LeaseRecord): Promise<void> {
-  if ((await readLease(directory))?.leaseId !== record.leaseId)
-    throw new Error(`lease ${record.leaseId} was ended`);
-  const next = `${leasePath(directory)}.next`;
-  await writeFile(next, JSON.stringify(record), { mode: 0o600 });
-  await rename(next, leasePath(directory));
-}
+export const updateLease = (directory: string, record: LeaseRecord): Promise<void> =>
+  withMacLock(directory, async () => {
+    if ((await readLease(directory))?.leaseId !== record.leaseId)
+      throw new Error(`lease ${record.leaseId} was ended`);
+    const next = `${leasePath(directory)}.next`;
+    await writeFile(next, JSON.stringify(record), { mode: 0o600 });
+    await rename(next, leasePath(directory));
+  });
 
 export async function dropLease(directory: string): Promise<void> {
   await rm(leasePath(directory), { force: true });

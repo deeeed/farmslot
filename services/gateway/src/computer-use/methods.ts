@@ -8,16 +8,18 @@ import type {
   ComputerUseRevokeResult,
   NodeComputerUseHealth,
   NodeComputerUseStopResult,
+  RuntimeCapabilityLease,
 } from '@farmslot/protocol';
 
 import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { getRun } from '../runs/store.js';
+import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
 import { approveRun, dropApprovals } from './approvals.js';
 import { computerUseLeases, releaseComputerUseLease } from './health.js';
-import { askNode, computerUsePolicy, countStop, driverPin } from './node.js';
+import { askNode, beginStop, computerUsePolicy, driverPin, watchStops } from './node.js';
 
 const INSTALL_TIMEOUT_MS = 11 * 60_000;
 const REVOKE_TIMEOUT_MS = 60_000;
@@ -55,13 +57,36 @@ export async function computerUseApprove({
   runId,
   machine,
 }: ComputerUseApproveParams): Promise<ComputerUseApproveResult> {
+  const stopped = watchStops(machine);
   if ((await computerUsePolicy(machine)) !== 'attended')
     throw new GatewayMethodError('INVALID_PARAMS', `${machine} is not an attended Mac.`);
   const run = getRun(runId);
   if (!run) throw new GatewayMethodError('RUN_NOT_FOUND', `Run ${runId} was not found.`);
   if (run.mode !== 'interactive')
     throw new GatewayMethodError('INVALID_PARAMS', 'Only an interactive run may be approved.');
+  if (stopped())
+    throw new GatewayMethodError(
+      'COMPUTER_USE_STOPPED',
+      `Computer use on ${machine} was just stopped. Allow the run again if you still want it.`,
+    );
   return { runId, machine, expiresAt: approveRun(machine, runId) };
+}
+
+const unreleased = (machine: string) =>
+  computerUseLeases(machine, ({ state }) => state !== 'released');
+
+/** Release lease records one by one; what could not be released, in words. */
+async function releaseAll(leases: RuntimeCapabilityLease[]): Promise<string[]> {
+  const failures: string[] = [];
+  for (const lease of leases) {
+    try {
+      const result = await releaseComputerUseLease(lease);
+      failures.push(...result.failures.map(({ reason }) => reason));
+    } catch (error) {
+      failures.push(`${lease.slotId}: ${(error as Error).message}`);
+    }
+  }
+  return failures;
 }
 
 /**
@@ -71,26 +96,27 @@ export async function computerUseApprove({
 export async function computerUseRevoke({
   machine,
 }: ComputerUseRevokeParams): Promise<ComputerUseRevokeResult> {
-  countStop(machine);
+  const endStop = beginStop(machine);
   dropApprovals(machine);
-  for (const lease of await computerUseLeases(machine, ({ state }) => state === 'queued'))
-    await releaseComputerUseLease(lease);
-  const held = await computerUseLeases(machine, ({ state }) => state !== 'released');
-  const { stopped } = (await askNode(
-    machine,
-    'stop',
-    {},
-    REVOKE_TIMEOUT_MS,
-  )) as NodeComputerUseStopResult;
-  const failures: string[] = [];
-  for (const lease of await computerUseLeases(machine, ({ state }) => state !== 'released')) {
-    const result = await releaseComputerUseLease(lease);
-    failures.push(...result.failures.map(({ reason }) => reason));
+  try {
+    const held = await unreleased(machine);
+    const [stop] = await Promise.allSettled([
+      (async () => askNode(machine, 'stop', {}, REVOKE_TIMEOUT_MS))(),
+    ]);
+    // Requests that were waiting for the broker are refused while this stop runs, so let them pass.
+    await getRuntimeCapabilityRegistry().settled();
+    // Waiting runs first, or releasing the holder would hand the Mac to the next one.
+    const leases = await unreleased(machine);
+    const waiting = leases.filter(({ state }) => state === 'queued');
+    const failures = await releaseAll(waiting);
+    failures.push(...(await releaseAll(leases.filter((lease) => !waiting.includes(lease)))));
+    if (stop.status === 'rejected') throw stop.reason;
+    const { stopped } = stop.value as NodeComputerUseStopResult;
+    // The node's own report of the stop releases leases too, so read what is gone, not who did it.
+    const left = new Set((await unreleased(machine)).map(({ id }) => id));
+    const releasedLeaseIds = held.map(({ id }) => id).filter((id) => !left.has(id));
+    return { machine, stopped, releasedLeaseIds, failures };
+  } finally {
+    endStop();
   }
-  // The node's own report of the stop releases leases too, so read what is gone, not who did it.
-  const left = new Set(
-    (await computerUseLeases(machine, ({ state }) => state !== 'released')).map(({ id }) => id),
-  );
-  const releasedLeaseIds = held.map(({ id }) => id).filter((id) => !left.has(id));
-  return { machine, stopped, releasedLeaseIds, failures };
 }

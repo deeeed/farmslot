@@ -1,5 +1,6 @@
 // provider-action.ts: the lease broker's start, status and stop for a node-tool provider.
 import {
+  isGateParkInFlightOrFreed,
   isTerminalRunStatus,
   type NodeComputerUseHealth,
   parseProjectComputerUse,
@@ -12,7 +13,7 @@ import { getRun } from '../runs/store.js';
 import type { RuntimeCapabilityActionResult } from '../runtime-capabilities/registry.js';
 
 import { isApproved, useApproval } from './approvals.js';
-import { askNode, computerUsePolicy, driverPin, stopCount } from './node.js';
+import { askNode, computerUsePolicy, driverPin, watchStops } from './node.js';
 
 const START_TIMEOUT_MS = 45_000;
 const STATUS_TIMEOUT_MS = 10_000;
@@ -35,6 +36,7 @@ function ownsSlot(runId: string, slotId: string, project: string): boolean {
     run.slotId === slotId &&
     run.project === project &&
     run.status !== 'paused' &&
+    !isGateParkInFlightOrFreed(run) &&
     !isTerminalRunStatus(run.status)
   );
 }
@@ -49,7 +51,7 @@ async function start(
   const { machine } = vars;
   if (!ownsSlot(runId, slotId, vars.projectName))
     return { ok: false, detail: `Run ${runId} is not working in ${slotId}.` };
-  const stopsBefore = stopCount(machine);
+  const stopped = watchStops(machine);
   const policy = await computerUsePolicy(machine);
   if (policy === 'off') return { ok: false, detail: `Computer use is off on ${machine}.` };
   const refusal = policy === 'attended' ? attendedRefusal(machine, runId) : null;
@@ -65,8 +67,7 @@ async function start(
     slotRepo: vars.remoteRepo,
     profile,
   };
-  if (stopCount(machine) !== stopsBefore)
-    return { ok: false, detail: `A person stopped computer use on ${machine}.` };
+  if (stopped()) return { ok: false, detail: `A person stopped computer use on ${machine}.` };
   await askNode(machine, 'start', request, START_TIMEOUT_MS);
   if (policy === 'attended') useApproval(machine, runId);
   return { ok: true, detail: `cua-driver holds ${machine} for ${slotId}` };

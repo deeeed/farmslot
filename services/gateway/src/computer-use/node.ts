@@ -26,12 +26,25 @@ export async function computerUsePolicy(machine: string): Promise<ComputerUsePol
   return (await loadPoolConfig(machine))?.computerUse?.policy ?? 'off';
 }
 
-const stops = new Map<string, number>();
-/** How often a person stopped this Mac. A start that began before the last stop must not go on. */
-export const stopCount = (machine: string): number => stops.get(machine) ?? 0;
-export const countStop = (machine: string): void => {
-  stops.set(machine, stopCount(machine) + 1);
-};
+const stops = new Map<string, { count: number; running: number }>();
+/** Whether a person stopped this Mac since this was called, or is stopping it now. */
+export function watchStops(machine: string): () => boolean {
+  const before = stops.get(machine)?.count ?? 0;
+  return () => {
+    const now = stops.get(machine);
+    return !!now && (now.running > 0 || now.count !== before);
+  };
+}
+/** From now until the returned call, and for everything already under way, nothing may start. */
+export function beginStop(machine: string): () => void {
+  const entry = stops.get(machine) ?? { count: 0, running: 0 };
+  stops.set(machine, entry);
+  entry.count += 1;
+  entry.running += 1;
+  return () => {
+    entry.running -= 1;
+  };
+}
 
 export function askNode(
   machine: string,

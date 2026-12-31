@@ -25,6 +25,9 @@ import {
   type RuntimeCapabilityAcquireResult,
 } from '@farmslot/protocol';
 
+import { endProcess } from '../../services/node/src/computer-use/host.js';
+import { readLease } from '../../services/node/src/computer-use/lease-file.js';
+
 import { runAppRecipe, validatePackage } from './lib/computer-use-recipes.mjs';
 import {
   CAPABILITY,
@@ -112,17 +115,13 @@ function assertNothingLeft(): void {
   assert.deepEqual(calculators(), [], 'the launched Calculator is gone');
 }
 
-/** A failed check can leave its lease behind. End the processes that lease recorded, no others. */
-async function endLeftLease(): Promise<void> {
-  const file = path.join(runtimeDir, 'lease.json');
-  if (!existsSync(file)) return;
-  const { driver, apps } = JSON.parse(await readFile(file, 'utf8')) as {
-    driver?: { pid: number };
-    apps: Array<{ pid: number }>;
-  };
-  const alive = new Set([...runningDrivers(), ...calculators()].map(({ pid }) => pid));
-  for (const { pid } of [...(driver ? [driver] : []), ...apps])
-    if (alive.has(pid)) process.kill(pid, 'SIGKILL');
+/** A failed check can leave its lease behind. End what a node of this canary recorded, no more. */
+async function endLeftLease(nodePids: readonly number[]): Promise<void> {
+  const lease = await readLease(runtimeDir);
+  if (!lease || !nodePids.includes(lease.owner.pid)) return;
+  // By start time and executable too, so a reused pid is never ended.
+  for (const entry of [...(lease.driver ? [lease.driver] : []), ...lease.apps])
+    await endProcess(entry, 0);
 }
 
 const timings: Partial<Record<Check, number>> = {};
@@ -336,18 +335,32 @@ async function canary(stack: ComputerUseStack): Promise<void> {
     await poll('the app to open', async () => calculators().length > 0 || undefined, 5000, 5);
     for (const { pid } of runningDrivers()) process.kill(pid, 'SIGKILL');
     assert.equal((await opening).result.status, 'fail');
-    await poll(
+    // Nobody can say whose app that is: it stays open, and the Mac is not free until it is gone.
+    const blocked = await poll(
       'the lease to end',
-      async () => !(await stack.health())?.lease || undefined,
-      5000,
+      async () => {
+        const health = await stack.health();
+        return health?.lease ? undefined : health;
+      },
+      15_000,
       20,
     );
+    assert.deepEqual(runningDrivers(), [], 'no driver process is left');
+    const [unsure] = calculators();
+    assert(unsure, "an app that may be a person's stays open");
+    assert.equal(blocked.lastStop?.clean, false);
+    assert.ok(blocked.blockers.join(' ').includes(`may be yours: Calculator (${unsure.pid})`));
+    process.kill(unsure.pid);
+    await poll('Calculator to quit', async () => !calculators().length || undefined, 5000, 20);
+    await stack.gateway.call('computerUse.revoke', { machine: MACHINE });
     assertNothingLeft();
   });
 
   await check('revoke', async () => {
     await leaseAgain();
     if (broken !== 'revoke') {
+      const waiting = await acquire(stack, 'b');
+      assert.equal(waiting.ok, false, 'the second run waits');
       // While an app is opening: the stop must not leave it behind.
       const opening = runAppRecipe(stack, calculator, 'revoked', { open: launch });
       await poll('the app to open', async () => calculators().length > 0 || undefined, 5000, 5);
@@ -356,7 +369,7 @@ async function canary(stack: ComputerUseStack): Promise<void> {
         { machine: MACHINE },
       );
       assert.equal(revoked.stopped, true);
-      assert.equal(revoked.releasedLeaseIds.length, 1);
+      assert.equal(revoked.releasedLeaseIds.length, 2, 'the holder and the waiting run');
       await opening;
     }
     assertNothingLeft();
@@ -402,7 +415,7 @@ async function main(): Promise<void> {
     throw error;
   } finally {
     await stack.cleanup();
-    await endLeftLease();
+    await endLeftLease(stack.nodePids);
   }
 }
 

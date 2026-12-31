@@ -152,7 +152,7 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
 }
 
 /** The node's own report; it pushes one after every probe and every lease change. */
-export function setComputerUseHealth(machine: string, health: NodeComputerUseHealth): void {
+export function setComputerUseHealth(machine: string, health?: NodeComputerUseHealth): void {
   const existing = healthMap.get(machine) ?? { machine, online: true, headroom: 'green' };
   healthMap.set(machine, { ...existing, computerUse: health });
   publishMachineObservation(machine);

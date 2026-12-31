@@ -12,7 +12,7 @@ import {
 } from '@farmslot/protocol';
 
 import { restartBranchWatchesForMachine } from '../../automation/branch-watcher.js';
-import { reconcileComputerUse } from '../../computer-use/health.js';
+import { forgetComputerUse, reconcileComputerUse } from '../../computer-use/health.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import {
   type ConnectedNode,
@@ -209,6 +209,7 @@ export function schedulePostConnectSubscriptions(
   broadcast: (frame: EventFrame) => void,
   nextEventSeq: () => number,
 ): void {
+  forgetComputerUse(machine);
   if (state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(
       JSON.stringify({

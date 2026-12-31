@@ -98,6 +98,8 @@ export interface ComputerUseStack {
   health(): Promise<NodeComputerUseHealth | undefined>;
   /** Where the node reads the locked-screen receipt, inside its throwaway home. */
   receiptPath: string;
+  /** Every node service this stack started, also ones that are gone. */
+  nodePids: readonly number[];
   writeReceipt(): Promise<void>;
   /** Replace the driver hash in this gateway's copy of the pin; returns the undo. */
   breakPin(): Promise<() => Promise<void>>;
@@ -144,6 +146,7 @@ export async function startComputerUseStack(options: {
   reaper.command(killTerminals, process.env);
   reaper.path(fixture);
   let node: ChildProcess | undefined;
+  const nodePids: number[] = [];
   let gateway: GatewayConnection | undefined;
   let closeGateway = async () => {};
   const cleanup = cleanupOnExit(async () => {
@@ -306,6 +309,7 @@ export async function startComputerUseStack(options: {
     );
     closeSync(log);
     reaper.group(node.pid);
+    if (node.pid) nodePids.push(node.pid);
     await poll(
       'the canary node to report its screen',
       async () => {
@@ -328,6 +332,7 @@ export async function startComputerUseStack(options: {
     repo,
     health,
     receiptPath,
+    nodePids,
     async writeReceipt() {
       const pin = JSON.parse(await readFile(pinFile, 'utf8')) as { executableSha256: string };
       await writeJson(receiptPath, {

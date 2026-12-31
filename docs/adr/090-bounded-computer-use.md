@@ -74,6 +74,8 @@ Each recipe writes `computer-use.json`: the driver and manifest hashes, each act
 
 Stopping means: revoke every session, stop the driver, confirm the process is gone, end only the apps this lease launched, and remove the socket. `revoke --all` alone leaves the driver running.
 
+If the driver dies while an app opens, nobody can say whether the lease or a person opened it. The app stays open, and the Mac stays blocked until someone quits it and presses "Stop computer use".
+
 | Event                                                                     | Who tears down                                                                                                           |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Recipe or run ends, fails or is cancelled                                 | Lease release                                                                                                            |

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { COMPUTER_USE_BROKER_SOCKET } from '@farmslot/protocol';
 
 import { driverPaths, removeDriverFiles, runningDrivers, stopDriver } from './driver.js';
-import { endProcess, type ProcessIdentity } from './host.js';
+import { endProcess, isSameProcess, type ProcessIdentity } from './host.js';
 import {
   claimLease,
   dropLease,
@@ -17,38 +17,36 @@ import {
 
 export const APP_EXIT_GRACE_MS = 2_000;
 
-type Ending = Pick<LeaseRecord, 'apps' | 'driver'>;
+type Ending = Pick<LeaseRecord, 'apps' | 'driver' | 'unsure'>;
+
+const names = (entries: ProcessIdentity[]) =>
+  entries.map((entry) => `${path.basename(entry.executable)} (${entry.pid})`).join(', ');
 
 async function endProcesses(
   drivers: ProcessIdentity[],
   directory: string,
   record: Ending,
-  settled?: () => Promise<unknown>,
 ): Promise<string | null> {
   const survivors: ProcessIdentity[] = [];
   for (const driver of drivers)
     if (!(await stopDriver(driver, driverPaths(directory), record.driver))) survivors.push(driver);
-  await settled?.();
   for (const app of record.apps)
     if (!(await endProcess(app, APP_EXIT_GRACE_MS))) survivors.push(app);
-  if (!survivors.length) return null;
-  const names = survivors.map((entry) => `${path.basename(entry.executable)} (${entry.pid})`);
-  return `Still running after teardown: ${names.join(', ')}.`;
+  if (survivors.length) return `Still running after teardown: ${names(survivors)}.`;
+  const unsure: ProcessIdentity[] = [];
+  for (const app of record.unsure ?? []) if (await isSameProcess(app)) unsure.push(app);
+  return unsure.length
+    ? `The driver died while an app opened, so this may be yours: ${names(unsure)}. Quit it, then stop computer use to free this Mac.`
+    : null;
 }
 
 /**
  * Stop every driver and launched app, then forget the lease. Null once nothing is left;
  * otherwise what is still running, with the lease kept so that a later try finds it.
- * `settled` waits for app launches that were under way: without a driver they end at once,
- * and an app one of them opened is on the record by then.
  */
-export async function endLease(
-  directory: string,
-  record: Ending,
-  settled?: () => Promise<unknown>,
-): Promise<string | null> {
+export async function endLease(directory: string, record: Ending): Promise<string | null> {
   const paths = driverPaths(directory);
-  const leftover = await endProcesses(await runningDrivers(paths), directory, record, settled);
+  const leftover = await endProcesses(await runningDrivers(paths), directory, record);
   if (leftover) return leftover;
   await rm(path.join(directory, COMPUTER_USE_BROKER_SOCKET), { force: true });
   await removeDriverFiles(paths);
@@ -57,16 +55,12 @@ export async function endLease(
 }
 
 /** End a lease of this service. Files that another service took over since then stay. */
-export const endOwnLease = (
-  directory: string,
-  record: LeaseRecord,
-  settled?: () => Promise<unknown>,
-): Promise<string | null> =>
+export const endOwnLease = (directory: string, record: LeaseRecord): Promise<string | null> =>
   withMacLock(directory, async () => {
     const current = await readLease(directory);
     return !current || current.leaseId === record.leaseId
-      ? endLease(directory, record, settled)
-      : endProcesses(record.driver ? [record.driver] : [], directory, record, settled);
+      ? endLease(directory, record)
+      : endProcesses(record.driver ? [record.driver] : [], directory, record);
   });
 
 export interface StaleCleanup {

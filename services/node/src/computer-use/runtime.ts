@@ -2,7 +2,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   COMPUTER_USE_BROKER_SOCKET,
@@ -36,7 +35,7 @@ import {
 } from './driver.js';
 import { describeHealth } from './health.js';
 import { consoleLocked, focusChanges, runningPids } from './host.js';
-import { adoptApp, adoptUnreported, endApp } from './launched-apps.js';
+import { adoptApp, drainAppWork, endApp, noteUnreported } from './launched-apps.js';
 import { type LeaseRecord, openRuntimeDir, thisProcess, updateLease } from './lease-file.js';
 import { renderCapabilityManifest } from './manifest.js';
 import {
@@ -56,8 +55,6 @@ import {
 
 /** How long the driver may live when it only reads its permissions. */
 const PROBE_LEASE_MS = 30_000;
-/** How long a teardown lets an app launch finish before it stops the driver under it. */
-const LAUNCH_GRACE_MS = 5_000;
 
 interface ActiveLease {
   record: LeaseRecord;
@@ -156,7 +153,16 @@ export class ComputerUseRuntime {
       await updateLease(directory, record);
       this.permissions = await this.askPermissions(paths.socket);
     } finally {
+      await this.endProcesses(directory, record);
+    }
+  }
+
+  /** Whatever fails here is kept as the leftover, so that the next start or stop tries again. */
+  private async endProcesses(directory: string, record: LeaseRecord): Promise<void> {
+    try {
       this.leftover = await endOwnLease(directory, record);
+    } catch (error) {
+      this.leftover = `Teardown failed: ${(error as Error).message}`;
     }
   }
 
@@ -296,18 +302,20 @@ export class ComputerUseRuntime {
       this.active = opening;
     } catch (error) {
       await this.shut(lease);
-      this.leftover = await endOwnLease(directory, record);
+      await this.endProcesses(directory, record);
       throw error;
     }
   }
 
-  /** Stop listening for recipes and for the driver. */
+  /** Stop listening for recipes and for the driver. A failure here never keeps the driver alive. */
   private async shut(lease: ActiveLease | undefined): Promise<void> {
     clearTimeout(lease?.expiry);
     clearTimeout(lease?.idle);
     lease?.unwatch?.();
-    await lease?.broker?.close();
-    await lease?.credential.remove();
+    const closed = await Promise.allSettled([lease?.broker?.close(), lease?.credential.remove()]);
+    for (const result of closed)
+      if (result.status === 'rejected')
+        console.warn(`[computer-use] lease cleanup: ${(result.reason as Error).message}`);
   }
 
   private touch(lease: ActiveLease): void {
@@ -328,9 +336,9 @@ export class ComputerUseRuntime {
       let clean = false;
       try {
         await this.shut(lease);
-        const settled = () => Promise.allSettled(lease.appWork);
-        await Promise.race([settled(), sleep(LAUNCH_GRACE_MS, undefined, { ref: false })]);
-        this.leftover = await endOwnLease(await openRuntimeDir(), lease.record, settled);
+        const directory = await openRuntimeDir();
+        await drainAppWork(lease.appWork, directory, lease.record);
+        await this.endProcesses(directory, lease.record);
         clean = this.leftover === null;
       } finally {
         lease.evidence.teardown = { reason, clean };
@@ -436,7 +444,7 @@ export class ComputerUseRuntime {
       const opened = await this.callTool(lease, 'launch_app', args);
       return opened.ok ? await adoptApp(lease, args, opened, before) : opened;
     } catch (error) {
-      await adoptUnreported(lease, String(args.bundle_id), before);
+      await noteUnreported(lease, String(args.bundle_id), before);
       throw error;
     }
   }

@@ -67,7 +67,7 @@ export class ComputerUseStatus extends LitElement {
   }
 
   private async perform(action: Action, work: () => Promise<string>): Promise<void> {
-    const { slotId } = this;
+    const { slotId, runId } = this;
     this.busy = action;
     this.outcome = null;
     let outcome: { text: string; failed: boolean };
@@ -77,8 +77,8 @@ export class ComputerUseStatus extends LitElement {
       outcome = { text: error instanceof Error ? error.message : String(error), failed: true };
     }
     this.busy = null;
-    // The answer belongs to the slot it was asked for.
-    if (this.slotId === slotId) this.outcome = { action, ...outcome };
+    // The answer belongs to the slot and run it was asked for.
+    if (this.slotId === slotId && this.runId === runId) this.outcome = { action, ...outcome };
   }
 
   private check(): Promise<void> {
