@@ -121,7 +121,11 @@ test('Pods, Gradle and EAS run the installer; yarn install does not', () => {
 });
 
 test('an x86-only Android build packages no library from the ignored folder', () => {
-  const gradle = fs.readFileSync(path.join(vendored, 'android/build.gradle'), 'utf8');
+  // Commented-out code does not count.
+  const gradle = fs
+    .readFileSync(path.join(vendored, 'android/build.gradle'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
   assert.match(gradle, /def terminalAbis = \['arm64-v8a', 'armeabi-v7a'\]/);
   assert.match(gradle, /if \(!terminalAbis\) \{\s+sourceSets\.main\.jniLibs\.srcDirs = \[\]\s+\}/);
 });
