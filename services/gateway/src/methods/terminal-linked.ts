@@ -24,6 +24,7 @@ import {
   writeLinkedPty,
 } from '../runtime/pty-stream.js';
 import { type InputLanding } from '../runtime/terminal-input-sequence.js';
+import { assertTerminalLinked } from '../runtime/terminal-transport.js';
 import {
   sendNodeLinkTerminalInput,
   sendWorkerTerminalInput,
@@ -447,9 +448,7 @@ export async function buildLinkedSlotPtyOptions(params: {
   const initialRepo = resolved.slot.repo;
 
   const assertSlotConfigCurrent = (): void => {
-    if (!usesNodeLink(machine)) {
-      throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
-    }
+    assertTerminalLinked(machine);
     const entry = readCachedPoolFile<RawPoolJson>(poolPath);
     const pool = entry?.pool;
     const slot =

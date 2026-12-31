@@ -197,6 +197,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `native.profile.list`                   | native-owner         |                                                                                    |
 | `native.profile.remove`                 | native-owner         |                                                                                    |
 | `native.profile.status`                 | native-owner         |                                                                                    |
+| `native.session.attachment.read`        | native-owner         |                                                                                    |
 | `native.session.attachment.upload`      | native-owner         |                                                                                    |
 | `native.session.cancel`                 | native-owner         |                                                                                    |
 | `native.session.cardReceipts.get`       | native-owner         |                                                                                    |

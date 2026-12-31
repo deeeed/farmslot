@@ -8,6 +8,8 @@ import {
   resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import { litText } from '../../testing/lit-text.js';
+
 import {
   activeQueuedEdit,
   cancelQueuedEdit,
@@ -19,16 +21,6 @@ import {
   updateQueuedEditDraft,
 } from './native-session-view/native-session-view-queued-effects.js';
 import { renderQueuedFollowUpsStrip, renderSteerWaitingNote } from './native-queued-controls-ui.js';
-
-function litText(value: unknown): string {
-  if (typeof value === 'string' || typeof value === 'number') return String(value);
-  if (Array.isArray(value)) return value.map(litText).join('');
-  if (value && typeof value === 'object' && 'strings' in value && 'values' in value) {
-    const { strings, values } = value as { strings: readonly string[]; values: readonly unknown[] };
-    return strings.map((part, index) => part + litText(values[index])).join('');
-  }
-  return '';
-}
 
 function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
   return {

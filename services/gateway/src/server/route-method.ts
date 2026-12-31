@@ -111,6 +111,7 @@ function routeNativeSessionPart(
   context: RouteMethodContext,
 ): RouteDispatchResult {
   switch (method) {
+    case Methods.NATIVE_SESSION_ATTACHMENT_READ:
     case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_WORK_READ:
     case Methods.NATIVE_SESSION_SET_MODEL:

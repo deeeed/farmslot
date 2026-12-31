@@ -14,6 +14,7 @@ import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { createSession } from './startup.js';
+import { STOPPED_MID_TURN, STOPPED_RECOVERY, updateStoppedRecovery } from './stop-recovery.js';
 import {
   isEndedState,
   type ManagerState,
@@ -27,8 +28,6 @@ const CRASHED_IDLE_RECOVERY =
   'Native host stopped while this session was idle. Resume to continue this session.';
 const CRASHED_IDLE_UNCONFIRMED =
   'Native host stopped while this session was idle. Verify its old process group is stopped, then resume to continue this session.';
-const STOPPED_RECOVERY =
-  'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
 
 /** The host a client retired on purpose, from the marker it leaves; read once. */
 export function readGracefulRetireHostPid(state: Pick<ManagerState, 'root'>): number | undefined {
@@ -83,7 +82,11 @@ function settle(
   // A host that also ends before the resume succeeds does not extend the time to resume.
   record.info.hostStoppedAt ??= new Date().toISOString();
   if (resumes) record.info.resumesOnInput = true;
-  const event: NativeEventInput = { type: 'session.closed', text: record.info.recovery };
+  updateStoppedRecovery(record.info);
+  const event: NativeEventInput = {
+    type: 'session.closed',
+    text: !idle && resumes ? STOPPED_MID_TURN : record.info.recovery,
+  };
   appendSessionEvent(state, record, idle ? event : { ...event, status: 'failed' });
   // After a kill nobody confirmed the runner's stop, and the next supervisor needs that recorded.
   // An idle runner lost nothing with it, so its missing process closes it without an error.
@@ -209,6 +212,7 @@ export class HostStoppedSessions {
     if (recovery?.unsettled) settle(this.state, record, { idle: recovery.idle, resumes: false });
     else if (record.info.resumesOnInput) {
       delete record.info.resumesOnInput;
+      updateStoppedRecovery(record.info);
       persistRecord(this.state, record);
     }
   }

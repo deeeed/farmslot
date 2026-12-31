@@ -1,12 +1,15 @@
 import {
   foldNativeSessionAnalyticsEvent,
   hasNativeSessionAnalyticsAccumulatorData,
+  type NativeChatAttachmentInput,
   type NativeCommandReceipt,
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
+
+import { queuedAttachmentMetadata } from './manager/command-receipts.js';
 
 export type WorkerEventSource = (after: number, end: number, limit: number) => NativeSessionEvent[];
 
@@ -24,6 +27,7 @@ interface WorkerWindow {
 }
 
 interface WorkerCommandReceipt extends NativeCommandReceipt {
+  attachments?: NativeChatAttachmentInput[];
   leaseId?: string;
 }
 
@@ -93,6 +97,7 @@ export class NativeWorkerHistory {
         ...(queued ? { queued } : {}),
         ...(steered ? { steered } : {}),
         ...(structuredResult ? { structuredResult: structuredClone(structuredResult) } : {}),
+        ...queuedAttachmentMetadata(command),
       });
       if (!this.commandLeases.has(commandId))
         this.commandLeases.set(
@@ -113,7 +118,10 @@ export class NativeWorkerHistory {
     }
     // Resume can settle the prior lease's queue in the same entry that claims its successor.
     if (releasedWindow)
-      releasedWindow.commands = [...this.commands.values()].map((command) => ({ ...command }));
+      releasedWindow.commands = [...this.commands.values()].map(
+        // The host reads files only for the current task.
+        ({ attachmentRefs: _attachmentRefs, ...command }) => command,
+      );
     if (entry.event) this.observeEvent(entry.event);
   }
 

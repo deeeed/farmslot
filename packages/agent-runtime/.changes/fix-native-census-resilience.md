@@ -1,1 +1,1 @@
-- The native host and its sessions survive one process census that times out under heavy load. Two missed censuses in a row, or a `ps` that reports an error, still stop the host. Cleanup also repeats one timed-out census per process tree, and the wait for a host stop allows 5 more seconds for the host and for each runner.
+- Native host cleanup repeats one timed-out process census per process tree, and the wait for a host stop allows 5 more seconds for the host and for each runner.

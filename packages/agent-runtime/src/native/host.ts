@@ -333,6 +333,9 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             case 'read':
               value = manager.read(p.owner, p.id, p.after, p.limit);
               break;
+            case 'readAttachment':
+              value = manager.readAttachment(p.owner, p.id, p);
+              break;
             case 'uploadAttachment':
               manager.assertUnmanagedSession(p.owner, p.id);
               value = await manager.uploadAttachment(p.owner, p.id, p.attachment);

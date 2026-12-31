@@ -225,6 +225,19 @@ export interface NativeSessionAttachmentUploadResult {
   reused?: boolean;
 }
 
+export interface NativeSessionAttachmentReadParams extends NativeSessionTargetParams {
+  attachmentId: string;
+  /** 0-based index of the `NATIVE_ATTACHMENT_CHUNK_BYTES` piece to read. */
+  chunkIndex: number;
+}
+
+/** One piece of a file still staged for the session, described from the host's own record of it. */
+export interface NativeSessionAttachmentReadResult extends NativeChatAttachmentRef {
+  chunkIndex: number;
+  chunkCount: number;
+  contentBase64: string;
+}
+
 export interface NativeMultimodalCapabilities {
   supported: boolean;
   kinds: NativeAttachmentKind[];

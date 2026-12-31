@@ -27,6 +27,7 @@ export const NATIVE_WORKER_READ_METHODS: readonly string[] = [
   Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
   Methods.NATIVE_SESSION_TURN_DIFF,
   Methods.NATIVE_SESSION_SUBAGENT_READ,
+  Methods.NATIVE_SESSION_ATTACHMENT_READ,
 ];
 
 export function readNativeWorkerTarget(value: unknown): NativeWorkerControlTarget {

@@ -15,9 +15,12 @@ writeFileSync(
   selector,
   `#!${process.execPath}
 const fs = require('node:fs');
+// Any tmux before 3.2 refuses \`-T\`; this one takes it.
+if (process.argv.slice(2).join(' ') === '-T sync -V')
+  process.exit(process.env.TERMINAL_ATTACH_OLD_TMUX ? 1 : 0);
 const state = JSON.parse(fs.readFileSync(process.env.TERMINAL_ATTACH_STATE, 'utf8'));
 let commands = [[]];
-for (const arg of process.argv.slice(2)) {
+for (const arg of process.argv.slice(4)) {
   if (arg === ';') commands.push([]);
   else commands.at(-1).push(arg);
 }
@@ -74,7 +77,19 @@ mock.module('node-pty', {
     },
   },
 });
-const { subscribePty, unsubscribePty, reinitTmuxSession } = await import('./pty-stream.js');
+/** Each PTY opened over the node link, and whether it was closed. */
+const linked: Array<{ nodeId: string; closed: boolean }> = [];
+mock.module('../fleet/node-link-terminal.js', {
+  namedExports: {
+    openLinkedPty: async ({ nodeId }: { nodeId: string }) => {
+      const opened = { nodeId, closed: false };
+      linked.push(opened);
+      return { pid: 0, kill: () => void (opened.closed = true) };
+    },
+  },
+});
+const { getLinkedPtyTarget, hasPty, onPtyExit, reinitTmuxSession, subscribePty, unsubscribePty } =
+  await import('./pty-stream.js');
 const importCommands = tmuxCommands.map((args) => [...args]);
 
 test('import sends no tmux server command', () => {
@@ -108,6 +123,7 @@ test('a reviewer PTY selects its window and exact pane before attaching', (t) =>
   assert.ok(spawned);
   assert.equal(spawned.command, 'zsh');
   assert.equal(spawned.args[0], '-lc');
+  assert.match(spawned.args[1]!, /^exec '[^']+' '-T' 'sync' select-window /u);
   // Execute the POSIX attach script with sh so this regression also runs on Linux CI.
   const result = childProcess.spawnSync('sh', ['-c', spawned.args[1]], {
     encoding: 'utf8',
@@ -117,18 +133,17 @@ test('a reviewer PTY selects its window and exact pane before attaching', (t) =>
   assert.equal(result.stdout.trim(), 'reviewer:1');
 });
 
-test('remote PTY uses the same window and pane selection in one attach command', (t) => {
+test('a tmux before 3.2 is attached without client features', async (t) => {
   t.after(() => exits.splice(0).forEach((exit) => exit()));
-  subscribePty('remote:reviewer', 'proof-session', () => {}, 120, 40, {
-    selectTarget: 'proof-session:reviewer.1',
-    sshTarget: 'proof-node',
+  process.env.TERMINAL_ATTACH_OLD_TMUX = '1';
+  t.after(() => delete process.env.TERMINAL_ATTACH_OLD_TMUX);
+  // The answer is kept for the life of the module, so ask a new one.
+  const fresh: typeof import('./pty-stream.js') = await import(String('./pty-stream.js?old-tmux'));
+  await fresh.subscribePty('slot:old', 'old-session', () => undefined);
+  assert.deepEqual(spawned, {
+    command: selector,
+    args: ['attach-session', '-t', 'old-session'],
   });
-  assert.equal(spawned?.command, 'ssh');
-  const command = spawned?.args.at(-1) ?? '';
-  assert.match(command, /select-window/);
-  assert.match(command, /select-pane/);
-  assert.ok(command.indexOf('select-window') < command.indexOf('select-pane'));
-  assert.doesNotMatch(command, /\|\|/);
 });
 
 test('a detached worker PTY is replaced within the linger window', async (t) => {
@@ -172,4 +187,52 @@ test('a detached slot PTY still reuses its linger window', async (t) => {
   unsubscribePty(key, handler);
   assert.equal((await subscribePty(key, 'slot-session', () => undefined)).joined, true);
   assert.equal(spawned, attached);
+});
+
+test('a viewer whose authority ended meanwhile does not join a running PTY', async () => {
+  const key = 'slot:authority';
+  const first = () => undefined;
+  const second = () => undefined;
+  const node = { nodeId: 'node-a', assertCurrent: () => undefined };
+  await subscribePty(key, 'slot-session', first, 90, 25, node);
+  const refuse = () => {
+    throw new Error('link turned off');
+  };
+  await assert.rejects(
+    subscribePty(key, 'slot-session', second, 90, 25, { ...node, assertCurrent: refuse }),
+    /link turned off/u,
+  );
+  assert.deepEqual([hasPty(key, first), hasPty(key, second)], [true, false]);
+  assert.equal((await subscribePty(key, 'slot-session', second, 90, 25, node)).joined, true);
+});
+
+test('a PTY on the other transport ends when a viewer opens the terminal again', async (t) => {
+  t.after(() => exits.splice(0).forEach((exit) => exit()));
+  const ended: string[] = [];
+  t.after(onPtyExit((key) => void ended.push(key)));
+  const node = { nodeId: 'node-a', assertCurrent: () => undefined };
+  const viewers = [() => undefined, () => undefined, () => undefined];
+  for (const [key, worker] of [
+    ['slot:switched', {}],
+    ['worker-node:%44', { workerPaneId: '%44', selectTarget: '=proof-session:0.0' }],
+  ] as const) {
+    ended.length = 0;
+    const open = (viewer: number, options: object) =>
+      subscribePty(key, 'proof-session', viewers[viewer]!, 90, 25, { ...worker, ...options });
+    await open(0, {});
+    // The link is turned on: the second viewer's input goes over the node, so its screen does too.
+    assert.equal((await open(1, node)).joined, false, key);
+    assert.equal(getLinkedPtyTarget(key)?.nodeId, 'node-a');
+    assert.deepEqual([hasPty(key, viewers[0]), hasPty(key, viewers[1])], [false, true]);
+    assert.deepEqual(ended, [key]);
+    // And off again.
+    assert.equal((await open(2, {})).joined, false, key);
+    assert.equal(getLinkedPtyTarget(key), undefined);
+    assert.equal(linked.at(-1)!.closed, true);
+    assert.deepEqual(ended, [key, key]);
+    // Nobody watches a detached PTY, so nobody is told that it ended.
+    unsubscribePty(key, viewers[2]!);
+    await open(1, node);
+    assert.deepEqual(ended, [key, key]);
+  }
 });

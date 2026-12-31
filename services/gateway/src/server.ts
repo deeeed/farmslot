@@ -21,6 +21,7 @@ import {
   Methods,
   NODE_FRAME_MAGIC,
   NODE_FRAME_V2_MAGIC,
+  NodeLinkFailure,
   type PairingExchangeParams,
   type RequestFrame,
   ReviewQaConfigurationError,
@@ -719,6 +720,13 @@ async function handleMessage(
   return measureGatewayRequest(frame.method, () => dispatchMessage(state, frame, authRuntime, req));
 }
 
+/** Failures whose code reaches the client. Of the node link's, a terminal's link being off. */
+function keepsItsCode(err: unknown, method: string): err is Error & { code: string } {
+  if (err instanceof NodeLinkFailure)
+    return err.code === 'NODE_LINK_DISABLED' && method.startsWith('terminal.');
+  return err instanceof NativeSourceUnavailable || err instanceof NativeSourceChanged;
+}
+
 async function dispatchMessage(
   state: ClientState,
   frame: RequestFrame,
@@ -1120,7 +1128,7 @@ async function dispatchMessage(
       console.error(`[server] route method ${frame.method} failed on ${state.id}: ${causeMessage}`);
     } else if (rawMessage.startsWith('Unknown method:')) {
       code = 'METHOD_NOT_FOUND';
-    } else if (err instanceof NativeSourceUnavailable || err instanceof NativeSourceChanged) {
+    } else if (keepsItsCode(err, frame.method)) {
       code = err.code;
     } else if (err instanceof GatewayAuthError) {
       code = err.code;

@@ -14,7 +14,7 @@ import { closeSession } from './close.js';
 import { compactEventDiagnostics } from './diagnostics.js';
 import { HostStoppedSessions } from './host-stop.js';
 import { loadPersistedSessions, persistRecord } from './journal.js';
-import { replayJournal } from './journal-replay.js';
+import { hydrateRecord, replayJournal } from './journal-replay.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { type JournalEntry, NativeCommandReceipts, type SessionRecord } from './types.js';
@@ -219,6 +219,44 @@ function exitedPid(): number {
   return Number(child.stdout.trim());
 }
 
+test('a session an older host stopped loses its manual-verification text, on load and on read', () => {
+  const strict =
+    'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
+  const state = makeState();
+  try {
+    const lost = { state: 'failed', processPid: exitedPid(), processStopped: true } as const;
+    const saved: Array<[string, Partial<NativeSessionInfo>]> = [
+      ['resumable', { resumesOnInput: true, error: strict }],
+      ['otherError', { resumesOnInput: true, error: 'Out of credits' }],
+      ['unconfirmed', { resumesOnInput: true, error: strict, processStopped: undefined }],
+      ['worker', { workerManaged: true, workerLeaseId: 'lease', error: strict }],
+    ];
+    for (const [id, info] of saved) {
+      const record = makeRecord(makeInfo(id, { ...lost, recovery: strict, ...info }));
+      state.sessions.set(id, record);
+      persistRecord(state, record);
+    }
+    const next = makeState(state.root);
+    loadPersistedSessions(next, () => assert.fail('every session had ended'));
+    const check = () => {
+      const copy = (id: string) => {
+        const { recovery, error } = next.sessions.get(id)!.info;
+        return [recovery, error];
+      };
+      assert.match(copy('resumable')[0]!, /confirmed stopped\. Send a message to resume/);
+      assert.equal(copy('resumable')[1], 'Native host stopped mid-turn.');
+      assert.match(copy('otherError')[0]!, /confirmed stopped\. Send a message to resume/);
+      assert.equal(copy('otherError')[1], 'Out of credits');
+      for (const id of ['unconfirmed', 'worker']) assert.deepEqual(copy(id), [strict, strict], id);
+    };
+    check();
+    for (const record of next.sessions.values()) hydrateRecord(next, record);
+    check();
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
 test('a host crash closes cleanly idle standalone sessions and fails interrupted ones and workers', () => {
   const state = makeState();
   try {
@@ -251,7 +289,15 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     // Idle, but nothing recorded its process tree: its stop is unconfirmed.
     const orphan = leftRunning('orphan', { state: 'idle' });
     delete orphan.processes;
-    for (const record of [idle, running, waiting, queued, worker, orphan]) {
+    const unconfirmed = leftRunning('unconfirmed', { state: 'running' });
+    delete unconfirmed.processes;
+    // The previous supervisor already confirmed this one's stop.
+    const confirmed = leftRunning('confirmed', { state: 'running', processStopped: true });
+    // Only whoever set its environment can resume it.
+    const withEnv = leftRunning('withEnv', { state: 'running', processStopped: true });
+    withEnv.context = { ...withEnv.context, sessionEnvDigest: 'digest' };
+    const all = [idle, running, waiting, queued, worker, orphan, unconfirmed, confirmed, withEnv];
+    for (const record of all) {
       state.sessions.set(record.info.id, record);
       persistRecord(state, record);
     }
@@ -278,11 +324,26 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     assert.equal(after('orphan').state, 'closed');
     assert.match(after('orphan').recovery!, /Verify its old process group is stopped/);
     // A worker's run decides what happens to it, idle or not.
-    for (const id of ['running', 'waiting', 'queued', 'worker']) {
+    for (const id of all
+      .map(({ info }) => info.id)
+      .filter((id) => !['idle', 'orphan'].includes(id))) {
       assert.equal(after(id).state, 'failed', id);
-      assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
       assert.ok(Date.parse(after(id).hostStoppedAt!) <= Date.now(), id);
     }
+    // A message resumes these in place, and nothing about their old process is left to verify.
+    for (const id of ['running', 'waiting', 'queued', 'confirmed']) {
+      assert.deepEqual([after(id).processStopped, after(id).resumesOnInput], [true, true], id);
+      assert.match(after(id).recovery!, /confirmed stopped\. Send a message to resume/, id);
+      assert.equal(after(id).error, 'Native host stopped mid-turn.', id);
+    }
+    for (const id of ['worker', 'unconfirmed', 'withEnv'])
+      assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
+    assert.equal(after('worker').resumesOnInput, undefined);
+    assert.equal(after('withEnv').resumesOnInput, undefined);
+    assert.equal(after('unconfirmed').processStopped, undefined);
+    // Closed for good, it no longer resumes on a message.
+    stopped.cancel(after('confirmed').ownerPrincipalId, 'confirmed');
+    assert.match(after('confirmed').recovery!, /Native host stopped\. Verify/);
     // A host that dies before the resume succeeded leaves the time of the first stop.
     const first = '2026-12-17T00:00:00.000Z';
     const resuming = leftRunning('resuming', {

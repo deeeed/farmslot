@@ -15,6 +15,14 @@ import { NativeSessionManager } from './manager.js';
 
 const SESSION_ID = '22222222-3333-4444-8555-666666666666';
 
+const IMAGE_REF = {
+  attachmentId: 'att-1',
+  filename: 'shot.png',
+  mimeType: 'image/png' as const,
+  kind: 'image' as const,
+  byteLength: 4,
+};
+
 function makeStoredCommand(overrides: Partial<StoredCommand> = {}): StoredCommand {
   return {
     generation: 'gen-1',
@@ -28,16 +36,21 @@ function makeStoredCommand(overrides: Partial<StoredCommand> = {}): StoredComman
   };
 }
 
-test('toPublicCommandReceipt includes bounded text and attachmentCount only while actively queued', () => {
+test('toPublicCommandReceipt includes bounded text and attachments only while actively queued', () => {
   const shortQueued = toPublicCommandReceipt(
     makeStoredCommand({
       attachments: [{ attachmentId: 'att-1' }, { attachmentId: 'att-2' }],
+      attachmentRefs: [IMAGE_REF, { ...IMAGE_REF, attachmentId: 'att-2' }],
       leaseId: 'lease-secret',
     }),
   );
   assert.equal(shortQueued.text, 'Check failing unit tests after this turn');
   assert.equal(shortQueued.textTruncated, undefined);
   assert.equal(shortQueued.attachmentCount, 2);
+  assert.deepEqual(shortQueued.attachmentRefs, [
+    IMAGE_REF,
+    { ...IMAGE_REF, attachmentId: 'att-2' },
+  ]);
   assert.equal('attachments' in shortQueued, false);
   assert.equal('leaseId' in shortQueued, false);
 
@@ -61,6 +74,7 @@ test('toPublicCommandReceipt includes bounded text and attachmentCount only whil
   );
   assert.equal(attachmentOnly.text, undefined);
   assert.equal(attachmentOnly.attachmentCount, 1);
+  assert.equal('attachmentRefs' in attachmentOnly, false, 'queued by an older host');
 
   for (const settled of [
     makeStoredCommand({ queued: false, submitted: true, state: 'unknown' }),
@@ -69,7 +83,12 @@ test('toPublicCommandReceipt includes bounded text and attachmentCount only whil
     makeStoredCommand({ queued: true, submitted: false, state: 'failed' }),
     makeStoredCommand({ queued: true, submitted: true, state: 'pending' }),
   ]) {
-    const projected = toPublicCommandReceipt(settled);
+    const projected = toPublicCommandReceipt({
+      ...settled,
+      attachments: [{ attachmentId: 'att-1' }],
+      attachmentRefs: [IMAGE_REF],
+    });
+    assert.equal('attachmentRefs' in projected, false);
     assert.equal('text' in projected, false);
     assert.equal('textTruncated' in projected, false);
     assert.equal('attachmentCount' in projected, false);
@@ -84,12 +103,14 @@ test('toPassiveCommandReceipt never exposes queued prompt text or attachment met
       textTruncated: true,
       attachmentCount: 2,
       attachments: [{ attachmentId: 'att-1' }],
+      attachmentRefs: [IMAGE_REF],
       leaseId: 'lease-1',
     }),
   );
   assert.equal('text' in passive, false);
   assert.equal('textTruncated' in passive, false);
   assert.equal('attachmentCount' in passive, false);
+  assert.equal('attachmentRefs' in passive, false);
   assert.equal('attachments' in passive, false);
   assert.equal('leaseId' in passive, false);
 });
@@ -278,6 +299,7 @@ test('NativeConversationJournal 96 KiB metadata budget retains 4 KiB active queu
         commandId: `overflow-${index}`,
         text: `Overflow #${index}: ${'z'.repeat(5000)}`,
         attachments: [{ attachmentId: `att-${index}` }],
+        attachmentRefs: [IMAGE_REF],
       }),
     ),
   );
@@ -299,6 +321,8 @@ test('NativeConversationJournal 96 KiB metadata budget retains 4 KiB active queu
   assert.equal(overflowResumed.snapshot.commands[0]?.queued, true);
   assert.equal(overflowResumed.snapshot.commands[0]?.attachmentCount, 1);
   assert.equal(overflowResumed.snapshot.commands[0]?.text, undefined);
+  assert.equal(overflowResumed.snapshot.commands[0]?.attachmentRefs, undefined);
+  assert.deepEqual(overflowResumed.snapshot.commands[29]?.attachmentRefs, [IMAGE_REF]);
   // Newest queued item keeps its full bounded 4 KiB preview.
   assert.ok(overflowResumed.snapshot.commands[29]?.text?.startsWith('Overflow #29: '));
 

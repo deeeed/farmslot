@@ -1,0 +1,1 @@
+- Regenerate the gateway API reference with `native.session.attachment.read`.

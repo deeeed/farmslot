@@ -298,4 +298,4 @@ After 0.79 LIVE, run the [baseline measurement plan](../plans/node-link-measurem
 
 A remote machine uses its node link unless its pool file sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`. The gateway no longer probes SSH or falls back to it: work for an offline node fails and names the node to start. Fixture sync to another machine goes over the link too.
 
-SSH stays for `scripts/deploy-node.sh`, bootstrapping a node, repairing one whose daemon cannot reconnect, Git remotes and commit signing. The `"0"` setting still selects the older SSH terminal and task-copy transport; its removal is a later step.
+SSH stays for `scripts/deploy-node.sh`, bootstrapping a node, repairing one whose daemon cannot reconnect, Git remotes and commit signing. The `"0"` setting still selects the older SSH task-copy transport. [ADR-086](086-retire-runtime-ssh.md) removed the SSH terminal transport, so remote terminals need the link.

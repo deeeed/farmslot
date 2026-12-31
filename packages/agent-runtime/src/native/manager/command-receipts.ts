@@ -17,6 +17,7 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
     text: _text,
     textTruncated: _textTruncated,
     attachmentCount: _attachmentCount,
+    attachmentRefs: _attachmentRefs,
     leaseId: _leaseId,
     queuedAt: _queuedAt,
     usageLimited: _usageLimited,
@@ -27,21 +28,30 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
   return receipt;
 }
 
+/** What a receipt says of its command's files: their count and refs while it waits, then nothing. */
+export function queuedAttachmentMetadata(
+  command: NativeCommandReceipt & Pick<Partial<StoredCommand>, 'attachments'>,
+): Pick<NativeCommandReceipt, 'attachmentCount' | 'attachmentRefs'> {
+  const attachmentCount = command.attachments?.length ?? 0;
+  if (attachmentCount === 0 || !isNativeReceiptActivelyQueued(command)) return {};
+  const { attachmentRefs } = command;
+  return { attachmentCount, ...(attachmentRefs ? { attachmentRefs } : {}) };
+}
+
 /**
  * Project a stored command into a public `NativeCommandReceipt`.
- * Populates bounded `text` (up to 4 KiB UTF-8) and `attachmentCount` ONLY while the command
- * is actively queued and unsubmitted so completed, failed, or cancelled receipts carry zero bloat.
+ * Populates bounded `text` (up to 4 KiB UTF-8), `attachmentCount` and `attachmentRefs` ONLY while
+ * the command is actively queued and unsubmitted so completed, failed, or cancelled receipts carry zero bloat.
  */
 export function toPublicCommandReceipt(command: StoredCommand): NativeCommandReceipt {
   const base = toPassiveCommandReceipt(command);
   if (!isNativeReceiptActivelyQueued(command)) return base;
-  const attachmentCount = command.attachments?.length ?? 0;
   const hasText = typeof command.text === 'string' && command.text.trim().length > 0;
   const bounded = hasText ? boundNativeQueuedReceiptText(command.text) : undefined;
   return {
     ...base,
     ...(bounded ?? {}),
-    ...(attachmentCount > 0 ? { attachmentCount } : {}),
+    ...queuedAttachmentMetadata(command),
   };
 }
 
@@ -94,4 +104,5 @@ export function releaseSpentInput(
   command.inputDigest = commandInputDigest(command.text, command.attachments);
   command.text = '';
   delete command.attachments;
+  delete command.attachmentRefs;
 }

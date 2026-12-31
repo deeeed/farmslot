@@ -1,0 +1,1 @@
+- Show image thumbnails and file chips on queued messages, from this browser or another client, and open each in a preview with its name, type, size and a download.

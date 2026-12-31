@@ -194,7 +194,9 @@ test('a session lost to one killed host is still resumed by its next message aft
       await until(() => !pids.some(alive));
       await client.warm();
     }
-    assert.equal((await client.read('owner', session.id)).session.state, 'failed');
+    const lost = (await client.read('owner', session.id)).session;
+    assert.equal(lost.state, 'failed');
+    assert.match(lost.recovery!, /confirmed stopped\. Send a message to resume/);
     const [one, two] = await Promise.all([
       client.send('owner', session.id, 'second', 'second'),
       client.steer('owner', session.id, 'third', 'third'),

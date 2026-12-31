@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import {
   applyCreateEnv,
@@ -21,6 +22,7 @@ import {
   decodeArchiveIds,
   decodeAttachmentChunk,
   decodeAttachmentInputs,
+  decodeAttachmentPiece,
   decodeCloseGuard,
   decodeQueuedOrLifecycleRequest,
   decodeQuotaRequest,
@@ -241,6 +243,7 @@ export type HostRequest =
   | { method: 'inspect'; owner: string; id: string }
   | { method: 'read'; owner: string; id: string; after?: number; limit?: number }
   | SessionSendRequest
+  | ({ method: 'readAttachment'; owner: string; id: string } & NativeAttachmentPiece)
   | {
       method: 'uploadAttachment';
       owner: string;
@@ -543,6 +546,7 @@ export function decodeRequest(value: unknown): HostRequest {
     return { method, owner, id, after: p.after, limit: p.limit };
   }
   if (method === 'send' || method === 'steer') return decodeSessionSend(method, owner, id, p);
+  if (method === 'readAttachment') return { method, owner, id, ...decodeAttachmentPiece(p) };
   if (method === 'uploadAttachment')
     return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
   const queuedOrLifecycle = decodeQueuedOrLifecycleRequest(method, owner, id, p);

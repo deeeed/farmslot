@@ -4,6 +4,23 @@
  * `values` rather than through elements.
  */
 
+import { repeat } from 'lit/directives/repeat.js';
+
+function directiveOf(value: unknown): unknown {
+  return typeof value === 'object' && value !== null
+    ? Reflect.get(value, '_$litDirective$')
+    : undefined;
+}
+
+const REPEAT = directiveOf(repeat([], () => ''));
+
+/** The rows of a `repeat(items, key, template)` or `repeat(items, template)`, else the value. */
+function openRepeat(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || directiveOf(value) !== REPEAT) return value;
+  const [items, keyOrTemplate, template = keyOrTemplate] = Reflect.get(value, 'values');
+  return Array.from(items, (item, index) => template(item, index));
+}
+
 interface TemplateLike {
   strings: readonly string[];
   values: readonly unknown[];
@@ -18,7 +35,8 @@ function isTemplateLike(value: unknown): value is TemplateLike {
  * text by interleaving the static `strings` with the resolved dynamic `values`.
  * Sentinels such as `nothing` have neither, so they collapse to ''.
  */
-export function litText(value: unknown): string {
+export function litText(rendered: unknown): string {
+  const value = openRepeat(rendered);
   if (value === null || value === undefined) return '';
   if (typeof value === 'string' || typeof value === 'number') return String(value);
   if (Array.isArray(value)) return value.map(litText).join('');
@@ -36,7 +54,8 @@ export function litText(value: unknown): string {
  * a test can assert on bindings that never reach the rendered text. A template's
  * own bindings come before those of the templates nested in it.
  */
-export function litBindings(value: unknown, binding: string | RegExp): unknown[] {
+export function litBindings(rendered: unknown, binding: string | RegExp): unknown[] {
+  const value = openRepeat(rendered);
   if (Array.isArray(value)) return value.flatMap((entry) => litBindings(entry, binding));
   if (!isTemplateLike(value)) return [];
   const { strings, values } = value;
@@ -53,7 +72,8 @@ export function litBinding(value: unknown, binding: string | RegExp): unknown {
 }
 
 /** Find the `@click=` handler bound to the `<button>` with `data-testid="${testId}"`. */
-export function litButtonClick(value: unknown, testId: string): (() => unknown) | undefined {
+export function litButtonClick(rendered: unknown, testId: string): (() => unknown) | undefined {
+  const value = openRepeat(rendered);
   if (Array.isArray(value)) {
     for (const entry of value) {
       const found = litButtonClick(entry, testId);

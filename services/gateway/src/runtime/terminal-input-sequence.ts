@@ -10,10 +10,9 @@ import {
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
-import { execLocal, type ExecResult } from '../core/exec.js';
+import type { ExecResult } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote, tmuxShellSnippet } from '../core/tmux.js';
-import { nodeExec } from '../fleet/node-rpc.js';
 
 /**
  * Names this gateway process in `capabilities.terminalInputSequence`. Clients from before pane
@@ -248,19 +247,6 @@ export function tmuxPaneInputRecord(
       await checked(tmuxShellSnippet(tmuxInputRecordArgs(target, seq)));
     },
   };
-}
-
-/** The record of a pane on `machine`: read and written through its node, or here when local. */
-export function machinePaneInputRecord(
-  target: string,
-  machine: string,
-  local: boolean,
-): PaneInputRecord {
-  return tmuxPaneInputRecord(target, (command) =>
-    local
-      ? execLocal(command, { timeout: 5_000 })
-      : nodeExec(machine, command, undefined, { timeout: 5_000 }),
-  );
 }
 
 function errorText(error: unknown): string {
