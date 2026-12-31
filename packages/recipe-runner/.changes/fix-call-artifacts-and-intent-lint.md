@@ -1,1 +1,0 @@
-- Evidence validation and slot artifact retention accept the compact package a single-action `call` leaves.

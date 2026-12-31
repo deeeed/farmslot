@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.33.3 - 2027-01-01
+
+- iOS recording no longer films a Device Hub or Simulator window that says "Connecting display...", shows a Start button or is black. The window is compared with the simulator's own screen instead of trusted by title; when several share the title, the live one is recorded. A dead Device Hub window is reopened once, then simctl records and the run says why. A window that lost the simulator by the end of the recording is reported as `CAPTURE_INTERRUPTED`.
+
 ## 0.33.2 - 2026-12-29
 
 - Align workspace dependency ranges with the @farmslot/agent-runtime@0.57.0, @farmslot/protocol@0.100.0, @farmslot/recipe-runner@0.54.0 release cohort.

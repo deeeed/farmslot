@@ -1,1 +1,0 @@
-- Tell child sessions to report with `farmslot chat send --parent`.

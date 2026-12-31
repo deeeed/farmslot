@@ -1,1 +1,0 @@
-- Add the `GatewayListener` type and an optional `listeners` list to `GatewayListenInfo`.

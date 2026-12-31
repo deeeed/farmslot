@@ -6,6 +6,15 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.41.0 - 2027-01-01
+
+- `review checklist` writes the parity row as `N/A` in a blind eval and does not name the reference checkout.
+- A completed single-action `call` keeps `trace.json`, `summary.json`, `artifact-manifest.json` and what the action captured, plus `diagnostics.json` when it failed or has findings to review, instead of a full recipe package of about 14 files. Its timings are in `summary.json` under `call`; its inputs are only on stdout. Recorded calls, calls that run another recipe, and `run` keep the full package.
+- `call --help` says to omit `--artifacts-dir` for exploratory calls.
+- A trimmed `call` keeps the action's own artifact when it is named like an engine file, such as `recipe.json`.
+- An evidence page read while a finished `call` is being trimmed reads the package again instead of failing when a directory disappears.
+- Add `verifySelectedTaskAsync`, which verifies a task's retained tooling with overlapping reads; repinning a task uses it.
+
 ## 0.40.0 - 2026-12-29
 
 - `--record-video` is refused with `RECORDING_UNSUPPORTED` and the provider's reason when the adapter sets `recording.unsupportedReason`. Such an adapter is no longer suggested as one that records.

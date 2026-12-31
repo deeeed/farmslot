@@ -1,1 +1,0 @@
-- The native host restarts after an unconfirmed cleanup when a retained session journal is larger than 512 MiB. Recovery, orphan cleanup and `readJournal` now stream journals instead of failing with `ERR_STRING_TOO_LONG`.

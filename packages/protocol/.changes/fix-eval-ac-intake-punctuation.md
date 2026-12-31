@@ -1,1 +1,0 @@
-- Export `BLIND_EVAL_ISOLATION_OPENING`, the pattern that recognizes the isolation rules of a blind eval brief.

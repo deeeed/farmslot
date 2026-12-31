@@ -1,1 +1,0 @@
-- Recipe validation reports stylistic `workflow.invalid_intent` phrasing (generic verbs, UI mechanics such as `Click the Holders tab`) as a warning. A missing or empty intent, an official action name, or a copy of the node id, action, selector, test id or ref is still an error.

@@ -1,1 +1,0 @@
-- Describe a queued message's files on its receipt until it is submitted, and serve staged files back to the session's owner in pieces.
