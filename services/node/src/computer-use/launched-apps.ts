@@ -1,7 +1,7 @@
 // launched-apps.ts: the apps one lease opened, kept on its record so that teardown ends them all.
 import type { ResolvedApps } from './apps.js';
 import type { DriverReply } from './driver.js';
-import { endProcess, processIdentity } from './host.js';
+import { appPids, endProcess, processIdentity } from './host.js';
 import { type LeaseRecord, openRuntimeDir, updateLease } from './lease-file.js';
 import { APP_EXIT_GRACE_MS } from './teardown.js';
 
@@ -33,6 +33,19 @@ export async function adoptApp(
     code: 'WRONG_APP_BUILD',
     message: `macOS opened ${app.executable}, not this slot's build ${build}.`,
   };
+}
+
+/** The driver died during a launch, so nobody said which process it opened. Keep any for teardown. */
+export async function adoptUnreported(
+  { record }: AppLease,
+  bundleId: string,
+  before: ReadonlySet<number>,
+): Promise<void> {
+  for (const pid of await appPids(bundleId)) {
+    const app = before.has(pid) ? null : await processIdentity(pid);
+    if (app) record.apps.push(app);
+  }
+  await updateLease(await openRuntimeDir(), record);
 }
 
 /** End an app this lease launched. One that was already open belongs to someone else. */

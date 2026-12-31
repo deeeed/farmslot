@@ -330,6 +330,19 @@ async function canary(stack: ComputerUseStack): Promise<void> {
       20,
     );
     assertNothingLeft();
+    // While an app is opening, when the driver dies before it can say what it opened.
+    await leaseAgain();
+    const opening = runAppRecipe(stack, calculator, 'driver-exit-launch', { open: launch });
+    await poll('the app to open', async () => calculators().length > 0 || undefined, 5000, 5);
+    for (const { pid } of runningDrivers()) process.kill(pid, 'SIGKILL');
+    assert.equal((await opening).result.status, 'fail');
+    await poll(
+      'the lease to end',
+      async () => !(await stack.health())?.lease || undefined,
+      5000,
+      20,
+    );
+    assertNothingLeft();
   });
 
   await check('revoke', async () => {

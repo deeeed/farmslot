@@ -87,6 +87,19 @@ export async function runningPids(): Promise<Set<number>> {
   return new Set((await run('/bin/ps', ['-axo', 'pid='])).trim().split(/\s+/).map(Number));
 }
 
+/** Processes of the apps with this bundle id. */
+export async function appPids(bundleId: string): Promise<number[]> {
+  const found = await run('/usr/bin/lsappinfo', ['find', `bundleid=${bundleId}`]);
+  const pids: number[] = [];
+  for (const [asn] of found.matchAll(/ASN:0x[0-9a-f]+-0x[0-9a-f]+/gi)) {
+    const pid = /\bpid = (\d+)/.exec(
+      await run('/usr/bin/lsappinfo', ['info', '-only', 'pid', asn]),
+    );
+    if (pid) pids.push(Number(pid[1]));
+  }
+  return pids;
+}
+
 const EXIT_POLL_MS = 25;
 
 /** Wait for a process this service did not spawn, which has no exit event to listen for. */

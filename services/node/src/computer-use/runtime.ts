@@ -36,7 +36,7 @@ import {
 } from './driver.js';
 import { describeHealth } from './health.js';
 import { consoleLocked, focusChanges, runningPids } from './host.js';
-import { adoptApp, endApp } from './launched-apps.js';
+import { adoptApp, adoptUnreported, endApp } from './launched-apps.js';
 import { type LeaseRecord, openRuntimeDir, thisProcess, updateLease } from './lease-file.js';
 import { renderCapabilityManifest } from './manifest.js';
 import {
@@ -420,11 +420,7 @@ export class ComputerUseRuntime {
     let reply: DriverReply;
     try {
       reply = await (tool === 'launch_app'
-        ? this.appWork(lease, async () => {
-            const before = await runningPids();
-            const opened = await this.callTool(lease, tool, args);
-            return opened.ok ? adoptApp(lease, args, opened, before) : opened;
-          })
+        ? this.appWork(lease, () => this.launch(lease, args))
         : this.callTool(lease, tool, args));
     } catch (error) {
       if (lease.ending) return this.endedReply(lease);
@@ -432,6 +428,17 @@ export class ComputerUseRuntime {
       return { ok: false, code: 'DRIVER_EXITED', message: (error as Error).message };
     }
     return (await this.screenRefusal(lease)) ?? reply;
+  }
+
+  private async launch(lease: ActiveLease, args: Record<string, unknown>): Promise<DriverReply> {
+    const before = await runningPids();
+    try {
+      const opened = await this.callTool(lease, 'launch_app', args);
+      return opened.ok ? await adoptApp(lease, args, opened, before) : opened;
+    } catch (error) {
+      await adoptUnreported(lease, String(args.bundle_id), before);
+      throw error;
+    }
   }
 
   private async callTool(
