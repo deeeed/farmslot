@@ -74,9 +74,9 @@ export function shellQuote(value: string): string {
 export function tmuxAttachCommandForTarget(
   session: string,
   windowTarget?: string | null,
-  binary = 'tmux',
+  client?: readonly string[],
 ): string {
-  const executable = binary === 'tmux' ? binary : shellQuote(binary);
+  const executable = client ? client.map(shellQuote).join(' ') : 'tmux';
   const attach = `${executable} attach -t ${shellQuote(`=${session}`)}`;
   const target = windowTarget?.trim();
   if (!target || target === session) return attach;

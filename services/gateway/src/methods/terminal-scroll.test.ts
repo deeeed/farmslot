@@ -284,12 +284,6 @@ mock.module('./tmux-workers.js', {
 const { terminalInput, terminalScroll } = await import('./terminal.js');
 const { terminalWorkerScroll } = await import('./terminal-worker.js');
 
-function unwrapZshCommand(command: string): string {
-  const match = /^zsh -lc '([\s\S]*)'$/u.exec(command);
-  assert.ok(match, `expected zsh -lc wrapper, got: ${command}`);
-  return match[1]!.replaceAll("'\\''", "'");
-}
-
 function makeWorkspaceRun(overrides: {
   id: string;
   executionNodeId: string;
@@ -379,20 +373,33 @@ test('terminalWorkerScroll enforces authority before calling node or fallback', 
   assert.equal(execCalls.length, 0);
 });
 
-test('terminalWorkerScroll falls back to safe pinned-pane local/SSH copy-mode script on older node', async () => {
+test('terminalWorkerScroll falls back to a safe pinned-pane copy-mode script on this machine only', async () => {
   resetFixtures();
   nodeScrollBehavior = 'unknown';
   const worker: TmuxWorkerRef = { nodeId: pool.machine, session: 's', target: 's:0.0' };
 
-  // SSH fallback when pool is remote and not node-link
+  // A remote worker has no path but its node, even with the node link off.
+  await assert.rejects(terminalWorkerScroll({ worker, direction: 'up', lines: 7 }), {
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  assert.equal(nodeScrollCalls.length, 1);
+  connectedNode = undefined;
+  await assert.rejects(terminalWorkerScroll({ worker, direction: 'up', lines: 7 }), {
+    code: 'NODE_TRANSPORT_UNAVAILABLE',
+  });
+  assert.equal(execCalls.length, 0);
+
+  // Local fallback when this machine's node predates tmux.scroll
+  resetFixtures();
+  nodeScrollBehavior = 'unknown';
+  poolLocal = true;
   assert.deepEqual(await terminalWorkerScroll({ worker, direction: 'up', lines: 7 }), {
     scrolled: true,
   });
   assert.equal(nodeScrollCalls.length, 1);
   assert.equal(execCalls.length, 1);
-  assert.equal(execCalls[0]?.kind, 'argv');
-  assert.equal(execCalls[0]?.argv?.[0], 'ssh');
-  const upScript = unwrapZshCommand(execCalls[0]?.command ?? '');
+  assert.equal(execCalls[0]?.kind, 'local');
+  const upScript = execCalls[0]?.command ?? '';
   assert.match(upScript, /display-message -p -t 's:0\.0' '#\{pane_id\}'/);
   assert.match(upScript, /display-message -p -t "\$pane_id" '#\{pane_in_mode\}'/);
   assert.match(upScript, /copy-mode -e -t "\$pane_id"/);
@@ -636,7 +643,7 @@ test('tmuxExitCopyModeShellCommand continues outer script on benign not-in-a-mod
   }
 });
 
-test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-mode over SSH when node is disconnected', async () => {
+test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-mode through the slot executor', async () => {
   resetFixtures();
   nodeScrollPaneId = '%77';
   // Scroll via bare session alias `slot-1`, which resolves to stable pane_id `%77`.
@@ -644,8 +651,7 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
     scrolled: true,
   });
 
-  // Disconnect node daemon and attach direct SSH PTY; type via `%77` target.
-  connectedNode = undefined;
+  // Attach a direct PTY; type via `%77` target.
   ptyKeys.add('slot-1');
   resolvedSlotTarget = '%77';
   execCalls.length = 0;
@@ -653,11 +659,10 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
 
   await terminalInput({ slotId: 'slot-1', data: 'ls\r' });
 
-  // Must cancel copy-mode directly over SSH under zsh -lc (not execOnSlot / node daemon), targeting %77, then writePty.
+  // Must cancel copy-mode on the slot's machine, targeting %77, then writePty.
   assert.equal(execCalls.length, 1);
-  assert.equal(execCalls[0]?.kind, 'argv');
-  assert.equal(execCalls[0]?.argv?.[0], 'ssh');
-  const cancelScript = unwrapZshCommand(execCalls[0]?.command ?? '');
+  assert.equal(execCalls[0]?.kind, 'slot');
+  const cancelScript = execCalls[0]?.command ?? '';
   assert.match(cancelScript, /display-message -p -t '%77' '#\{pane_id\}'/);
   assert.match(cancelScript, /send-keys -t "\$pane_id" -X cancel/);
   assert.deepEqual(ptyWrites, [{ key: 'slot-1', data: 'ls\r' }]);
@@ -670,12 +675,10 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
 
   // Bounded tracked-pane probe: checks ONLY tracked %81 (never `list-panes -a`),
   // handles login-shell .zprofile banner noise via framed output, and evicts stale markers.
-  connectedNode = Symbol('node');
   nodeScrollPaneId = '%81';
   assert.deepEqual(await terminalScroll({ slotId: 'slot-1', direction: 'up', lines: 3 }), {
     scrolled: true,
   });
-  connectedNode = undefined;
   resolvedSlotTarget = null; // bare alias 'slot-1'
   execCalls.length = 0;
   // Login shell banner noise before/after framed __FS_TMUX_PANE__ output must be ignored,
@@ -687,11 +690,11 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
   };
   await terminalInput({ slotId: 'slot-1', data: 'a' });
   assert.equal(execCalls.length, 1, 'probes tracked %81 once and evicts it');
-  const probeScript = unwrapZshCommand(execCalls[0]?.command ?? '');
+  const probeScript = execCalls[0]?.command ?? '';
   assert.match(probeScript, /for pid in '%81'; do/);
   assert.doesNotMatch(probeScript, /list-panes -a/);
 
-  // Once stale %81 is evicted, subsequent keystrokes pay ZERO SSH probes.
+  // Once stale %81 is evicted, subsequent keystrokes pay ZERO probes.
   await terminalInput({ slotId: 'slot-1', data: 'b' });
   await terminalInput({ slotId: 'slot-1', data: 'c' });
   assert.equal(

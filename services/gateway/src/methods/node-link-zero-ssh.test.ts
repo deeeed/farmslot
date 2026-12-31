@@ -13,6 +13,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type { SerializedPayload } from '../server/event-frame.js';
+
 import type { BenchCleanupState } from './terminal-input-latency-harness.test-support.js';
 
 const checkout = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -89,7 +91,7 @@ console.log(JSON.stringify({ status: 'ok', data }));
 async function withoutSsh<T>(run: () => Promise<T>): Promise<T> {
   const earlier = sshCalls().length;
   const result = await run().catch((error: unknown) => {
-    throw new Error(`step failed; calls: ${JSON.stringify(sshCalls())}\n${recent()}`, {
+    throw new Error(`step failed: ${error}; calls: ${JSON.stringify(sshCalls())}\n${recent()}`, {
       cause: error,
     });
   });
@@ -297,6 +299,104 @@ test('dispatch', async () => {
   assert.match(runTmux(state.tmuxSock, tmuxEnv, ['list-sessions']), new RegExp(`^${SLOT}:`, 'mu'));
 });
 
+/** Collects what a terminal shows until it matches. */
+function screen() {
+  let output = '';
+  return {
+    emit: (event: string, payload: unknown) => {
+      if (event === 'terminal.data') output += JSON.parse((payload as SerializedPayload).json).data;
+    },
+    seen: async (pattern: RegExp) => {
+      for (let i = 0; !pattern.test(output); i += 1) {
+        assert.ok(i < 400, `no ${pattern}: ${JSON.stringify(output.slice(-2000))}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    },
+  };
+}
+
+const slotTerminal = { slotId: SLOT, bareSession: true, interactive: true, cols: 80, rows: 24 };
+const paneMode = (target: string) =>
+  runTmux(state.tmuxSock, tmuxEnv, ['display-message', '-p', '-t', target, '#{pane_in_mode}']);
+
+test('slot terminal attach, scroll, input and reinit', async () => {
+  const terminal = await import('./terminal.js');
+  const { unsubscribePty } = await import('../runtime/pty-stream.js');
+  await withoutSsh(async () => {
+    assert.deepEqual(await terminal.terminalReinit(slotTerminal), { reinitialized: true });
+    runTmux(state.tmuxSock, tmuxEnv, ['new-window', '-t', SLOT, 'seq 1 200; exec cat']);
+    const view = screen();
+    const { key, ptyHandler } = await terminal.terminalSubscribe(slotTerminal, view.emit);
+    try {
+      await view.seen(/200/u);
+      const scroll = { slotId: SLOT, bareSession: true, lines: 5 } as const;
+      assert.deepEqual(await terminal.terminalScroll({ ...scroll, direction: 'up' }), {
+        scrolled: true,
+      });
+      assert.equal(paneMode(SLOT), '1');
+      // Typing leaves copy mode first.
+      await terminal.terminalInput({ slotId: SLOT, bareSession: true, data: 'typed-over-link\r' });
+      await view.seen(/typed-over-link/u);
+      assert.equal(paneMode(SLOT), '0');
+      assert.deepEqual(await terminal.terminalScroll({ ...scroll, direction: 'down' }), {
+        scrolled: false,
+      });
+    } finally {
+      unsubscribePty(key, ptyHandler!);
+    }
+  });
+});
+
+const workerRef = () => ({
+  nodeId: MACHINE,
+  session: SLOT,
+  target: runTmux(state.tmuxSock, tmuxEnv, ['display-message', '-p', '-t', SLOT, '#{pane_id}']),
+});
+
+test('worker terminal attach and scroll', async () => {
+  const { terminalWorkerScroll, terminalWorkerSubscribe, unsubscribeWorkerTerminalPty } =
+    await import('./terminal-worker.js');
+  await withoutSsh(async () => {
+    const worker = workerRef();
+    const view = screen();
+    const { key, ptyHandler } = await terminalWorkerSubscribe(
+      { worker, cols: 80, rows: 24 },
+      view.emit,
+    );
+    try {
+      await view.seen(/typed-over-link/u);
+      for (const [direction, mode] of [
+        ['up', '1'],
+        ['down', '0'],
+      ] as const) {
+        assert.deepEqual(await terminalWorkerScroll({ worker, direction, lines: 5 }), {
+          scrolled: true,
+        });
+        assert.equal(paneMode(worker.target), mode);
+      }
+    } finally {
+      unsubscribeWorkerTerminalPty(key, ptyHandler);
+    }
+  });
+});
+
+test('an offline node fails terminal attach, reinit and scroll', async () => {
+  const terminal = await import('./terminal.js');
+  const { terminalWorkerScroll } = await import('./terminal-worker.js');
+  const offline = { ...slotTerminal, slotId: OFFLINE.slot };
+  const worker = { nodeId: OFFLINE.machine, session: OFFLINE.slot, target: '%1' };
+  const scroll = { direction: 'up', lines: 5 } as const;
+  await withoutSsh(async () => {
+    for (const attempt of [
+      () => terminal.terminalSubscribe(offline, () => undefined),
+      () => terminal.terminalReinit(offline),
+      () => terminal.terminalScroll({ ...offline, ...scroll }),
+      () => terminalWorkerScroll({ worker, ...scroll }),
+    ])
+      await assert.rejects(attempt, { code: 'NODE_TRANSPORT_UNAVAILABLE' });
+  });
+});
+
 test('teardown', async () => {
   const { slotRelease } = await import('./slot/release.js');
   const result = await withoutSsh(() => slotRelease({ slotId: SLOT }, emit));
@@ -304,7 +404,7 @@ test('teardown', async () => {
 });
 
 // Last: the link stays off for this machine.
-test('a connected node with its link turned off fails the program probe', async () => {
+test('a connected node with its link turned off fails the program probe and terminal attach', async () => {
   const { slotCheck } = await import('./slot/check.js');
   const { probeRemotePath } = await import('../run-engine/remote-probes.js');
   const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
@@ -314,4 +414,14 @@ test('a connected node with its link turned off fails the program probe', async 
   assert.equal(checks[0]!.status, 'pass');
   assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but node-link is off for it`);
   await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
+  const { terminalReinit, terminalSubscribe } = await import('./terminal.js');
+  const { terminalWorkerSubscribe } = await import('./terminal-worker.js');
+  await withoutSsh(async () => {
+    for (const attempt of [
+      () => terminalSubscribe(slotTerminal, () => undefined),
+      () => terminalReinit(slotTerminal),
+      () => terminalWorkerSubscribe({ worker: workerRef(), cols: 80, rows: 24 }, () => undefined),
+    ])
+      await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
+  });
 });

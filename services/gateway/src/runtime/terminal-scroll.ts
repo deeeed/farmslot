@@ -86,19 +86,6 @@ export function reconcileScrolledPanes(
   if (panes.size === 0) scrolledPanesByScope.delete(scope);
 }
 
-/** Argv for running a POSIX/zsh copy-mode helper on a remote host via SSH login zsh. */
-export function remoteSshShellArgv(sshTarget: string, command: string): string[] {
-  return [
-    'ssh',
-    '-o',
-    'BatchMode=yes',
-    '-o',
-    'ConnectTimeout=5',
-    sshTarget,
-    `zsh -lc ${shellQuote(command)}`,
-  ];
-}
-
 /** Validates terminal scroll params and throws `INVALID_PARAMS` on malformed inputs. */
 export function parseTerminalScrollRequest(params: { direction?: unknown; lines?: unknown }): {
   direction: TerminalScrollDirection;
@@ -134,7 +121,7 @@ export async function runScrollInOrder<T>(key: string, action: () => Promise<T>)
 }
 
 /**
- * Safe shell script for local/SSH tmux scroll fallback.
+ * Safe shell script for the tmux scroll fallback: local, or run by a node without `tmux.scroll`.
  *
  * Uses the exact same safety invariant as `services/node`'s `tmux.scroll`:
  * - Resolves and pins `#{pane_id}` once before probing or mutating pane mode.

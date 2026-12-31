@@ -75,7 +75,7 @@ export async function resolveWorkspaceTerminal(params: SlotAgentTargetParams) {
     run,
     key: workspaceTerminalKey(run.id),
     session: run.transport === 'tmux' ? reviewTmuxSession(run) : reviewWorkspaceShellSession(run),
-    sshTarget: local ? undefined : `${pool.sshUser}@${pool.host}`,
+    local,
   };
 }
 

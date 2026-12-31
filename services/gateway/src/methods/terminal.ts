@@ -26,7 +26,7 @@ import {
   TERMINAL_AGENT_STATUSES,
 } from '../agents/contexts.js';
 import { loadSlotVars } from '../core/config.js';
-import { execArgvOnSlot, execFileArgv, execLocal, execOnSlot } from '../core/exec.js';
+import { execArgvOnSlot, execOnSlot } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import {
   resolveTmuxSession,
@@ -37,6 +37,7 @@ import {
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { getSlotLocality } from '../fleet/node-rpc.js';
+import { nodeLinkDisabled } from '../fleet/node-transport-errors.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { getRun } from '../runs/store.js';
 import {
@@ -69,7 +70,6 @@ import {
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
   reconcileScrolledPanes,
-  remoteSshShellArgv,
   runScrollInOrder,
   type TerminalScrollOutcome,
   tmuxExitCopyModeShellCommand,
@@ -333,6 +333,11 @@ export async function resolveAgentOrBareTarget(
   }
 }
 
+/** A remote terminal opens over its node link or not at all. */
+function assertTerminalReachable(machine: string, local: boolean): void {
+  if (!local && !usesNodeLink(machine)) throw nodeLinkDisabled(machine);
+}
+
 export async function terminalSubscribe(
   params: TerminalSubscribeParams,
   emit: EventEmitter,
@@ -345,12 +350,13 @@ export async function terminalSubscribe(
   joined?: boolean;
 }> {
   if (isWorkspaceTerminal(params)) {
-    const { run, key, session, sshTarget } = await resolveWorkspaceTerminal(params);
+    const { run, key, session, local } = await resolveWorkspaceTerminal(params);
+    const machine = run.reviewWorkspace!.machine;
+    assertTerminalReachable(machine, local);
     await workspaceTerminalOperation(run, 'ensure');
     const identity = terminalEventIdentity({ slotId: '', runId: run.id });
     const payload = terminalDataPayload(identity);
     const ptyHandler: PtyDataHandler = (data) => emit('terminal.data', payload(data, Date.now()));
-    const machine = run.reviewWorkspace!.machine;
     const { joined } = await subscribePty(
       key,
       session,
@@ -372,7 +378,7 @@ export async function terminalSubscribe(
                 );
             },
           }
-        : { sshTarget },
+        : {},
     );
     emit('terminal.mode', {
       ...identity,
@@ -382,7 +388,7 @@ export async function terminalSubscribe(
     return { key, handler: (_data: TerminalData) => {}, ptyHandler, identity, joined };
   }
   const bare = params.bareSession === true;
-  const { isLocal: local, sshTarget, machine } = await getSlotLocality(params.slotId);
+  const { isLocal: local, machine } = await getSlotLocality(params.slotId);
   const linked = params.interactive && usesNodeLink(machine);
   const linkedProbe = linked ? createLinkedSessionProbe(machine, execArgvOnSlot) : undefined;
   const resolved = await resolveAgentOrBareTarget(
@@ -401,9 +407,10 @@ export async function terminalSubscribe(
     contextId,
   });
   console.log(
-    `[terminal] subscribe slot=${params.slotId} role=${role ?? '-'} bare=${bare} target=${target} interactive=${params.interactive} local=${local} ssh=${sshTarget || 'none'} cols=${params.cols} rows=${params.rows}`,
+    `[terminal] subscribe slot=${params.slotId} role=${role ?? '-'} bare=${bare} target=${target} interactive=${params.interactive} local=${local} linked=${linked} cols=${params.cols} rows=${params.rows}`,
   );
   if (params.interactive) {
+    assertTerminalReachable(machine, local);
     const repoDir = await resolveRepoDir(params.slotId);
     let tmuxBinary: string | undefined;
     if (linked) {
@@ -413,7 +420,7 @@ export async function terminalSubscribe(
           sessionState: linkedProbe!.sessionState(),
         })
       ).tmuxBinary;
-    } else await reinitTmuxSession(resolved.session, repoDir, sshTarget);
+    } else reinitTmuxSession(resolved.session, repoDir);
     await assertInteractiveTargetReady(
       params.slotId,
       target,
@@ -440,9 +447,7 @@ export async function terminalSubscribe(
               resolveSession: () => resolved.session,
             }),
         })
-      : sshTarget
-        ? { sshTarget }
-        : {};
+      : {};
     if (target !== resolved.session) ptyOpts.selectTarget = target;
     const { joined } = await subscribePty(
       key,
@@ -594,7 +599,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   const record = tmuxPaneInputRecord(resolved.target, async (command) =>
     execOnSlot(await loadSlotVars(params.slotId), command, { timeout: 5_000, noRetry: true }),
   );
-  // PTY mode: write directly to local/SSH pty
+  // PTY mode: write directly to the local pty
   const scrollScope = slotScrollScope(params.slotId);
   const ptyKey = selectPtyKey(params.slotId, key, hasPty);
   if (ptyKey) {
@@ -741,12 +746,9 @@ function workspaceScrollScope(runId: string): string {
   return `workspace:${runId}`;
 }
 
-/** Runs a direct-PTY copy-mode helper directly over SSH (or locally), independent of the node daemon. */
+/** Runs a copy-mode helper on the slot's machine: here, or through its node when remote. */
 async function execSlotPtyShell(slotId: string, command: string) {
-  const { sshTarget } = await getSlotLocality(slotId);
-  return sshTarget
-    ? execFileArgv(remoteSshShellArgv(sshTarget, command), { timeout: 5_000 })
-    : execLocal(command, { timeout: 5_000 });
+  return execOnSlot(await loadSlotVars(slotId), command, { timeout: 5_000, noRetry: true });
 }
 
 /** Scrolls a slot or review-workspace tmux pane natively via copy-mode without injecting keys. */
@@ -840,17 +842,18 @@ export async function terminalReinit(
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
   const session = resolved.session;
   const repoDir = await resolveRepoDir(params.slotId);
-  const { sshTarget, machine } = await getSlotLocality(params.slotId);
+  const { isLocal: local, machine } = await getSlotLocality(params.slotId);
   console.log(
-    `[terminal] reinit slot=${params.slotId} session=${session} repoDir=${repoDir} ssh=${sshTarget || 'local'}`,
+    `[terminal] reinit slot=${params.slotId} session=${session} repoDir=${repoDir} local=${local}`,
   );
+  assertTerminalReachable(machine, local);
   const ok = usesNodeLink(machine)
     ? (
         await ensureLinkedTmuxSession(params.slotId, session, execArgvOnSlot, {
           cwd: repoDir,
         })
       ).ok
-    : await reinitTmuxSession(session, repoDir, sshTarget);
+    : reinitTmuxSession(session, repoDir);
   return { reinitialized: ok };
 }
 

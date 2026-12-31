@@ -1,30 +1,18 @@
 // pty-stream.ts — Spawn node-pty with `tmux attach`, multicast data to subscribers
 
-import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 import * as pty from 'node-pty';
 
 import type { NodeLinkLease, TerminalInputSequence } from '@farmslot/protocol';
 import { ensureNodePtySpawnHelpersExecutable } from '@farmslot/protocol/node/node-pty-helper';
 
-import { SSH_INTERACTIVE_CONNECT_OPTIONS, terminalSshArgs } from '../core/ssh-options.js';
 import {
   shellQuote,
   tmuxAttachCommandForTarget,
   tmuxVerifiedWorkerAttachArgs,
 } from '../core/tmux.js';
 import { type LinkedPty, openLinkedPty } from '../fleet/node-link-terminal.js';
-
-import {
-  applyCreatedTmuxOptions,
-  localTmuxSessionExists,
-  remoteSessionExists,
-  runRemoteShell,
-  type TmuxBootstrapRunner,
-} from './pty-tmux-bootstrap.js';
-
-const execFileAsync = promisify(execFile);
 
 export type PtyDataHandler = (data: string) => void;
 export type PtyExitHandler = (key: string, exitCode: number) => void;
@@ -52,8 +40,8 @@ const exitHandlers = new Set<PtyExitHandler>();
 let nextPtyId = 0;
 
 // Pending detaches — defer SIGHUP so a quick resubscribe (HMR, prop change,
-// secondary <terminal-view> mount) can reuse the live ssh+tmux client instead
-// of paying ~1-2s to respawn it. Cancelled by subscribePty when it sees a
+// secondary <terminal-view> mount) can reuse the live tmux client instead
+// of paying to respawn it. Cancelled by subscribePty when it sees a
 // session still in the map.
 const PTY_DETACH_LINGER_MS = 8000;
 const pendingDetaches = new Map<string, NodeJS.Timeout>();
@@ -72,14 +60,21 @@ try {
   );
 }
 
-const tmuxBootstrapRunner: TmuxBootstrapRunner = {
-  execSsh: async (args) => {
-    await execFileAsync('ssh', terminalSshArgs(args));
-  },
-  execTmuxSync: (args) => {
-    execFileSync(tmuxPath, args, { stdio: 'ignore' });
-  },
-};
+let tmuxTakesFeatures: boolean | undefined;
+
+/**
+ * The tmux client command for a local PTY. tmux brackets each screen update with DEC mode 2026 only
+ * for a client that declares `sync`; without the brackets a viewer paints a full-screen repaint half
+ * drawn. A tmux before 3.2 has no `-T` and refuses the probe. The node does the same for its PTYs.
+ */
+function localTmuxClient(): string[] {
+  if (tmuxTakesFeatures === undefined) {
+    const probe = spawnSync(tmuxPath, ['-T', 'sync', '-V'], { stdio: 'ignore', timeout: 2000 });
+    // No exit status: tmux did not answer, so ask again at the next attach.
+    if (probe.status !== null) tmuxTakesFeatures = probe.status === 0;
+  }
+  return tmuxTakesFeatures ? [tmuxPath, '-T', 'sync'] : [tmuxPath];
+}
 
 function log(action: string, key: string, detail?: string) {
   const parts = [`[pty] ${action} key=${key}`];
@@ -109,10 +104,9 @@ export interface PtyAttachOptions {
   workerPaneId?: string;
   assertCurrent?: () => void | Promise<void>;
   lease?: NodeLinkLease;
-  nodeId?: string; // configured node-link pilot, including the gateway machine
+  nodeId?: string; // attach over this machine's node link; without it the PTY is local
   /** Pre-resolved remote tmux binary path for node-link attachments. */
   tmuxBinary?: string;
-  sshTarget?: string; // e.g. "deeeed@mini.local" — if set, PTY goes through SSH
   selectTarget?: string; // optional window/pane target to activate after attaching to the session
 }
 
@@ -165,11 +159,7 @@ export async function subscribePty(
     ps = attachPty(key, session, cols, rows, opts);
   }
   ps.handlers.add(handler);
-  log(
-    'subscribe',
-    key,
-    `session=${session} cols=${cols} rows=${rows} ssh=${opts?.sshTarget || 'local'}`,
-  );
+  log('subscribe', key, `session=${session} cols=${cols} rows=${rows}`);
   return { joined };
 }
 
@@ -275,41 +265,45 @@ export function getLinkedPtyTarget(key: string) {
   return target ? { ...target } : undefined;
 }
 
-// Recreate a tmux session for a slot and return true if successful.
-// Async: SSH round-trips run via execFile (non-blocking) so the gateway event
-// loop is not stalled per subscribe.
-export async function reinitTmuxSession(
-  session: string,
-  repoDir?: string,
-  sshTarget?: string,
-): Promise<boolean> {
+function localTmuxSessionExists(session: string): boolean {
   try {
-    if (sshTarget) {
-      if (await remoteSessionExists(tmuxBootstrapRunner, sshTarget, session)) {
-        log('reinit', session, `session already exists (remote ${sshTarget})`);
-        return true;
-      }
+    execFileSync(tmuxPath, ['has-session', '-t', session], { stdio: 'ignore' });
+    return true;
+  } catch (err) {
+    // Either "no session yet" (the caller creates it) or a real tmux problem the operator must see.
+    console.warn(
+      `[pty] tmux session ${session} not found locally (will create): ${(err as Error).message}`,
+    );
+    return false;
+  }
+}
 
-      const startDir = repoDir || '/tmp';
-      await runRemoteShell(
-        tmuxBootstrapRunner,
-        sshTarget,
-        `tmux new-session -d -s ${shellQuote(session)} -c ${shellQuote(startDir)}`,
-      );
-      await applyCreatedTmuxOptions(tmuxBootstrapRunner, session, sshTarget);
-      log('reinit', session, `created new session on ${sshTarget} startDir=${startDir}`);
-      return true;
-    }
+// Apply gateway defaults only after this module creates a session.
+function applyCreatedTmuxOptions(session: string): void {
+  try {
+    for (const args of [
+      ['set-option', '-s', 'escape-time', '10'],
+      ['set-option', '-t', session, 'status-left-length', '30'],
+    ])
+      execFileSync(tmuxPath, args, { stdio: 'ignore' });
+  } catch (err) {
+    // The session works without this tuning.
+    console.warn(
+      `[pty] failed to apply created-session options session=${session}: ${(err as Error).message}`,
+    );
+  }
+}
 
-    // Local
-    if (localTmuxSessionExists(tmuxBootstrapRunner, session)) {
+/** Recreate a tmux session on this machine. Remote sessions: `ensureLinkedTmuxSession`. */
+export function reinitTmuxSession(session: string, repoDir?: string): boolean {
+  try {
+    if (localTmuxSessionExists(session)) {
       log('reinit', session, 'session already exists');
       return true;
     }
-
     const startDir = repoDir || process.env.HOME || '/tmp';
     execFileSync(tmuxPath, ['new-session', '-d', '-s', session, '-c', startDir]);
-    await applyCreatedTmuxOptions(tmuxBootstrapRunner, session);
+    applyCreatedTmuxOptions(session);
     log('reinit', session, `created new session startDir=${startDir}`);
     return true;
   } catch (err) {
@@ -328,49 +322,26 @@ function attachPty(
   const id = ++nextPtyId;
   const c = cols || 120;
   const r = rows || 40;
-  const sshTarget = opts?.sshTarget;
   const selectTarget =
     opts?.selectTarget && opts.selectTarget !== session ? opts.selectTarget : undefined;
   const attachSession = session;
-  const attachCommand = (binary?: string) =>
-    opts?.workerPaneId
-      ? [binary ?? 'tmux', ...tmuxVerifiedWorkerAttachArgs(selectTarget ?? '', opts.workerPaneId)]
+  const client = localTmuxClient();
+  let cmd = tmuxPath;
+  let args = [...client.slice(1), 'attach-session', '-t', attachSession];
+  if (selectTarget || opts?.workerPaneId) {
+    const attachCommand = opts?.workerPaneId
+      ? [...client, ...tmuxVerifiedWorkerAttachArgs(selectTarget ?? '', opts.workerPaneId)]
           .map(shellQuote)
           .join(' ')
-      : tmuxAttachCommandForTarget(attachSession, selectTarget, binary);
-
-  // Local: spawn tmux attach directly
-  // Remote: spawn ssh -t <host> tmux attach — full PTY through SSH tunnel
-  let cmd: string;
-  let args: string[];
-  if (sshTarget) {
-    cmd = 'ssh';
-    const remoteScript = `exec ${attachCommand()}`;
-    args = terminalSshArgs([
-      '-t',
-      ...SSH_INTERACTIVE_CONNECT_OPTIONS,
-      sshTarget,
-      `zsh -lc ${shellQuote(remoteScript)}`,
-    ]);
-    log(
-      'attach',
-      key,
-      `ptyId=${id} session=${attachSession} select=${selectTarget ?? '-'} cols=${c} rows=${r} ssh=${sshTarget}`,
-    );
-  } else {
-    if (selectTarget || opts?.workerPaneId) {
-      cmd = 'zsh';
-      args = ['-lc', `exec ${attachCommand(tmuxPath)}`];
-    } else {
-      cmd = tmuxPath;
-      args = ['attach-session', '-t', attachSession];
-    }
-    log(
-      'attach',
-      key,
-      `ptyId=${id} session=${attachSession} select=${selectTarget ?? '-'} cols=${c} rows=${r} tmux=${tmuxPath}`,
-    );
+      : tmuxAttachCommandForTarget(attachSession, selectTarget, client);
+    cmd = 'zsh';
+    args = ['-lc', `exec ${attachCommand}`];
   }
+  log(
+    'attach',
+    key,
+    `ptyId=${id} session=${attachSession} select=${selectTarget ?? '-'} cols=${c} rows=${r} tmux=${client.join(' ')}`,
+  );
 
   // Spawn 1 col narrower — the browser's first resize will set the real size,
   // which forces tmux to do a full redraw. Without this size difference, tmux

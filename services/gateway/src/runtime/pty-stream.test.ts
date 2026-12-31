@@ -15,9 +15,11 @@ writeFileSync(
   selector,
   `#!${process.execPath}
 const fs = require('node:fs');
+// Any tmux before 3.2 refuses \`-T\`; this one takes it.
+if (process.argv.slice(2).join(' ') === '-T sync -V') process.exit(0);
 const state = JSON.parse(fs.readFileSync(process.env.TERMINAL_ATTACH_STATE, 'utf8'));
 let commands = [[]];
-for (const arg of process.argv.slice(2)) {
+for (const arg of process.argv.slice(4)) {
   if (arg === ';') commands.push([]);
   else commands.at(-1).push(arg);
 }
@@ -108,6 +110,7 @@ test('a reviewer PTY selects its window and exact pane before attaching', (t) =>
   assert.ok(spawned);
   assert.equal(spawned.command, 'zsh');
   assert.equal(spawned.args[0], '-lc');
+  assert.match(spawned.args[1]!, /^exec '[^']+' '-T' 'sync' select-window /u);
   // Execute the POSIX attach script with sh so this regression also runs on Linux CI.
   const result = childProcess.spawnSync('sh', ['-c', spawned.args[1]], {
     encoding: 'utf8',
@@ -115,20 +118,6 @@ test('a reviewer PTY selects its window and exact pane before attaching', (t) =>
   });
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stdout.trim(), 'reviewer:1');
-});
-
-test('remote PTY uses the same window and pane selection in one attach command', (t) => {
-  t.after(() => exits.splice(0).forEach((exit) => exit()));
-  subscribePty('remote:reviewer', 'proof-session', () => {}, 120, 40, {
-    selectTarget: 'proof-session:reviewer.1',
-    sshTarget: 'proof-node',
-  });
-  assert.equal(spawned?.command, 'ssh');
-  const command = spawned?.args.at(-1) ?? '';
-  assert.match(command, /select-window/);
-  assert.match(command, /select-pane/);
-  assert.ok(command.indexOf('select-window') < command.indexOf('select-pane'));
-  assert.doesNotMatch(command, /\|\|/);
 });
 
 test('a detached worker PTY is replaced within the linger window', async (t) => {

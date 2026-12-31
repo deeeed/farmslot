@@ -1,0 +1,2 @@
+- Breaking: remote terminals open and scroll only over the node link; the gateway no longer runs `ssh -t … tmux attach`. On a machine whose pool sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`, opening a terminal now fails and names the setting to remove. An offline node fails the same way and is named in the error.
+- Stop terminals on the gateway's own machine from tearing during full-screen repaints: with tmux 3.2 or later, each repaint now arrives as one update, as it already did for remote terminals.

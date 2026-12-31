@@ -1,6 +1,8 @@
 // node-transport-errors.ts: typed node transport failures, never remote command verdicts.
 import type { WebSocket } from 'ws';
 
+import { NodeLinkFailure } from '@farmslot/protocol';
+
 /**
  * The node RPC deadline elapsed before the node answered.
  *
@@ -58,6 +60,14 @@ export function nodeLinkOffline(
     connected ? 'disconnected' : 'not-connected',
     `Node ${machine} is offline: it has no usable connection to this gateway, and the gateway does not use SSH instead. Next: start the node on ${machine}, or repair it with scripts/deploy-node.sh ${machine}, then retry.`,
     options,
+  );
+}
+
+/** A remote machine whose pool file turns its node link off. Nothing uses SSH instead. */
+export function nodeLinkDisabled(machine: string): NodeLinkFailure {
+  return new NodeLinkFailure(
+    'NODE_LINK_DISABLED',
+    `The pool file of ${machine} turns its node link off (FARMSLOT_NODE_LINK_ENABLED=0), and the gateway does not use SSH instead. Next: remove that setting on the gateway and the node, restart the node, then retry.`,
   );
 }
 

@@ -11,7 +11,6 @@ const { admittedReviewWorkspacePool } = await import(`${gateway}/review-workspac
 const { loadPoolConfigs } = await import(`${gateway}/fleet/state.ts`);
 const { loadSlotVars } = await import(`${gateway}/core/config.ts`);
 const { execFileArgv } = await import(`${gateway}/core/exec.ts`);
-const { terminalSshArgs } = await import(`${gateway}/core/ssh-options.ts`);
 
 const answer = async (attempt: () => unknown): Promise<string> => {
   try {
@@ -41,7 +40,6 @@ console.log(
     refreshedHost: refreshed.host,
     review: await answer(() => admittedReviewWorkspacePool(pools, machine, 'app')),
     ssh: await answer(() => execFileArgv(['ssh', sshTarget, 'true'])),
-    terminal: await answer(() => terminalSshArgs(['-t', sshTarget])),
   }),
 );
 process.exit(0);
