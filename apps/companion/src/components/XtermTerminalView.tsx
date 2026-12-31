@@ -11,6 +11,7 @@ import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
 import { clampTerminalScrollLines, type TerminalScrollDirection } from '@farmslot/protocol';
 
+import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS, XTERM_LICENSES } from '../generated/xterm-assets';
 import { useTerminalInspections } from '../hooks/useTerminalInspections';
 import { useTextChunkBatcher } from '../hooks/useTextChunkBatcher';
 import {
@@ -203,13 +204,14 @@ const styles = StyleSheet.create({
   },
 });
 
-function terminalHtml(): string {
+/** Loads nothing remote: xterm is inlined, so the terminal works offline and on a tailnet-only phone. */
+export function terminalHtml(): string {
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css" />
+  <!-- ${XTERM_LICENSES} --><style>${XTERM_CSS}</style>
   <style>
     html, body, #terminal {
       width: 100%;
@@ -302,8 +304,8 @@ function terminalHtml(): string {
   <textarea id="fallbackInput" rows="1" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="type command…"></textarea>
   <div id="status">loading xterm…</div>
   <div id="readonly"></div>
-  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js"></script>
+  <script>${XTERM_JS}</script>
+  <script>${XTERM_FIT_JS}</script>
   <script>
     ${SILENCE_TERMINAL_QUERIES_JS}
     ${STRIP_CLIENT_TERMINAL_REPORTS_JS}

@@ -498,9 +498,7 @@ export async function executePrepareStep(
   // of confusing "metro up but capture-helper silently dies" diagnostics.
   const pathProbe = await probeRemotePath(current.slotId, current.transport);
   if (!pathProbe.ok) {
-    const msg = pathProbe.detail
-      ? `Remote PATH probe failed on ${pathProbe.machine}: ${pathProbe.detail}. Run: scripts/audit-remote-path.sh`
-      : `Remote PATH missing on ${pathProbe.machine}: ${pathProbe.missing.join(', ')}. Run: scripts/audit-remote-path.sh`;
+    const msg = `Remote PATH missing on ${pathProbe.machine}: ${pathProbe.missing.join(', ')}. Run: scripts/audit-remote-path.sh`;
     console.warn(`[run-engine] ${msg} runId=${runId.slice(0, 8)}`);
     throw new Error(msg);
   }

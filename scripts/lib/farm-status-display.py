@@ -136,7 +136,8 @@ def color_lifecycle(val):
 
 
 # ── Build rows ───────────────────────────────────────────────────────
-columns = ["SLOT", "MACHINE", "SSH", "DEV", "DEVSRV", "CDP", "FIX", "DEVICE", "PORT", "BRANCH", "AGENT", "LIFECYCLE", "TASK"]
+# LINK shows the node connection, stored under the status row's older `ssh` key.
+columns = ["SLOT", "MACHINE", "LINK", "DEV", "DEVSRV", "CDP", "FIX", "DEVICE", "PORT", "BRANCH", "AGENT", "LIFECYCLE", "TASK"]
 
 # Compute max width for each column from data
 rows_plain = []  # plain text (for width calc)
@@ -342,7 +343,7 @@ for s in slots:
     sid = s["slot"]
     infra_ok = s.get("dispatchable", False)
     fix_ok = s.get("fixtures") == "OK"
-    ssh_ok = s.get("ssh") in ("OK", "LOCAL")
+    link_ok = s.get("ssh") in ("OK", "LOCAL")
     agent = s.get("agent", "")
     lifecycle = s.get("lifecycle", "ready")
 
@@ -356,7 +357,7 @@ for s in slots:
         hints_prepare.append(sid)
     elif infra_ok and fix_ok:
         hints_dispatch.append(sid)
-    elif ssh_ok and agent != "working":
+    elif link_ok and agent != "working":
         hints_prepare.append(sid)
 
 farm_status = f"{script_dir}/farm-status.sh"
@@ -411,7 +412,7 @@ if hints_prwatch:
     print(f"  {script_dir}/pr-monitor.sh")
 
 if not hints_dispatch and not hints_prepare and not hints_monitor and not hints_recycle and unreachable > 0:
-    print(f"\n{red('All reachable slots have issues. Check SSH connectivity.')}")
+    print(f"\n{red('All reachable slots have issues. Check that their nodes are connected (node-link).')}")
 
 # ── Working slots detail ──────────────────────────────────────────
 working_slots = [s for s in slots if s.get("lifecycle") in ("working", "dispatching")]
