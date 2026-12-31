@@ -1,1 +1,0 @@
-- Bind sign-ins, device video included, to a key in the Secure Enclave or Android Keystore, so a copied session token no longer connects. This needs a new app build; older builds keep signing in as before.

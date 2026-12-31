@@ -1,2 +1,0 @@
-- Fixed the chat jumping back to the newest message while you read or answer something further up. It follows new output again only when you scroll back to the end or tap Latest.
-- Fixed unsent card answers being lost when the card scrolls out of view: choices, typed answers, notes, dispatch fields, visual pins and answers to a runner's questions stay until you send or dismiss them.

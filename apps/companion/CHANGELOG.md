@@ -6,6 +6,20 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.21.0 - 2026-12-31
+
+- Check Now in Settings waits for both the OTA and the app store check, stays visibly busy while they run, and ends with a notice at the bottom of the screen: no update, a newer store version, an update ready to restart, or a failed check.
+- The update card in Settings shows when updates were last checked.
+- Added an experimental native terminal, off by default, in Settings → Features. It draws live terminals with Ghostty's engine instead of a web view. It needs a native build that includes it; other builds keep the web terminal.
+- Voice dictation now shows a live mirrored wave while recording. It follows quiet, normal and loud speech, and rests on a flat line when you pause.
+- You can now dictate into prose fields, not only the chat composer: the Home command bar, answers and notes on cards, queued follow-ups, the first message of a new chat, review and acceptance reasons, visual review notes, backlog titles and notes, Quick Ask prompts, and the reason for taking control of a device. Tap the microphone next to the field, then Transcribe. The text is added to what you typed, and nothing is sent.
+- Only one of these fields, the chat composer, the image annotator and audio attachments records at a time. Starting dictation elsewhere stops the one before and transcribes it into the field or chat it belongs to. The terminal's voice recorder is separate.
+- Bind sign-ins, device video included, to a key in the Secure Enclave or Android Keystore, so a copied session token no longer connects. This needs a new app build; older builds keep signing in as before.
+- Switch gateway from the header of every main tab except Settings. The pill shows the current gateway and its connection status.
+- Fixed terminals that could not render without internet access. The terminal engine now ships inside the app instead of loading from a public CDN, so terminals work offline and on tailnet-only phones.
+- Fixed the chat jumping back to the newest message while you read or answer something further up. It follows new output again only when you scroll back to the end or tap Latest.
+- Fixed unsent card answers being lost when the card scrolls out of view: choices, typed answers, notes, dispatch fields, visual pins and answers to a runner's questions stay until you send or dismiss them.
+
 ## 0.20.0 - 2026-12-30
 
 - Add a native H.264 player for device video on iOS 17.4 and later and on Android 8 and later. It is off in this version, so device video still plays in the web player.

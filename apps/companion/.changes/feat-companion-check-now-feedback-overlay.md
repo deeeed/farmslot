@@ -1,2 +1,0 @@
-- Check Now in Settings waits for both the OTA and the app store check, stays visibly busy while they run, and ends with a notice at the bottom of the screen: no update, a newer store version, an update ready to restart, or a failed check.
-- The update card in Settings shows when updates were last checked.

@@ -1,1 +1,0 @@
-- Fixed terminals that could not render without internet access. The terminal engine now ships inside the app instead of loading from a public CDN, so terminals work offline and on tailnet-only phones.
