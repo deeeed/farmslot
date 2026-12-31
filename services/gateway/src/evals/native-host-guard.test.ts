@@ -1,5 +1,6 @@
 // A native eval trial is refused through the real eval.trial.start while a machine it could land on
-// still runs a native host from before its last deploy.
+// runs a native host whose protocol or eval capsule its last deploy left behind. Build drift alone
+// is admitted, and the trial records the host it ran on.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,10 +9,12 @@ import { after, test } from 'node:test';
 import { WebSocket } from 'ws';
 
 import {
+  type EvalBlindTrial,
   type EvalExperimentCreateResult,
   type EvalTrialStartParams,
   type EvalTrialStartResult,
   Methods,
+  type NodeNativeHostState,
   primaryRoleForFlow,
   type Run,
 } from '@farmslot/protocol';
@@ -28,15 +31,16 @@ writeFileSync(
   JSON.stringify({ ...JSON.parse(readFileSync(beta, 'utf8')), host: 'beta.invalid' }),
 );
 const { routeRunMethod } = await import('../server/run-route.js');
-const { noteNativeHostState, registerNode, unregisterByWs } =
+const { getNode, noteNativeHostState, registerNode, unregisterByWs } =
   await import('../fleet/machine-registry.js');
-const { getAllRuns, updateRun, deleteRun } = await import('../runs/store.js');
+const { createRun, getAllRuns, getRun, updateRun, deleteRun } = await import('../runs/store.js');
 const { writeResultPackageManifest } = await import('./package-store.js');
 const { makeEvalResultPackage, makeRun } = await import('../run-engine/test-fixtures.js');
 const { nativeSessionManager } = await import('../runners/native/manager.js');
 const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
 const { wrapRetainedNativeLaunchError } = await import('../runners/native/host-skew-launch.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
+const { recordTrialNativeHost } = await import('./trial-native-host.js');
 const { verifyBlindTrialWorkerForDispatch } = await import('./blind-trial-browser.js');
 
 // Nothing listens on the discard port: these nodes are registered, and never run a command.
@@ -65,8 +69,15 @@ async function call<T>(method: string, params: unknown): Promise<T> {
   return result.value as T;
 }
 
-const skew = (machine: string, nativeHostSkew: boolean) =>
-  noteNativeHostState(machine, { nativeHostSkew, nativeHostRuntimeVersion: '0.53.0' });
+// Without eval facts this is a node or host from before the eval capsule version.
+const skew = (machine: string, nativeHostSkew: boolean, facts: NodeNativeHostState = {}) =>
+  noteNativeHostState(machine, { nativeHostSkew, nativeHostRuntimeVersion: '0.53.0', ...facts });
+const BUILD = 'b'.repeat(64);
+const compatible: NodeNativeHostState = {
+  nativeHostRuntimeBuild: BUILD,
+  nativeHostEvalCapsuleVersion: 1,
+  nativeHostEvalCapsuleIncompatible: false,
+};
 
 test('eval.trial.start refuses a native trial on a stale native host before any run exists', async (t) => {
   const current = nativeSessionManager.metadata();
@@ -133,6 +144,27 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
   const admitted = { message: /no authenticated principal matches/u };
   await assert.rejects(start({ trialId: 'elsewhere', slotId: 'alpha-1' }), admitted);
   assert.ok((await start({ trialId: 'terminal', slotId: 'beta-1', transport: 'tmux' })).run);
+  // Another eval capsule version, or a protocol the node cannot serve.
+  for (const nativeHostEvalCapsuleVersion of [1, 2]) {
+    skew('beta', true, {
+      ...compatible,
+      nativeHostEvalCapsuleVersion,
+      nativeHostEvalCapsuleIncompatible: true,
+    });
+    await assert.rejects(start({ slotId: 'beta-1' }), stale);
+  }
+  // A node on another release than this gateway judges its host compatible by its own version.
+  for (const skewed of [true, false]) {
+    skew('beta', skewed, { ...compatible, nativeHostEvalCapsuleVersion: 2 });
+    await assert.rejects(start({ slotId: 'beta-1' }), {
+      code: 'EVAL_NATIVE_HOST_STALE',
+      message: /eval capsule version 2.*this gateway needs version 1/u,
+    });
+  }
+  // Build drift alone: admitted while the host still waits to refresh.
+  skew('beta', true, compatible);
+  await assert.rejects(start({ trialId: 'drifted', slotId: 'beta-1' }), admitted);
+  assert.equal(getNode('beta')?.nativeHostSkew, true);
   skew('beta', false);
   await assert.rejects(start({ trialId: 'refreshed', slotId: 'beta-1' }), admitted);
 
@@ -144,12 +176,22 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
     ...current,
     hostUpdatePending: true,
     hostRuntimeVersion: '0.52.0',
+    hostEvalCapsuleVersion: undefined,
+    hostEvalCapsuleIncompatible: true,
   }));
   await assert.rejects(start({ slotId: 'alpha-1' }), {
     code: 'EVAL_NATIVE_HOST_STALE',
     message: /: alpha still runs native\/host\.js runtime 0\.52\.0/u,
   });
   await assert.rejects(start({ trialId: 'remote', slotId: 'beta-1' }), admitted);
+  local.mock.mockImplementation(() => ({
+    ...current,
+    hostUpdatePending: true,
+    hostRuntimeVersion: '0.52.0',
+    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleIncompatible: false,
+  }));
+  await assert.rejects(start({ trialId: 'local-drifted', slotId: 'alpha-1' }), admitted);
   local.mock.restore();
 });
 
@@ -187,6 +229,8 @@ test('a host that went stale after admission is refused at dispatch, a worker it
   const checked = /lacks blind-trial provenance/u;
   await assert.rejects(dispatch({ ...run, transport: 'tmux' }, remote), checked);
   await dispatch({ ...run, engineState: {} }, remote);
+  skew('beta', true, compatible);
+  await assert.rejects(dispatch(run, remote), checked, 'build drift alone reaches the capsule');
   skew('beta', false);
   await assert.rejects(dispatch(run, remote), checked);
 
@@ -210,7 +254,7 @@ test('a host that went stale after admission is refused at dispatch, a worker it
           executionNodeId: 'local',
           commandId: 'command',
           sessionId: 'session',
-          leaseId: 'lease',
+          leaseId: '00000000-0000-4000-8000-000000000000',
           ...saved,
         },
       },
@@ -222,6 +266,8 @@ test('a host that went stale after admission is refused at dispatch, a worker it
     ...current,
     hostUpdatePending: true,
     hostRuntimeVersion: '0.52.0',
+    hostEvalCapsuleVersion: undefined,
+    hostEvalCapsuleIncompatible: true,
   }));
   for (const saved of [{}, { launchDigest: 'digest' }])
     await assert.rejects(dispatch(reserved(saved), local), (error: unknown) => {
@@ -261,4 +307,116 @@ test('a host that went stale after admission is refused at dispatch, a worker it
   // The stale node is asked for the session; this fixture's node cannot answer.
   await assert.rejects(dispatch(routed, local), (error: Error) => !checked.test(error.message));
   skew('alpha', false);
+});
+
+test('a trial records the host that started its worker process', async () => {
+  const blind: EvalBlindTrial = {
+    version: 1,
+    baseSha: 'a'.repeat(40),
+    problemDigest: 'digest',
+    referenceCommits: [],
+    referencePatchId: 'patch',
+    forbiddenInputs: [],
+  };
+  const seed = await createRun({
+    flowType: 'dev',
+    project: COVERAGE_PROJECT,
+    ticketOrPr: 'HOST-1',
+  });
+  updateRun(seed.id, {
+    engineState: {
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'experiment',
+        experimentManifestPath: '/experiment.json',
+        packagePath: '/package.json',
+        candidateStrategyFingerprint: 'fixture',
+        trialId: 'trial',
+        blind,
+      },
+    },
+  });
+  const role = primaryRoleForFlow('dev');
+  const recorded = () => getRun(seed.id)?.engineState?.evalExperiment?.blind?.nativeHost;
+  const reply = (generation: string, hostUpdatePending: boolean) => ({
+    generation,
+    nativeHost: {
+      workerGeneration: generation,
+      hostRuntimeBuild: BUILD,
+      hostEvalCapsuleVersion: 1,
+      hostUpdatePending,
+    },
+  });
+  const launched = reply('one', true);
+
+  await recordTrialNativeHost(seed.id, 'review', launched);
+  assert.equal(recorded(), undefined, 'only the trial worker is recorded');
+  await recordTrialNativeHost(seed.id, role, launched);
+  assert.deepEqual(recorded(), launched.nativeHost);
+
+  // The same worker process, reconciled: what held when it started stands.
+  await recordTrialNativeHost(seed.id, role, reply('one', false));
+  await recordTrialNativeHost(seed.id, role, { generation: 'one' });
+  assert.deepEqual(recorded(), launched.nativeHost);
+
+  // Resumed after a refresh that kept the build, as for an environment change.
+  const resumed = reply('two', false);
+  await recordTrialNativeHost(seed.id, role, resumed);
+  assert.deepEqual(recorded(), resumed.nativeHost);
+
+  // Facts about another process, or malformed ones, are not recorded as this worker's.
+  await recordTrialNativeHost(seed.id, role, { ...reply('one', true), generation: 'three' });
+  assert.equal(recorded(), undefined);
+  // A node's reply is untyped: matching generations that name no process are not one.
+  for (const generation of [42, '']) {
+    const malformed: ReturnType<typeof reply> = JSON.parse(
+      JSON.stringify({
+        generation,
+        nativeHost: { ...launched.nativeHost, workerGeneration: generation },
+      }),
+    );
+    await recordTrialNativeHost(seed.id, role, malformed);
+    assert.equal(recorded(), undefined);
+  }
+  const partial = reply('four', false);
+  partial.nativeHost.hostRuntimeBuild = 'dev build';
+  await recordTrialNativeHost(seed.id, role, partial);
+  assert.deepEqual(recorded(), {
+    workerGeneration: 'four',
+    hostEvalCapsuleVersion: 1,
+    hostUpdatePending: false,
+  });
+
+  // Another process on a host nobody named: no record, rather than the previous host.
+  await recordTrialNativeHost(seed.id, role, { generation: 'five' });
+  assert.equal(recorded(), undefined);
+});
+
+test("the gateway's own native client passes the version a trial worker's host must have", async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const sent: unknown[] = [];
+  for (const method of ['ensureWorker', 'resumeWorker'] as const)
+    t.mock.method(NativeSessionClient.prototype, method, async (...args: unknown[]) => {
+      sent.push(args[3]);
+    });
+  const { routeNativeWorkerSession } =
+    await import('@farmslot/agent-runtime/native/worker-service');
+  const { NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME } =
+    await import('@farmslot/agent-runtime/native/worker-launch');
+  for (const method of [NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME])
+    await routeNativeWorkerSession(nativeSessionManager, 'operator', method, {
+      sessionId: 'session',
+      resumeSessionId: method === NATIVE_WORKER_RESUME ? 'conversation' : undefined,
+      generation: 'one',
+      commandId: 'command',
+      runner: 'claude',
+      cwd: '/work',
+      launch: {
+        leaseId: '00000000-0000-4000-8000-000000000000',
+        safetyTier: 'sandboxed',
+        environment: { set: {}, unset: [] },
+      },
+      evalCapsuleVersion: 1,
+    });
+  assert.deepEqual(sent, [1, 1]);
 });

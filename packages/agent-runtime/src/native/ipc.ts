@@ -60,6 +60,13 @@ import {
   validateNativeWorkerFilesystemPolicy,
 } from './worker-launch.js';
 
+/**
+ * Version of what a blind eval trial relies on in the host: the eval capsule, the sandbox and the
+ * blind boundary. Bump it only for a breaking change there; a host on another version is refused
+ * native eval trials until it refreshes, while other build drift is allowed.
+ */
+export const NATIVE_HOST_EVAL_CAPSULE_VERSION = 1;
+
 export interface HostIdentity {
   /** Version loaded by the detached supervisor, not its current files on disk. */
   runtimeVersion?: string;
@@ -71,6 +78,8 @@ export interface HostIdentity {
   protocolVersion?: number;
   /** Oldest client/node protocol version this host declares it supports. */
   minSupportedProtocolVersion?: number;
+  /** NATIVE_HOST_EVAL_CAPSULE_VERSION the host loaded; absent on hosts from before it existed. */
+  evalCapsuleVersion?: number;
   supportsRuntimeUpgrade?: boolean;
   /** prepareUpgrade can fence with idle live runners and name the busy sessions. */
   supportsIdleRunnerUpgrade?: boolean;
@@ -158,12 +167,14 @@ export type HostRequest =
       owner: string;
       params: NativeSessionEnsureParams;
       launch: NativeWorkerLaunch;
+      evalCapsuleVersion?: number; // client-side: see eval-worker-host.ts
     }
   | {
       method: typeof NATIVE_WORKER_RESUME;
       owner: string;
       params: NativeWorkerResumeParams;
       launch: NativeWorkerLaunch;
+      evalCapsuleVersion?: number; // client-side: see eval-worker-host.ts
     }
   | {
       method: typeof NATIVE_WORKER_TRANSFER;

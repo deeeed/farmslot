@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Native eval trials start on an eval-compatible draining host only",
+  "description": "Start an isolated gateway and node, hold the node's native host with a busy session and give its host.json what an older deploy would have recorded. A trial must start on a host that differs only in build and record that build; another eval capsule version, none, or an incompatible protocol must refuse it with EVAL_NATIVE_HOST_STALE. Once idle the host must refresh and the next trial record the new build. No model is called. Negative control: with staleRuntime in services/gateway/src/evals/native-host-guard.ts refusing every skewed host, the build-drift trial is refused.",
+  "workflow": {
+    "entry": "eval-capsule-drift",
+    "nodes": {
+      "eval-capsule-drift": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/eval-capsule-drift.mts",
+        "timeout_ms": 900000,
+        "intent": "A deploy that leaves a compatible host draining does not hold native eval trials.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

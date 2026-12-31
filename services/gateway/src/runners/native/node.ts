@@ -63,6 +63,7 @@ import { ownsLocalNativeProfile } from '../../security/native-owner.js';
 import { MACHINE_RUNNER_PATH_FIELDS, machineRunnerPath } from '../launch-command.js';
 import { normalizeRunner, runnerRequiresAccountResolvedModel } from '../registry.js';
 
+import { assertReportedEvalHost } from './eval-host-admission.js';
 import { knownNativeExecutionNodes } from './execution-nodes.js';
 import { nodeLaunchRelease } from './host-refresh.js';
 import { nativeSessionManager, validateNativeRunner } from './manager.js';
@@ -420,6 +421,13 @@ export async function routeNativeExecution(
     !observe && method === Methods.NATIVE_PROFILE_STATUS
       ? await resolveTrustedNativeExecutablesForNode(executionNodeId)
       : undefined;
+  await assertReportedEvalHost(node, method, params, async () => {
+    const listed = await routeNativeExecution(owner, Methods.NATIVE_SESSION_LIST, {
+      executionNodeId,
+    });
+    assertNativeConnection(owner, executionNodeId, node);
+    return listed as NativeSessionListResult;
+  });
   const send = (hostRelease?: string[]) => {
     const envelope: NativeNodeSessionEnvelope = {
       owner,

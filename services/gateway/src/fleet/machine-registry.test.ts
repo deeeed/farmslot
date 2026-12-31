@@ -173,6 +173,19 @@ test("a node's host-state push sets and clears its native host skew without a re
   assert.deepEqual(host(), { skew: true, version: undefined });
   acceptNodeHostState(socket, { nativeHostSkew: true, nativeHostRuntimeVersion: 'main' });
   assert.equal(catalogChanges, 2);
+  // The eval capsule facts travel with the skew; a change in them alone is news.
+  const facts = {
+    nativeHostSkew: true,
+    nativeHostRuntimeBuild: 'a'.repeat(64),
+    nativeHostEvalCapsuleVersion: 1,
+    nativeHostEvalCapsuleIncompatible: false,
+  };
+  acceptNodeHostState(socket, facts);
+  assert.equal(catalogChanges, 3);
+  const listed = getAllNodes().find((entry) => entry.machine === machine)!;
+  assert.equal(listed.nativeHostRuntimeBuild, facts.nativeHostRuntimeBuild);
+  assert.equal(listed.nativeHostEvalCapsuleVersion, 1);
+  assert.equal(listed.nativeHostEvalCapsuleIncompatible, false);
   // Another socket cannot speak for the node.
   acceptNodeHostState({} as WebSocket, {});
   assert.deepEqual(host(), { skew: true, version: undefined });

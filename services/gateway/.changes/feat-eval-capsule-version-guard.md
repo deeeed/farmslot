@@ -1,0 +1,2 @@
+- Native eval trials start on a host that is waiting to refresh when its protocol and eval capsule version match. Only an incompatible host, or one from before the version existed, is refused with `EVAL_NATIVE_HOST_STALE`.
+- A native eval trial records the runtime build and eval capsule version of the host that ran it, and whether that host was waiting to refresh.
