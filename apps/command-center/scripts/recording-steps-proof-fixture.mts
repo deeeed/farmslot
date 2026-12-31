@@ -29,7 +29,7 @@ const json = (file: string, value: unknown) => {
   writeFileSync(file, JSON.stringify(value));
 };
 
-/** A 12 s recording of six steps; the fourth one fails. */
+/** A 12 s recording: the fourth step fails, and three later ones start within 0.2 s. */
 async function generatePackage(directory: string) {
   mkdirSync(path.join(directory, 'videos'), { recursive: true });
   const file = path.join(directory, VIDEO);
@@ -38,19 +38,25 @@ async function generatePackage(directory: string) {
   const zero = Date.parse('2026-01-01T00:00:00.000Z');
   const at = (seconds: number) => new Date(zero + seconds * 1000).toISOString();
   const trace = [
-    ['open-home', 'Open the home screen.'],
-    ['open-list', 'Open the list from the home screen.'],
-    ['pick-item', 'Pick the first item in the list.'],
-    ['check-total', 'Prove the total matches the picked item, including its fee and rounding.'],
-    ['open-details', 'Open the item details.'],
-    ['done', 'Return to the home screen.'],
-  ].map(([nodeId, intent], index) => ({
-    nodeId: nodeId!,
+    { start: 1, nodeId: 'open-home', intent: 'Open the home screen.' },
+    { start: 2.7, nodeId: 'open-list', intent: 'Open the list from the home screen.' },
+    { start: 4.4, nodeId: 'pick-item', intent: 'Pick the first item in the list.' },
+    {
+      start: 6.1,
+      nodeId: 'check-total',
+      intent: 'Prove the total matches the picked item, including its fee and rounding.',
+    },
+    { start: 7.8, nodeId: 'open-details', intent: 'Open the item details.' },
+    { start: 7.9, nodeId: 'check-name', intent: 'Prove the details name the picked item.' },
+    { start: 8, nodeId: 'check-fee', intent: 'Prove the details show the fee.' },
+    { start: 10, nodeId: 'done', intent: 'Return to the home screen.' },
+  ].map(({ start, nodeId, intent }) => ({
+    nodeId,
     action: 'ui.press',
-    intent: intent!,
-    ok: index !== 3,
-    startedAt: at(1 + index * 1.7),
-    endedAt: at(2.4 + index * 1.7),
+    intent,
+    ok: nodeId !== 'check-total',
+    startedAt: at(start),
+    endedAt: at(start + 0.05),
   }));
   const clock = { source: 'proof', earliestZeroUnixMs: zero, latestZeroUnixMs: zero };
   const digest = `sha256:${createHash('sha256').update(readFileSync(file)).digest('hex')}`;

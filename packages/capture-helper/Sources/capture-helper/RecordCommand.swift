@@ -161,11 +161,18 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
         throw CaptureError.recordFailed("recording cancelled before capture started")
     }
 
+    let profile = try await encodableRecordingProfile(
+        outputURL: outputURL,
+        width: outW,
+        height: outH,
+        maxFps: config.maxFps
+    )
     let delegate = try NativeRecordDelegate(
         outputURL: outputURL,
         width: outW,
         height: outH,
         maxFps: config.maxFps,
+        profile: profile,
         session: session
     )
     defer { delegate.clearStopHandler() }
@@ -175,6 +182,7 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     start["height"] = outH
 
     let stop: () async throws -> Void
+    var monitor: RecordGeometryMonitor?
     switch source {
     case .window(let window, let inputs, let geometry):
         let stream = SCStream(
@@ -191,13 +199,10 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
         try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: queue)
         session.emitJSONLine(start, toStderr: true)
         try await stream.startCapture()
-        let monitor = inputs.cropMode == .content
+        monitor = inputs.cropMode == .content
             ? RecordGeometryMonitor(stream: stream, windowID: window.windowID, inputs: inputs, geometry: geometry, config: config, session: session)
             : nil
-        stop = {
-            await monitor?.stop()
-            try await stopStream(stream)
-        }
+        stop = { try await stopStream(stream) }
     case .simulated(let frames):
         session.emitJSONLine(start, toStderr: true)
         let timer: DispatchSourceTimer
@@ -222,6 +227,7 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     let waitResult = await waitForRecordStop(config: config, delegate: delegate, session: session)
     defer { waitResult.stdinTask?.cancel() }
 
+    await monitor?.stop()
     // A stream ScreenCaptureKit already stopped needs no stop call; a stop that races such an error is moot.
     if delegate.streamFailure() == nil {
         do {
@@ -327,7 +333,7 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
         }
     }
 
-    init(outputURL: URL, width: Int, height: Int, maxFps: Int32, session: SessionIO) throws {
+    init(outputURL: URL, width: Int, height: Int, maxFps: Int32, profile: H264Profile, session: SessionIO) throws {
         self.outputURL = outputURL
         self.maxFps = maxFps
         self.session = session
@@ -338,12 +344,7 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
             throw CaptureError.recordFailed("AVAssetWriter setup failed: \(error.localizedDescription)")
         }
 
-        let candidates = H264Profile.preferenceOrder.map {
-            recordingVideoSettings(width: width, height: height, maxFps: maxFps, profile: $0)
-        }
-        guard let settings = candidates.first(where: { [writer] in writer.canApply(outputSettings: $0, forMediaType: .video) }) else {
-            throw CaptureError.recordFailed("AVAssetWriter accepts no H.264 profile (high/main/baseline)")
-        }
+        let settings = recordingVideoSettings(width: width, height: height, maxFps: maxFps, profile: profile)
         self.input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         self.input.expectsMediaDataInRealTime = true
         self.input.mediaTimeScale = 1_000_000

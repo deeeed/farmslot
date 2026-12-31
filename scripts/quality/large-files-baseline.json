@@ -95,7 +95,7 @@
     "apps/command-center/ui/src/components/shared/file-transfer-progress-banner.ts": 605,
     "apps/command-center/ui/src/components/shared/gateway-media-src.ts": 574,
     "apps/command-center/ui/src/components/shared/media-lightbox-styles.ts": 852,
-    "apps/command-center/ui/src/components/shared/media-lightbox.ts": 2163,
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts": 2189,
     "apps/command-center/ui/src/components/shared/review-dispatch-picker.ts": 645,
     "apps/command-center/ui/src/components/shared/sleek-select.ts": 875,
     "apps/command-center/ui/src/components/shared/slot-prepare-options.ts": 508,

@@ -35,6 +35,24 @@ export function recordedLightboxSteps(
     .sort((a, b) => a.startMs - b.startMs || a.marker.traceIndex - b.marker.traceIndex);
 }
 
+/** Every recorded step, or only the selected criterion's while playback is confined to it. */
+export function videoLightboxSteps(
+  model: EvidenceReviewModel,
+  timing: RecipeRecordingTimelineDocument,
+  mediaDurationMs: number,
+  confine: boolean,
+): LightboxStep[] {
+  const markers =
+    confine && model.selection?.claimId
+      ? model
+          .timelineGroups(timing.videoPath, undefined, mediaDurationMs)
+          .flatMap((group) => group.markers)
+      : timing.markers;
+  return recordedLightboxSteps(markers, (marker, phase) =>
+    model.markerSeekMs(timing.videoPath, marker.traceIndex, phase, mediaDurationMs),
+  );
+}
+
 /** Position of the last step started at `timeMs`, or -1 before the first one. */
 export function activeLightboxStep(steps: readonly LightboxStep[], timeMs: number): number {
   // A seek lands on the nearest frame clock tick, which can round below the step's own start.
@@ -43,7 +61,11 @@ export function activeLightboxStep(steps: readonly LightboxStep[], timeMs: numbe
 
 const stepLabel = (marker: RecipeRecordingMarker): string => marker.intent ?? marker.nodeId;
 
-export function renderStepSubtitle(steps: readonly LightboxStep[], timeMs: number) {
+export function renderStepSubtitle(
+  steps: readonly LightboxStep[],
+  timeMs: number,
+  paused: boolean,
+) {
   const index = activeLightboxStep(steps, timeMs);
   const step = steps[index];
   if (!step) return nothing;
@@ -52,6 +74,7 @@ export function renderStepSubtitle(steps: readonly LightboxStep[], timeMs: numbe
     class="ml-subtitle ${marker.ok ? '' : 'failed'}"
     data-testid="video-subtitle"
     data-trace-index=${marker.traceIndex}
+    aria-live=${paused ? 'polite' : 'off'}
   >
     <strong>${marker.ok ? '✓ Pass' : '✗ Fail'}</strong>
     <span>${stepLabel(marker)}</span>
@@ -59,18 +82,35 @@ export function renderStepSubtitle(steps: readonly LightboxStep[], timeMs: numbe
   </div>`;
 }
 
+const bookmarkLabel = ({ marker, seekMs }: LightboxStep): string =>
+  `${stepLabel(marker)} · ${formatEvidenceReviewVideoTime(seekMs / 1000)} · ${marker.ok ? 'passed' : 'failed'}`;
+
+/** Every bookmark under the pointer: steps can sit a pixel apart and cover each other. */
+function stepsUnderPointer(steps: readonly LightboxStep[], event: MouseEvent): LightboxStep[] {
+  const clicked = event.currentTarget as HTMLElement;
+  const buttons = [...(clicked.parentElement?.children ?? [])];
+  const under = steps.filter((_, index) => {
+    const box = buttons[index]?.getBoundingClientRect();
+    // A click position is a whole pixel; the marks are not.
+    return box && event.clientX >= box.left - 1 && event.clientX <= box.right + 1;
+  });
+  // A click without a pointer position means the button itself.
+  const own = steps[buttons.indexOf(clicked)];
+  return own && !under.includes(own) ? [own] : under;
+}
+
 export function renderStepBookmarks(
   steps: readonly LightboxStep[],
   timeMs: number,
   durationMs: number,
-  onSelect: (step: LightboxStep) => void,
+  onSelect: (steps: LightboxStep[]) => void,
 ) {
   if (!steps.length || durationMs <= 0) return nothing;
   const active = steps[activeLightboxStep(steps, timeMs)];
   return html`<div class="ml-bookmarks" role="group" aria-label="Recorded steps">
     ${steps.map((step) => {
       const { marker } = step;
-      const label = `${stepLabel(marker)} · ${formatEvidenceReviewVideoTime(step.seekMs / 1000)} · ${marker.ok ? 'passed' : 'failed'}`;
+      const label = bookmarkLabel(step);
       // Steps can sit a pixel apart; Previous/Next step reach every one from the keyboard.
       return html`<button
         class="ml-bookmark ${marker.ok ? '' : 'failed'} ${step === active ? 'active' : ''}"
@@ -79,10 +119,37 @@ export function renderStepBookmarks(
         tabindex="-1"
         title=${label}
         aria-label=${label}
+        aria-current=${step === active ? 'step' : 'false'}
         style=${`--at:${Math.min(step.seekMs / durationMs, 1)}`}
-        @click=${() => onSelect(step)}
+        @click=${(event: MouseEvent) => onSelect(stepsUnderPointer(steps, event))}
       ></button>`;
     })}
+  </div>`;
+}
+
+/** The steps behind one clicked spot of the scrubber, one button each. */
+export function renderStepPicker(
+  steps: readonly LightboxStep[],
+  onSelect: (step: LightboxStep) => void,
+) {
+  if (!steps.length) return nothing;
+  return html`<div
+    class="ml-step-picker"
+    role="group"
+    aria-label="Steps at this point"
+    data-testid="video-step-picker"
+  >
+    ${steps.map(
+      (step) =>
+        html`<button
+          class="ml-btn ${step.marker.ok ? '' : 'failed'}"
+          data-testid="video-step-choice"
+          data-trace-index=${step.marker.traceIndex}
+          @click=${() => onSelect(step)}
+        >
+          ${bookmarkLabel(step)}
+        </button>`,
+    )}
   </div>`;
 }
 
@@ -98,6 +165,7 @@ export function renderStepControls(
   return html`<button
       class="ml-btn"
       data-testid="video-previous-step"
+      title=${previous ? bookmarkLabel(previous) : ''}
       ?disabled=${!previous}
       @click=${() => previous && onSelect(previous)}
     >
@@ -106,6 +174,7 @@ export function renderStepControls(
     <button
       class="ml-btn"
       data-testid="video-next-step"
+      title=${next ? bookmarkLabel(next) : ''}
       ?disabled=${!next}
       @click=${() => next && onSelect(next)}
     >
@@ -306,7 +375,28 @@ export const mediaLightboxStepStyles = css`
     background-size: 5px 100%;
     opacity: 1;
   }
+  .ml-step-picker {
+    display: flex;
+    flex: 1 0 100%;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ml-step-picker .ml-btn {
+    text-align: left;
+    white-space: normal;
+  }
+  .ml-step-picker .failed {
+    border-color: ${fail};
+  }
   @media (max-width: 640px) {
+    /* The header scrolls away, so the picture, its subtitle and the bookmarks fit one screen. */
+    .ml-backdrop:not(.maximized) .ml-modal:has(.ml-video-shell) {
+      display: block;
+      overflow-y: auto;
+    }
+    .ml-backdrop:not(.maximized) .ml-video-shell .ml-video {
+      max-height: 50vh;
+    }
     .ml-scrub-track {
       flex: 1 0 100%;
       min-width: 0;

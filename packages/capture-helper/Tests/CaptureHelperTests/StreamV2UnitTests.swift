@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreVideo
 import Foundation
@@ -450,6 +451,33 @@ final class StreamV2UnitTests: XCTestCase {
         let p95 = percentile(Array(timings.dropFirst(3)), 95) ?? 0
         print("FrameCropper 1290x2796 -> \(plan.outputWidth)x\(plan.outputHeight) p50=\(percentile(timings, 50) ?? 0)ms p95=\(p95)ms")
         XCTAssertLessThan(p95, 100)
+    }
+
+    func testRecordingFallsBackToTheFirstProfileThatEncodes() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).mp4")
+        let refusingHigh: ([String: Any], URL) async -> Bool = { settings, url in
+            let compression = settings[AVVideoCompressionPropertiesKey] as? [String: Any]
+            guard compression?[AVVideoProfileLevelKey] as? String != H264Profile.high.profileLevel as String else { return false }
+            return await encodesRecordingFrame(settings, at: url)
+        }
+        let fallback = try await encodableRecordingProfile(outputURL: url, width: 320, height: 640, maxFps: 30, encodes: refusingHigh)
+        XCTAssertEqual(fallback, .main)
+        let preferred = try await encodableRecordingProfile(outputURL: url, width: 320, height: 640, maxFps: 30)
+        XCTAssertEqual(preferred, .high)
+        // The file format accepts this size; the encoder does not.
+        let tooWide = recordingVideoSettings(width: 20_000, height: 64, maxFps: 30, profile: .high)
+        let encodesTooWide = await encodesRecordingFrame(tooWide, at: url)
+        XCTAssertFalse(encodesTooWide)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testResizeReplacesTheCropAtOnce() {
+        XCTAssertTrue(shouldApplyRecordCrop(changed: true, trusted: false, resized: true, missedLookups: 1))
+        // The same relative crop covers other window points once the size changes.
+        XCTAssertTrue(shouldApplyRecordCrop(changed: false, trusted: true, resized: true, missedLookups: 0))
+        XCTAssertFalse(shouldApplyRecordCrop(changed: true, trusted: false, resized: false, missedLookups: 1))
+        XCTAssertTrue(shouldApplyRecordCrop(changed: true, trusted: false, resized: false, missedLookups: 2))
+        XCTAssertFalse(shouldApplyRecordCrop(changed: false, trusted: true, resized: false, missedLookups: 0))
     }
 
     private func makeNV12(width: Int, height: Int, luma: (Int, Int) -> UInt8) throws -> CVPixelBuffer {

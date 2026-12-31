@@ -64,11 +64,12 @@ import { MD_CACHE_LIMIT, MediaLightboxState } from './media-lightbox-state.js';
 import {
   type LightboxStep,
   mediaLightboxStepStyles,
-  recordedLightboxSteps,
   renderStepBookmarks,
   renderStepControls,
+  renderStepPicker,
   renderStepSubtitle,
   renderStepTimeline,
+  videoLightboxSteps,
 } from './media-lightbox-steps.js';
 import { mediaLightboxStyles } from './media-lightbox-styles.js';
 import type { LightboxItem, LightboxPair, LightboxSelection } from './media-lightbox-types.js';
@@ -122,6 +123,10 @@ export class MediaLightbox extends MediaLightboxState {
   private _resumeEvidencePlayback = false;
   @state() private _videoPlayError = '';
   @state() private _subtitles = true;
+  /** The button last pressed with a pointer; `:focus-visible` turns on for it at the next key. */
+  private _clickedButton?: EventTarget;
+  /** The steps behind the clicked spot, while the viewer chooses one. */
+  @state() private _stepChoice: { itemUrl?: string; steps: LightboxStep[] } | null = null;
   private _pendingSeek?: { ms: number; itemUrl?: string; pause: boolean };
   private readonly _videoItemUrls = new WeakMap<HTMLVideoElement, string>();
 
@@ -314,6 +319,7 @@ export class MediaLightbox extends MediaLightboxState {
   }
 
   private _onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') this._clickedButton = undefined;
     if (e.defaultPrevented || !this.open || (this.embedded && !this.ownsKeys && !this._fullscreen))
       return;
     if (
@@ -356,22 +362,35 @@ export class MediaLightbox extends MediaLightboxState {
       e.preventDefault();
       this._imageCompareLayout = toggleBlinkCompareLayout(this._imageCompareLayout);
     } else if (e.key === ' ' || e.code === 'Space') {
-      if (this.mode === 'compare') {
-        const pair = this.pairs[this.pairIndex];
-        if (pair?.kind === 'image' && this._imageCompareLayout === 'blink') {
-          e.preventDefault();
-          this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
-          return;
-        }
-        if (!pair || pair.kind !== 'video') return;
-      } else {
-        const item = this.items[this.selectedIndex];
-        if (!item || !isVideoLightboxItem(item)) return;
-      }
-      e.preventDefault();
-      this._toggleVideoPlayback();
+      this._onSpace(e);
     }
   };
+
+  private _onModalClick(e: MouseEvent): void {
+    e.stopPropagation();
+    // A click made with the keyboard has no click count.
+    this._clickedButton = e.detail ? e.composedPath()[0] : undefined;
+  }
+
+  private _onSpace(e: KeyboardEvent): void {
+    // A button reached with the keyboard keeps its own Space; after a click, Space still plays.
+    const [target] = e.composedPath();
+    if (target instanceof HTMLButtonElement && target !== this._clickedButton) return;
+    if (this.mode === 'compare') {
+      const pair = this.pairs[this.pairIndex];
+      if (pair?.kind === 'image' && this._imageCompareLayout === 'blink') {
+        e.preventDefault();
+        this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+        return;
+      }
+      if (!pair || pair.kind !== 'video') return;
+    } else {
+      const item = this.items[this.selectedIndex];
+      if (!item || !isVideoLightboxItem(item)) return;
+    }
+    e.preventDefault();
+    this._toggleVideoPlayback();
+  }
 
   private _zoomBy(delta: number) {
     this._zoom = Math.max(1, Math.min(4, Number((this._zoom + delta).toFixed(2))));
@@ -958,24 +977,28 @@ export class MediaLightbox extends MediaLightboxState {
     return Number.isFinite(duration) && duration ? duration * 1000 : timing.durationMs;
   }
 
-  /** Every recorded step, or only the selected criterion's while playback is confined to it. */
-  private _recordedSteps(scoped: boolean): LightboxStep[] {
+  private _recordedSteps(): LightboxStep[] {
     const { data: timing, model } = this._timelineState() ?? {};
     if (!timing || !model) return [];
-    const mediaDurationMs = this._mediaDurationMs(timing);
-    const markers =
-      scoped && this.confine && model.selection?.claimId
-        ? model
-            .timelineGroups(timing.videoPath, undefined, mediaDurationMs)
-            .flatMap((group) => group.markers)
-        : timing.markers;
-    return recordedLightboxSteps(markers, (marker, phase) =>
-      model.markerSeekMs(timing.videoPath, marker.traceIndex, phase, mediaDurationMs),
-    );
+    return videoLightboxSteps(model, timing, this._mediaDurationMs(timing), this.confine);
+  }
+
+  /** One bookmark under the pointer jumps; several ask which one. */
+  private _pickStep(steps: LightboxStep[]): void {
+    const [only] = steps;
+    if (steps.length === 1 && only) this._jumpToStep(only);
+    else this._stepChoice = { itemUrl: this._activeVideoItem()?.url, steps };
+  }
+
+  private _renderStepPicker() {
+    const choice = this._stepChoice;
+    const steps = choice?.itemUrl === this._activeVideoItem()?.url ? choice?.steps : undefined;
+    return renderStepPicker(steps ?? [], (step) => this._jumpToStep(step));
   }
 
   /** Jumps like a scrub: playback goes on past the step unless a criterion confines it. */
   private _jumpToStep(step: LightboxStep): void {
+    this._stepChoice = null;
     const model = this._timelineState()?.model;
     if (this.confine && model?.selection?.claimId) {
       this._seekMarker(step.marker, step.phase);
@@ -991,7 +1014,7 @@ export class MediaLightbox extends MediaLightboxState {
 
   private _renderSubtitle() {
     return this._subtitles
-      ? renderStepSubtitle(this._recordedSteps(false), this._videoTime * 1000)
+      ? renderStepSubtitle(this._recordedSteps(), this._videoTime * 1000, this._videoPaused)
       : nothing;
   }
 
@@ -1034,7 +1057,7 @@ export class MediaLightbox extends MediaLightboxState {
     const RATES = [0.25, 0.5, 1, 2];
     const timeline = this._timelineState();
     const hasFrameIndex = Boolean(timeline?.data);
-    const steps = this._recordedSteps(true);
+    const steps = this._recordedSteps();
     const jump = (step: LightboxStep) => this._jumpToStep(step);
     const subtitles = {
       shown: this._subtitles,
@@ -1113,11 +1136,14 @@ export class MediaLightbox extends MediaLightboxState {
               @input=${(event: Event) => this._scrubVideo((event.target as HTMLInputElement).value)}
               aria-label="Video timeline"
             />
-            ${renderStepBookmarks(steps, time * 1000, duration * 1000, jump)}
+            ${renderStepBookmarks(steps, time * 1000, duration * 1000, (hit) =>
+              this._pickStep(hit),
+            )}
           </div>
           <span class="ml-count">
             ${formatEvidenceReviewVideoTime(time)} / ${formatEvidenceReviewVideoTime(duration)}
           </span>
+          ${this._renderStepPicker()}
         </div>
         ${this.hideTimeline ? this._renderVideoProblems() : this._renderVideoMarkers()}
       </div>
@@ -1160,7 +1186,7 @@ export class MediaLightbox extends MediaLightboxState {
           : `ml-backdrop ${this._maximized || this._fullscreen ? 'maximized' : ''}`}
         @click=${() => !this.embedded && this._close()}
       >
-        <div class="ml-modal" tabindex="0" @click=${(e: Event) => e.stopPropagation()}>
+        <div class="ml-modal" tabindex="0" @click=${this._onModalClick}>
           <div class="ml-header">
             <div>
               <div class="ml-purpose-row">
@@ -1457,7 +1483,7 @@ export class MediaLightbox extends MediaLightboxState {
         class=${`ml-backdrop ${this._maximized ? 'maximized' : ''}`}
         @click=${() => this._close()}
       >
-        <div class="ml-modal" tabindex="0" @click=${(e: Event) => e.stopPropagation()}>
+        <div class="ml-modal" tabindex="0" @click=${this._onModalClick}>
           <div class="ml-header">
             <div>
               <div class="ml-purpose">COMPARE · ${pair.kind.toUpperCase()}</div>
