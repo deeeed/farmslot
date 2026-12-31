@@ -7,25 +7,49 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { installPrebuilts, PREBUILTS, treeSha256 } from '../install-ghostty-prebuilts.mjs';
+import {
+  installPrebuilts,
+  PREBUILTS,
+  stripMacos,
+  treeSha256,
+} from '../install-ghostty-prebuilts.mjs';
 
 const appDir = fileURLToPath(new URL('../..', import.meta.url));
 const vendored = path.join(appDir, 'modules/t3-terminal');
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const dataUrl = (bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`;
-// demo.xcframework holding Info.plist and ios/vt.h.
+// demo.xcframework holding Info.plist, ios/vt.h and macos/vt.h.
 const ARCHIVE = Buffer.from(
-  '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',
+  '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',
   'base64',
 );
 const LIBRARY = Buffer.from('library');
+const library = (platform) => `\t\t<dict>
+\t\t\t<key>LibraryIdentifier</key>
+\t\t\t<string>${platform}</string>
+\t\t\t<key>SupportedArchitectures</key>
+\t\t\t<array>
+\t\t\t\t<string>arm64</string>
+\t\t\t</array>
+\t\t\t<key>SupportedPlatform</key>
+\t\t\t<string>${platform}</string>
+\t\t</dict>
+`;
+const plist = (...platforms) => `<plist version="1.0">
+<dict>
+\t<key>AvailableLibraries</key>
+\t<array>
+${platforms.map(library).join('')}\t</array>
+</dict>
+</plist>
+`;
 
 function fixture(t) {
   const moduleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-ghostty-'));
   t.after(() => fs.rmSync(moduleDir, { recursive: true, force: true }));
   const expected = path.join(moduleDir, 'expected');
   fs.mkdirSync(path.join(expected, 'ios'), { recursive: true });
-  fs.writeFileSync(path.join(expected, 'Info.plist'), 'plist');
+  fs.writeFileSync(path.join(expected, 'Info.plist'), plist('ios'));
   fs.writeFileSync(path.join(expected, 'ios/vt.h'), 'header');
   const prebuilts = [
     {
@@ -57,6 +81,18 @@ test('installs the files whose SHA-256 matches, for the requested platform only'
   await f.install(['android']);
   assert.deepEqual(fs.readFileSync(f.file('jniLibs/arm64-v8a/demo.so')), LIBRARY);
   assert.deepEqual(fs.readdirSync(f.file('Vendor')), ['demo.xcframework'], 'no scratch files left');
+});
+
+test('drops the macOS library and its plist entry, and keeps the iOS ones', async (t) => {
+  const f = fixture(t);
+  await f.install(['ios']);
+  const installed = f.file('Vendor/demo.xcframework');
+  assert.deepEqual(fs.readdirSync(installed).sort(), ['Info.plist', 'ios']);
+  assert.equal(fs.readFileSync(path.join(installed, 'Info.plist'), 'utf8'), plist('ios'));
+  assert.throws(() => stripMacos(installed), /No macOS library/, 'a changed archive is noticed');
+
+  f.prebuilts[0].treeSha256 = sha256('other');
+  await assert.rejects(f.install(['ios']), /SHA-256 mismatch for the files kept from/);
 });
 
 test('refuses a download whose SHA-256 differs and leaves nothing to link', async (t) => {
