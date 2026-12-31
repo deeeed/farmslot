@@ -307,6 +307,11 @@ const ok = unsafeCSS(colors.statusOk);
 const fail = unsafeCSS('var(--color-status-fail, #ff4444)');
 
 export const mediaLightboxStepStyles = css`
+  /* Centring would push a tall picture out of the top, where no scrolling reaches it. The picture's
+     own max-height leaves room for the header, the controls with the bookmarks, and the filmstrip. */
+  .ml-backdrop:not(.maximized) .ml-body:has(.ml-video-shell) {
+    align-items: flex-start;
+  }
   .ml-video-stage {
     position: relative;
   }
