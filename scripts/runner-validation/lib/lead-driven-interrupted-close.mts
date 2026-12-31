@@ -2,12 +2,13 @@
 // recorded one, not decide again on the half-changed checkout.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Run, RunCloseRecord } from '../../../packages/protocol/src/index.js';
 
-import { type IsolatedStackParts, poll } from './isolated-stack.mjs';
+import { alive, type IsolatedStackParts, poll } from './isolated-stack.mjs';
 import { git } from './lead-driven-fixture.mjs';
 
 /** Kills the gateway without letting it settle anything. */
@@ -35,10 +36,11 @@ interface CloseProof {
   ask: (runId: string, command: string) => Promise<string>;
   getRun: (runId: string) => Promise<Run>;
   close: (runId: string, ...flags: string[]) => Promise<RunCloseRecord>;
+  idle: (slot: string) => Promise<unknown>;
 }
 
 /** The only work is a staged version: the files themselves are as committed. */
-export async function proveStagedOnlyKeep(proof: CloseProof, slot: string) {
+async function proveStagedOnlyKeep(proof: CloseProof, slot: string) {
   const run = await proof.begin(slot, 'Stage it only');
   await proof.ask(run.id, STAGE_ONLY);
   const record = await proof.close(run.id, '--keep');
@@ -47,8 +49,33 @@ export async function proveStagedOnlyKeep(proof: CloseProof, slot: string) {
   return record;
 }
 
+const HIDE_NOTES = 'echo notes.txt >> .gitignore && echo the-only-copy > notes.txt';
+
+/**
+ * Work that `git status` or a plain diff does not show: a deletion that is only staged, and a file
+ * whose ignore rule goes away with the close.
+ */
+async function proveHiddenWork(proof: CloseProof, slot: string, repo: string) {
+  const keep = await proof.begin(slot, 'Hide some work');
+  await proof.ask(keep.id, `git rm -q --cached app.txt && ${HIDE_NOTES}`);
+  await assert.rejects(proof.close(keep.id), /Closing would lose \d uncommitted files/);
+  const kept = await proof.close(keep.id, '--keep');
+  const closed = await proof.getRun(keep.id);
+  assert.match(await saved(closed, kept.stagedPatchPath), /deleted file mode[^]*-hello/);
+  assert.match(await saved(closed, kept.patchPath), /\+the-only-copy/);
+  await proof.idle(slot);
+
+  const drop = await proof.begin(slot, 'Hide it and drop it');
+  await proof.ask(drop.id, HIDE_NOTES);
+  const { discardedFiles } = await proof.close(drop.id, '--discard');
+  assert.deepEqual(discardedFiles, { count: 2, paths: ['.gitignore', 'notes.txt'] });
+  assert(!existsSync(path.join(repo, 'notes.txt')));
+  await proof.idle(slot);
+  return { kept, discardedFiles };
+}
+
 /** A discard covers what the lead saw, not what the worker wrote while it stopped. */
-export async function proveLateWorkKept(proof: CloseProof, slot: string) {
+async function proveLateWorkKept(proof: CloseProof, slot: string) {
   const run = await proof.begin(slot, 'Write until the end');
   await proof.ask(
     run.id,
@@ -63,30 +90,70 @@ export async function proveLateWorkKept(proof: CloseProof, slot: string) {
   return record;
 }
 
-const leadState = (run: Run) => run.engineState?.interactiveDev;
+/** Work a careless close would lose, one run after the other on one slot. */
+export async function proveOddWork(proof: CloseProof, slot: string, repo: string) {
+  const stagedOnly = await proveStagedOnlyKeep(proof, slot);
+  await proof.idle(slot);
+  const lateWork = await proveLateWorkKept(proof, slot);
+  await proof.idle(slot);
+  return { stagedOnly, lateWork, hiddenWork: await proveHiddenWork(proof, slot, repo) };
+}
 
-/**
- * Stops the gateway three times during one `--keep`: before the choice is recorded, after the
- * branch was left, and after the checkout was settled while the run itself is being ended. In
- * between, one attempt fails halfway through dropping the files.
- */
-export async function proveInterruptedClose(proof: {
-  run: Run;
-  repo: string;
+interface CrashStack {
+  statusFile: string;
+  projectFile: string;
   gatewayLog: string;
   parts: IsolatedStackParts;
   ask: (runId: string, command: string) => Promise<string>;
-  close: (...flags: string[]) => Promise<{ ok: boolean; data: any; error: string }>;
   restart: () => Promise<unknown>;
-}): Promise<RunCloseRecord> {
-  const { repo, parts, close, gatewayLog } = proof;
+  idle: (slot: string) => Promise<unknown>;
+}
+
+interface CrashProof extends CrashStack {
+  run: Run;
+  repo: string;
+  close: (...flags: string[]) => Promise<{ ok: boolean; data: any; error: string }>;
+}
+
+/** Closes whose gateway dies under them. */
+export async function proveCrashes(
+  stack: CrashStack & {
+    begin: (slot: string, task: string) => Promise<Run>;
+    repoOf: (slot: string) => string;
+    close: (runId: string, ...flags: string[]) => ReturnType<CrashProof['close']>;
+  },
+) {
+  const start = async (slot: string, task: string): Promise<CrashProof> => {
+    const run = await stack.begin(slot, task);
+    return {
+      ...stack,
+      run,
+      repo: stack.repoOf(slot),
+      close: (...flags) => stack.close(run.id, ...flags),
+    };
+  };
+  const interrupted = await proveInterruptedClose(await start('lead-4', 'Survive a crash'));
+  const prIntent = await provePrIntentKept(await start('lead-5', 'Keep the PR'));
+  return { interrupted, prIntent };
+}
+
+const leadState = (run: Run) => run.engineState?.interactiveDev;
+
+/**
+ * Stops the gateway four times during one `--keep`: before the checkout is read again, twice while
+ * Git restores a file (its command ends with the gateway once, and outlives it once), and after
+ * the checkout was settled while the run itself is being ended. In between, one attempt fails
+ * halfway through dropping the files. Only the first attempt names the choice.
+ */
+async function proveInterruptedClose(proof: CrashProof): Promise<RunCloseRecord> {
+  const { repo, parts, close, gatewayLog, statusFile } = proof;
   const runId = proof.run.id;
   const getRun = async () => (await parts.connection!.call<{ run: Run }>('run.get', { runId })).run;
   await proof.ask(
     runId,
     `git checkout -q -b feat/crash && echo kept > app.txt && ${COMMIT} kept && ${STAGE_ONLY} && ` +
       `echo '{"name":"edited"}' > package.json && echo loose > loose.txt && ` +
-      'mkdir locked && echo stuck > locked/file.txt',
+      'mkdir stuck && echo stuck > stuck/file.txt',
   );
   const head = git(repo, 'rev-parse', 'HEAD');
 
@@ -120,12 +187,18 @@ export async function proveInterruptedClose(proof: {
   );
   await leftAlone();
   assert.match(git(repo, 'status', '--porcelain'), /loose\.txt/, 'nothing was dropped yet');
+  const otherChoice = async () => {
+    const changed = await close('--discard');
+    assert(!changed.ok);
+    assert.match(changed.error, /already chose --keep/);
+  };
+  await otherChoice();
 
-  // The tracked edit goes, the locked file stays, and the close fails between the two.
-  const locked = path.join(repo, 'locked');
+  // One file goes, the locked one stays, and the close fails between the two.
+  const locked = path.join(repo, 'stuck');
   await chmod(locked, 0o555);
   const generation = (await getRun()).engineState?.generation ?? 0;
-  const failing = close('--keep');
+  const failing = close();
   await poll(
     'the close to hold the checkout',
     async () => ((await getRun()).engineState?.generation ?? 0) > generation || undefined,
@@ -139,8 +212,8 @@ export async function proveInterruptedClose(proof: {
   );
   const failed = await failing;
   assert(!failed.ok);
-  assert.match(failed.error, /locked/);
-  assert.equal(git(repo, 'status', '--porcelain'), '?? locked/');
+  assert.match(failed.error, /stuck/);
+  assert(!existsSync(path.join(repo, 'loose.txt')) && existsSync(path.join(locked, 'file.txt')));
   await chmod(locked, 0o755);
   // Nobody decided about work that is newer than the recorded choice.
   const newer = path.join(repo, 'newer.txt');
@@ -151,16 +224,65 @@ export async function proveInterruptedClose(proof: {
   assert.equal(await readFile(newer, 'utf8'), 'newer\n');
   await rm(newer);
 
-  await cutOff(
-    'the close to leave the branch',
-    [],
-    (run) =>
-      Boolean(leadState(run)?.close) && git(repo, 'rev-parse', '--abbrev-ref', 'HEAD') === 'HEAD',
-  );
+  // Restoring package.json waits for `go`, as a large checkout would.
+  const inGit = (file: string) => path.join(repo, '.git', file);
+  const [reached, go] = [inGit('reached'), inGit('go')];
+  const wait = `touch '${reached}'; n=0; while [ ! -e '${go}' ] && [ $n -lt 900 ]; do sleep 0.1; n=$((n+1)); done; cat`;
+  git(repo, 'config', 'filter.slow.smudge', wait);
+  git(repo, 'config', 'filter.slow.clean', 'cat');
+  await writeFile(inGit('info/attributes'), 'package.json filter=slow\n');
+  const fenceOf = async (): Promise<{ run_id: string; token: string } | undefined> => {
+    const { slots } = JSON.parse(await readFile(statusFile, 'utf8'));
+    return slots.find((row: { slot: string }) => row.slot === proof.run.slotId).close_fence;
+  };
+  const cutOffRestore = async (cleanup: 'dies' | 'goes on') => {
+    let early: string | undefined;
+    const cut = close().then((result) => {
+      early = JSON.stringify(result);
+      return result;
+    });
+    await poll(
+      'Git to restore a file',
+      async () => {
+        assert(!early, `the close ended first: ${early}`);
+        return existsSync(reached) || undefined;
+      },
+      60_000,
+      20,
+    );
+    await crashGateway(parts);
+    assert(!(await cut).ok, 'the close was cut off');
+    const { token } = (await fenceOf())!;
+    const lock = await readFile(inGit(`farmslot-close-${token}.json`), 'utf8');
+    const { pid, group }: { pid: number; group: number } = JSON.parse(lock);
+    if (cleanup === 'dies') process.kill(-group, 'SIGKILL');
+    await poll(
+      'the cleanup',
+      async () => alive(pid) === (cleanup === 'goes on') || undefined,
+      5000,
+    );
+    await rm(reached);
+    await proof.restart();
+    await leftAlone();
+    assert.equal((await fenceOf())?.token, token, 'the fence outlives the gateway');
+    return pid;
+  };
+  await cutOffRestore('dies');
+  // The killed Git left its lock, which counts as abandoned after half a minute.
+  const past = new Date(Date.now() - 60_000);
+  await utimes(inGit('index.lock'), past, past);
+
+  const pid = await cutOffRestore('goes on');
+  const settling = new RegExp(`being settled by the close of run ${runId} \\(process ${pid}\\)`);
+  await assert.rejects(parts.connection!.call('slot.release', release), settling);
+  const early = await close();
+  assert(!early.ok);
+  assert.match(early.error, settling);
+  await writeFile(go, '');
+  await poll('the cleanup to end', async () => !alive(pid) || undefined, 30_000, 50);
+  assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD', 'it left the branch');
   await leftAlone();
-  const changed = await close('--discard');
-  assert(!changed.ok);
-  assert.match(changed.error, /already chose --keep/);
+  await otherChoice();
 
   await cutOff('the checkout to be settled', [], (run) =>
     Boolean(leadState(run)?.close?.checkoutSettled),
@@ -179,4 +301,35 @@ export async function proveInterruptedClose(proof: {
   for (const line of [/\+loose/, /\+stuck/, /\+\{"name":"edited"\}/]) assert.match(patch, line);
   assert.match(await saved(run, record.stagedPatchPath), /\+only-staged/);
   return record;
+}
+
+/** The PR and the choice are on disk before the worker stops; a dead close holds no slot. */
+async function provePrIntentKept(proof: CrashProof) {
+  const { run, parts, close } = proof;
+  const getRun = async () =>
+    (await parts.connection!.call<{ run: Run }>('run.get', { runId: run.id })).run;
+  await proof.ask(run.id, 'echo draft > draft.txt');
+  const pack = JSON.parse(await readFile(proof.projectFile, 'utf8'));
+  await writeFile(proof.projectFile, JSON.stringify({ ...pack, ci: { repo: 'example/proof' } }));
+  const cut = close('--keep', '--pr', '7');
+  await poll(
+    'the close to start',
+    async () => leadState(await getRun())?.closeStartedAt || undefined,
+    60_000,
+    20,
+  );
+  await crashGateway(parts);
+  assert(!(await cut).ok);
+  await proof.restart();
+  const state = leadState(await getRun());
+  assert.equal(state?.close, undefined, 'the close stopped before it recorded a result');
+  assert.equal(state?.closeIntent?.prRef, 'example/proof#7');
+  assert.equal(state?.closeIntent?.unsavedWork, 'keep');
+  const other = await close('--pr', '8');
+  assert(!other.ok);
+  assert.match(other.error, /already chose --keep with --pr example\/proof#7/);
+  const slotId = run.slotId!;
+  await parts.connection!.call('slot.release', { slotId, forceReset: true, expectedRunId: run.id });
+  await proof.idle(slotId);
+  return state?.closeIntent;
 }

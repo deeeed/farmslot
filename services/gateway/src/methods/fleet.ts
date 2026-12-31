@@ -377,6 +377,7 @@ interface PreviousSlotStatus {
   cleanup_awaiting_mount?: string | null;
   held_reason?: unknown;
   idle_prepare_scope?: unknown;
+  close_fence?: unknown;
 }
 
 type RefreshSlotRow = ReturnType<typeof buildRefreshSlotRow>;
@@ -756,6 +757,7 @@ function cleanupHoldFields(prev: PreviousSlotStatus) {
   return {
     ...(prev.cleanup_run_id ? { cleanup_run_id: prev.cleanup_run_id } : {}),
     ...(prev.cleanup_stop_unconfirmed === true ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true } : {}),
+    ...(prev.close_fence ? { close_fence: prev.close_fence } : {}),
     ...(prev.cleanup_awaiting_mount ? { cleanup_awaiting_mount: prev.cleanup_awaiting_mount } : {}),
   };
 }

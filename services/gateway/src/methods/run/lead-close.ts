@@ -30,6 +30,7 @@ import type { RunEmit } from './create-types.js';
 import {
   assertStillHeld,
   type LeadCheckout,
+  type LeadCheckoutEnd,
   onlyRecordedWork,
   readLeadCheckout,
   sameWork,
@@ -42,6 +43,7 @@ import {
 const PATCH = 'artifacts/uncommitted.patch';
 const STAGED_PATCH = 'artifacts/staged.patch';
 const FINAL_DIFF = 'artifacts/final.diff';
+const LISTED_FILES = 50;
 const closing = new Map<string, Promise<RunCloseResult>>();
 
 function closable(runId: string): Run {
@@ -70,7 +72,9 @@ export async function runClose(params: RunCloseParams, emit: RunEmit): Promise<R
 
 async function closeRun(params: RunCloseParams, emit: RunEmit): Promise<RunCloseResult> {
   const run = closable(params.runId);
-  const earlier = leadDrivenState(run)?.close;
+  const { close: earlier, closeIntent } = leadDrivenState(run) ?? {};
+  // What an earlier attempt settled on before it stopped the worker, or before it stopped itself.
+  const chosen = earlier ?? closeIntent;
   if (earlier?.closedAt)
     return { ok: true, run, close: { ...earlier, closedAt: earlier.closedAt } };
   if (earlier && leadCloseEndedRun(run)) return finishClose(run.id, earlier, emit);
@@ -80,7 +84,7 @@ async function closeRun(params: RunCloseParams, emit: RunEmit): Promise<RunClose
 
   const { resolveInteractiveDevPrRef, runInteractiveDevResolve } =
     await import('./interactive-dev.js');
-  let prRef = earlier?.prRef;
+  let prRef = chosen?.prRef;
   if (params.prRef?.trim()) {
     // Named once, while the worker still lives: a later lookup could fail or find another PR.
     try {
@@ -90,18 +94,20 @@ async function closeRun(params: RunCloseParams, emit: RunEmit): Promise<RunClose
     }
   }
   if (
-    earlier &&
-    (prRef !== earlier.prRef || (params.unsavedWork ?? earlier.unsavedWork) !== earlier.unsavedWork)
+    chosen &&
+    (prRef !== chosen.prRef || (params.unsavedWork ?? chosen.unsavedWork) !== chosen.unsavedWork)
   )
     return {
       ok: false,
-      reason: `A close that stopped halfway already chose ${describeChoice(earlier)}. Run it again without flags.`,
+      reason: `A close that stopped halfway already chose ${describeChoice(chosen)}. Run it again without flags.`,
     };
   const settled: SettledWork = earlier?.checkoutSettled
     ? { ok: true, record: earlier }
     : await withRunTransition(run.id, () =>
-        withCheckoutFence(run.id, () =>
-          earlier ? resumeClose(run, earlier) : settleWork(run, params, prRef),
+        withCheckoutFence(run, (token) =>
+          earlier
+            ? resumeClose(run, earlier, token)
+            : settleWork(run, closeIntent ?? { unsavedWork: params.unsavedWork, prRef }, token),
         ),
       );
   if (!settled.ok) return settled;
@@ -117,10 +123,12 @@ async function closeRun(params: RunCloseParams, emit: RunEmit): Promise<RunClose
 }
 
 type PendingClose = Omit<RunCloseRecord, 'closedAt'>;
+type CloseIntent = NonNullable<LeadDrivenRunState['closeIntent']>;
+type CloseChoice = Pick<CloseIntent, 'prRef' | 'unsavedWork'> & Partial<CloseIntent>;
 type RecordedClose = NonNullable<LeadDrivenRunState['close']>;
 type SettledWork = { ok: true; record: PendingClose } | Extract<RunCloseResult, { ok: false }>;
 
-const describeChoice = ({ unsavedWork, prRef }: PendingClose) =>
+const describeChoice = ({ unsavedWork, prRef }: CloseChoice) =>
   [unsavedWork ? `--${unsavedWork}` : 'to lose nothing', ...(prRef ? [`--pr ${prRef}`] : [])].join(
     ' with ',
   );
@@ -149,10 +157,14 @@ function recordClose(runId: string, close: RecordedClose): Run {
   return updated;
 }
 
-/** From here only the close moves the run: its engine would take a stopped worker for a finished one. */
-async function stopWorker(run: Run): Promise<void> {
+/**
+ * From here only the close moves the run: its engine would take a stopped worker for a finished one.
+ * `intent` is on disk before the worker stops, so a retry needs no flags and drops no PR.
+ */
+async function stopWorker(run: Run, intent?: CloseIntent): Promise<void> {
   const started = updateLeadState(run.id, (state) => ({
     ...state,
+    ...(intent ? { closeIntent: intent } : {}),
     closeStartedAt: state.closeStartedAt ?? new Date().toISOString(),
   }));
   if (!started) throw new Error('Run changed while closing');
@@ -164,28 +176,36 @@ async function stopWorker(run: Run): Promise<void> {
   await cancelNativeRunWorkers(run.id);
 }
 
-/** Decides, stops the worker, saves what was asked for, and only then changes the checkout. */
-async function settleWork(
-  run: Run,
-  params: RunCloseParams,
-  prRef: string | undefined,
-): Promise<SettledWork> {
-  const read = async () => verifyPublication(await readLeadCheckout(run), run.id);
-  const before = await read();
-  const asked = decideLeadClose(before, params.unsavedWork, Boolean(prRef));
-  if (!asked.close)
-    return {
-      ok: false,
-      reason: asked.reason,
-      unsaved: { files: before.files, commits: before.commits },
-    };
+/** An interrupted close already asked and got its answer about these files. */
+function recordedIntent(choice: CloseChoice): CloseIntent | undefined {
+  const { headSha, workTree, indexTree } = choice;
+  return headSha && workTree && indexTree ? { ...choice, headSha, workTree, indexTree } : undefined;
+}
 
-  await stopWorker(run);
+/** Decides, stops the worker, saves what was asked for, and only then changes the checkout. */
+async function settleWork(run: Run, choice: CloseChoice, token: string): Promise<SettledWork> {
+  const { prRef } = choice;
+  const end: LeadCheckoutEnd = prRef ? 'branch' : 'default';
+  const read = async () => verifyPublication(await readLeadCheckout(run, end), run.id);
+  let intent = recordedIntent(choice);
+  if (!intent) {
+    const { files, commits, ...before } = await read();
+    const asked = decideLeadClose(
+      { files, commits, ...before },
+      choice.unsavedWork,
+      Boolean(prRef),
+    );
+    if (!asked.close) return { ok: false, reason: asked.reason, unsaved: { files, commits } };
+    const { headSha, branch, workTree, indexTree } = before;
+    intent = { ...choice, headSha, branch, workTree, indexTree };
+  }
+
+  await stopWorker(run, intent);
   // The worker could still write until it stopped. Nobody decided about that work, and nobody can
   // ask the worker for it any more, so it is kept.
   const checkout = await read();
-  const late = params.unsavedWork === 'discard' && !sameWork(before, checkout);
-  let unsavedWork = late ? 'keep' : params.unsavedWork;
+  const late = intent.unsavedWork === 'discard' && !sameWork(intent, checkout);
+  let unsavedWork = late ? 'keep' : intent.unsavedWork;
   let decision = decideLeadClose(checkout, unsavedWork, Boolean(prRef));
   if (!decision.close) {
     unsavedWork = 'keep';
@@ -210,34 +230,44 @@ async function settleWork(
     headSha: checkout.headSha,
     ...(decision.discardsCommits ? { discardedSha: checkout.headSha } : {}),
     branchKept: decision.keepBranch && Boolean(branch),
+    ...(unsavedWork === 'discard' && checkout.files.length
+      ? {
+          discardedFiles: {
+            count: checkout.files.length,
+            paths: checkout.files.slice(0, LISTED_FILES),
+          },
+        }
+      : {}),
   };
   await persistRunNow(recordClose(run.id, record), 'lead close before the checkout changes');
-  return applyClose(run, checkout, record);
+  return applyClose(run, checkout, record, token);
 }
 
 /** Carries out what an interrupted close recorded. It never decides or saves again. */
-async function resumeClose(run: Run, record: RecordedClose): Promise<SettledWork> {
+async function resumeClose(run: Run, record: RecordedClose, token: string): Promise<SettledWork> {
   await stopWorker(run);
-  const checkout = await readLeadCheckout(run);
+  const checkout = await readLeadCheckout(run, record.outcome === 'pr' ? 'branch' : 'default');
   if (!(await onlyRecordedWork(checkout, record)))
     return {
       ok: false,
       reason: `The checkout changed after the close stopped halfway. Look at ${checkout.vars.remoteRepo} on ${run.slotId}, save what matters, and clean it before closing again.`,
       unsaved: { files: checkout.files, commits: checkout.commits },
     };
-  return applyClose(run, checkout, record);
+  return applyClose(run, checkout, record, token);
 }
 
 async function applyClose(
   run: Run,
   checkout: LeadCheckout,
   record: RecordedClose,
+  token: string,
 ): Promise<SettledWork> {
   const { branch, branchKept, headSha, outcome } = record;
   await assertStillHeld(run, checkout);
   const detached = checkout.headSha === headSha && !checkout.branch;
   await settleCheckout(
     checkout,
+    token,
     // A linked PR keeps working on its branch.
     outcome === 'pr'
       ? undefined
@@ -274,9 +304,10 @@ async function saveEvidence(
   if (!taskDir || !workerTaskDir) throw new Error('The run has no task directory for its evidence');
   const inCheckout = (file: string) =>
     path.posix.join(checkout.vars.remoteRepo, workerTaskDir, file);
-  const saveStaged = savePatch && checkout.restaged;
-  // Work can be staged only, with the files put back.
-  const saveFiles = savePatch && checkout.workTree !== checkout.headTree;
+  const { headTree, workTree, indexTree } = checkout;
+  // One patch cannot hold two versions: what is staged can differ from the commit and the files.
+  const saveStaged = savePatch && ![headTree, workTree].includes(indexTree);
+  const saveFiles = savePatch && workTree !== headTree;
   if (saveFiles) await writeCheckoutDiff(checkout, 'HEAD', inCheckout(PATCH));
   if (saveStaged) await writeStagedDiff(checkout, inCheckout(STAGED_PATCH));
   const baseline = run.worktreeHeadAtDispatch;

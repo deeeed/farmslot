@@ -472,8 +472,9 @@ export async function resetSlotIf(
   const applied = await updateSlotStatusIf(
     slotId,
     (row) => {
-      if (row.workspace_recovery) {
-        const recovery = row.workspace_recovery;
+      const { close_fence: closing, workspace_recovery: recovery } = row;
+      // A close may still be changing the checkout; `reconcileCheckoutFence` clears a finished one.
+      if (recovery) {
         if (
           !verifiedRecoveryId ||
           typeof recovery !== 'object' ||
@@ -483,7 +484,7 @@ export async function resetSlotIf(
         )
           return false;
       }
-      return predicate(row);
+      return !closing && predicate(row);
     },
     { ...slotResetFields(warm), ...(verifiedRecoveryId ? { workspace_recovery: null } : {}) },
   );

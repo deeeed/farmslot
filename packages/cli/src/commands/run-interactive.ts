@@ -6,6 +6,7 @@ import {
   Methods,
   type NativeSessionListResult,
   type RunCloseParams,
+  type RunCloseRecord,
   type RunCloseResult,
   type RunLeadReviewResult,
   type RunLeadSession,
@@ -132,6 +133,11 @@ function closeRefusal(result: Extract<RunCloseResult, { ok: false }>): Error {
   });
 }
 
+function discardedFilesLine({ count, paths }: NonNullable<RunCloseRecord['discardedFiles']>) {
+  const more = count > paths.length ? ` and ${count - paths.length} more` : '';
+  return `Discarded ${count} uncommitted file${count === 1 ? '' : 's'}: ${paths.join(', ')}${more}`;
+}
+
 function closeLines({ close, run }: Extract<RunCloseResult, { ok: true }>): string[] {
   return [
     `${green('Closed')} ${cyan(run.id.slice(0, 8))}${close.prRef ? ` with PR ${close.prRef}` : ''}`,
@@ -143,6 +149,7 @@ function closeLines({ close, run }: Extract<RunCloseResult, { ok: true }>): stri
         ]
       : []),
     ...(close.discardedSha ? [yellow(`Discarded unpushed work at ${close.discardedSha}`)] : []),
+    ...(close.discardedFiles ? [yellow(discardedFilesLine(close.discardedFiles))] : []),
     ...(close.patchPath ? [`Uncommitted files saved in ${close.patchPath}`] : []),
     ...(close.stagedPatchPath ? [`Staged versions saved in ${close.stagedPatchPath}`] : []),
   ];

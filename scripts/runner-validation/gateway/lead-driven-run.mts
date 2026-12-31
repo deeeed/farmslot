@@ -38,11 +38,7 @@ import {
   writeLeadDrivenFixture,
 } from '../lib/lead-driven-fixture.mjs';
 
-import {
-  proveInterruptedClose,
-  proveLateWorkKept,
-  proveStagedOnlyKeep,
-} from '../lib/lead-driven-interrupted-close.mjs';
+import { proveCrashes, proveOddWork } from '../lib/lead-driven-interrupted-close.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const args = process.argv.slice(2);
@@ -109,7 +105,7 @@ try {
   };
   const { cli, must, refused } = proofCli(root, cliArgv, cliEnv);
   const getRun = async (runId: string) =>
-    (await connection.call<{ run: Run }>('run.get', { runId })).run;
+    (await parts.connection!.call<{ run: Run }>('run.get', { runId })).run;
   const state = (run: Run) => run.engineState?.interactiveDev;
   const until = (runId: string, label: string, ready: (run: Run) => boolean, ms = 60_000) =>
     poll(
@@ -360,7 +356,10 @@ try {
     poll(
       `${slot} to be free`,
       async () => {
-        const { fleet } = await connection.call<{ fleet: { slots: any[] } }>('fleet.status', {});
+        const { fleet } = await parts.connection!.call<{ fleet: { slots: any[] } }>(
+          'fleet.status',
+          {},
+        );
         const row = fleet.slots.find((entry) => entry.slot === slot);
         return row?.lifecycle === 'ready' && !row.currentRunId ? row : undefined;
       },
@@ -466,20 +465,14 @@ try {
 
   const closeRun = async (runId: string, ...flags: string[]) =>
     closed(await must(['run', 'close', runId, ...flags], asLead));
-  const oddWork = { begin, ask, getRun, close: closeRun };
-  proven.stagedOnly = await proveStagedOnlyKeep(oddWork, 'lead-5');
-  await idle('lead-5');
-  proven.lateWork = await proveLateWorkKept(oddWork, 'lead-5');
-
-  const fourth = await begin('lead-4', 'Survive a crash');
-  proven.interruptedClose = await proveInterruptedClose({
-    run: fourth,
-    repo: repoOf('lead-4'),
+  const odd = { begin, ask, getRun, close: closeRun, idle };
+  proven.oddWork = await proveOddWork(odd, 'lead-5', repoOf('lead-5'));
+  proven.crashes = await proveCrashes({
+    ...{ begin, ask, idle, statusFile, repoOf, parts },
+    projectFile: path.join(fixture, 'projects', 'proof', 'project.json'),
     gatewayLog: path.join(evidence, 'gateway.log'),
-    parts,
-    ask,
-    close: (...flags) => cli(['run', 'close', fourth.id, ...flags], asLead),
     restart: () => startIsolatedStack({ ...stackOptions, resume: stack }, parts),
+    close: (runId, ...flags) => cli(['run', 'close', runId, ...flags], asLead),
   });
 
   await json(path.join(evidence, 'result.json'), { pass: true, ...proven });

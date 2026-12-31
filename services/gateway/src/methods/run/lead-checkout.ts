@@ -20,6 +20,7 @@ import {
 import { GatewayMethodError } from '../../core/method-error.js';
 import { shellQuote } from '../../core/tmux.js';
 import { excludeSlotScaffolding, hasUserSlotChanges } from '../../fleet/slot-scaffolding.js';
+import { runLeadCheckoutProgram } from '../../host-services/lead-checkout-command.js';
 import {
   detectLinkedWorktree,
   resolveSlotTrackingBranchFromProject,
@@ -32,24 +33,17 @@ export interface LeadCheckout extends RunUnsavedWork {
   headSha: string;
   /** The slot assignment this was read under. */
   slotEpoch: number;
-  /** Git trees of the commit, of the files as they are, and of what is staged. */
+  /** Git trees of the commit, of every file a close would remove, and of what is staged. */
   headTree: string;
   workTree: string;
   indexTree: string;
-  /** A file is staged and changed again since, so one patch cannot hold both versions. */
-  restaged: boolean;
+  /** The published commit a close without a PR leaves the checkout on. */
+  targetSha?: string;
   /** The branch that holds the run's work. Absent on a detached HEAD or an idle branch. */
   branch?: string;
 }
 
 const LISTED_COMMITS = 50;
-
-/** Stores every file, new ones included, as a tree. The real index stays as it was. */
-const WORK_TREE =
-  'index=$(mktemp) && cp "$(git rev-parse --git-path index)" "$index" && ' +
-  'GIT_INDEX_FILE="$index" git add -A && GIT_INDEX_FILE="$index" git write-tree; rm -f "$index"';
-/** An index with merge conflicts has no tree; its listing still identifies it. */
-const INDEX_TREE = 'git write-tree 2>/dev/null || git ls-files -s | git hash-object --stdin';
 
 async function git(checkout: Pick<LeadCheckout, 'vars'>, script: string, timeout = 30_000) {
   const { vars } = checkout;
@@ -99,26 +93,27 @@ export async function assertStillHeld(run: Run, checkout: LeadCheckout): Promise
     throw new GatewayMethodError('INVALID_STATE', `${run.slotId} was assigned again`);
 }
 
-/** Reads the run's own checkout. A slot that another run holds is never touched. */
-export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
+/** Where a close leaves the checkout: on the run's branch for its PR, else on the default branch. */
+export type LeadCheckoutEnd = 'branch' | 'default';
+
+/**
+ * Reads the run's own checkout. A slot that another run holds is never touched. A close names where
+ * it will leave the checkout, so ignored files it would expose there count as the run's files too.
+ */
+export async function readLeadCheckout(run: Run, end?: LeadCheckoutEnd): Promise<LeadCheckout> {
   const slotEpoch = await heldSlotEpoch(run);
   const vars = await loadSlotVars(run.slotId!);
   const project = await loadProjectVars(run.project);
   await excludeSlotScaffolding(vars, project.projectJson);
   const defaultBranch = getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH;
   const [read, linked] = await Promise.all([
-    git(
-      { vars },
-      `git rev-parse HEAD && { git symbolic-ref --short -q HEAD || echo; } && git rev-parse 'HEAD^{tree}' && ` +
-        `echo "$(${WORK_TREE})" && echo "$(${INDEX_TREE})" && git status --porcelain=v1 -z --untracked-files=all`,
-      120_000,
-    ),
+    runLeadCheckoutProgram(vars, 'read', {
+      settles: Boolean(end),
+      ...(end === 'default' ? { target: `origin/${defaultBranch}` } : {}),
+    }),
     detectLinkedWorktree(vars),
   ]);
-  const [headSha = '', branch = '', headTree = '', workTree = '', indexTree = '', ...rest] =
-    read.split('\n');
-  if (![headTree, workTree, indexTree].every((tree) => /^[0-9a-f]{40,64}$/.test(tree)))
-    throw new Error(`Could not read the files of ${vars.slotId}`);
+  const { branch, status, hidden, ...trees } = read;
   const tracking = resolveSlotTrackingBranchFromProject(project.projectJson, vars, project, linked);
   const commits = await git(
     { vars },
@@ -128,17 +123,10 @@ export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
     vars,
     project,
     defaultBranch,
-    headSha,
-    headTree,
-    workTree,
-    indexTree,
     slotEpoch,
-    restaged: rest
-      .join('\n')
-      .split('\0')
-      .some((entry) => /^[MADRCT][MDT] /.test(entry)),
+    ...trees,
     ...(branch && !isSlotIdleBranch(branch, tracking, defaultBranch, linked) ? { branch } : {}),
-    files: changedPaths(rest.join('\n'), project),
+    files: changedPaths(status + hidden.map((file) => `?? ${file}\0`).join(''), project),
     commits: commits
       .split('\n')
       .filter(Boolean)
@@ -185,7 +173,10 @@ export async function verifyPublication(
 }
 
 /** Whether nothing in the checkout, staged or not, changed between two reads. */
-export function sameWork(a: LeadCheckout, b: LeadCheckout): boolean {
+export function sameWork(
+  a: Pick<LeadCheckout, 'headSha' | 'branch' | 'workTree' | 'indexTree'>,
+  b: Pick<LeadCheckout, 'headSha' | 'branch' | 'workTree' | 'indexTree'>,
+): boolean {
   return (
     a.headSha === b.headSha &&
     a.branch === b.branch &&
@@ -210,18 +201,19 @@ export async function onlyRecordedWork(
   if (!checkout.files.length) return true;
   if (!recorded.workTree) return false;
   if (![recorded.indexTree, checkout.headTree].includes(checkout.indexTree)) return false;
-  const changed = async (from: string) =>
+  const changed = async (from: string, filter = '') =>
     (
       await git(
         checkout,
-        `git diff --no-renames --name-only -z ${shellQuote(from)} ${shellQuote(checkout.workTree)}`,
+        `git diff --no-renames ${filter} --name-only -z ${shellQuote(from)} ${shellQuote(checkout.workTree)}`,
       )
     )
       .split('\0')
       .filter(Boolean);
   const [left, unrecorded] = await Promise.all([
     changed(checkout.headTree),
-    changed(recorded.workTree),
+    // Git killed halfway through a restore leaves files missing. Those hold no work to lose.
+    changed(recorded.workTree, '--diff-filter=d'),
   ]);
   return !left.some((file) => unrecorded.includes(file));
 }
@@ -240,7 +232,7 @@ export async function writeCheckoutDiff(
   );
 }
 
-/** Writes the staged version of the files, for those changed again after staging. */
+/** Writes what is staged, when neither the commit nor the files hold it. */
 export async function writeStagedDiff(checkout: LeadCheckout, target: string): Promise<void> {
   await git(
     checkout,
@@ -250,31 +242,21 @@ export async function writeStagedDiff(checkout: LeadCheckout, target: string): P
 }
 
 /**
- * Drops the uncommitted files, then leaves the run's branch for the default branch and names or
- * deletes the work left behind. Ignored files such as node_modules stay. Runs in one shell that
- * first checks the checkout is still the one that was read.
+ * Drops the recorded files, then leaves the run's branch for the default branch and names or
+ * deletes the work left behind. One command that first checks the checkout is still the one that
+ * was read. `token` names the fence that covers it.
  */
 export async function settleCheckout(
   checkout: LeadCheckout,
+  token: string,
   leave: { keepAs?: string; deleteBranch?: { name: string; headSha: string } } | undefined,
 ): Promise<void> {
-  const unchanged =
-    `[ "$(git rev-parse HEAD)" = ${shellQuote(checkout.headSha)} ] && ` +
-    `[ "$(${WORK_TREE})" = ${shellQuote(checkout.workTree)} ] && ` +
-    `[ "$(${INDEX_TREE})" = ${shellQuote(checkout.indexTree)} ]`;
-  const steps = [
-    `{ { ${unchanged}; } || { echo 'The checkout changed since it was read' >&2; exit 1; }; }`,
-    ...(checkout.files.length ? ['git reset -q --hard HEAD', 'git clean -fdq'] : []),
-  ];
-  if (leave) {
-    const { keepAs, deleteBranch } = leave;
-    if (keepAs) steps.push(`git branch -f ${shellQuote(keepAs)} ${shellQuote(checkout.headSha)}`);
-    steps.push(`git checkout -q --detach ${shellQuote(`origin/${checkout.defaultBranch}`)}`);
-    // Only the commit the close recorded: a repeat finds the branch gone, a moved branch stays.
-    if (deleteBranch)
-      steps.push(
-        `{ [ "$(git rev-parse -q --verify ${shellQuote(`refs/heads/${deleteBranch.name}`)})" != ${shellQuote(deleteBranch.headSha)} ] || git branch -q -D ${shellQuote(deleteBranch.name)}; }`,
-      );
-  }
-  await git(checkout, steps.join(' && '), 120_000);
+  const { headSha, headTree, workTree, indexTree, targetSha } = checkout;
+  await runLeadCheckoutProgram(checkout.vars, 'settle', {
+    token,
+    expect: { headSha, workTree, indexTree },
+    headTree,
+    dropFiles: checkout.files.length > 0,
+    ...(leave ? { leave: { ...leave, targetSha } } : {}),
+  });
 }

@@ -960,7 +960,9 @@ test('buildRefreshSlotRow carries the handoff reservation and epoch through a re
     current_run_id: 'prior-owner',
     slot_epoch: 4,
     handoff_run_id: 'incoming-run',
+    close_fence: { run_id: 'prior-owner', token: 'close-1' },
   });
+  assert.deepEqual(row.close_fence, { run_id: 'prior-owner', token: 'close-1' });
   assert.equal(row.handoff_run_id, 'incoming-run', 'reservation survives refresh');
   assert.equal(row.slot_epoch, 4, 'epoch survives refresh');
   assert.equal(row.current_run_id, 'prior-owner', 'ownership survives refresh');

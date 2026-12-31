@@ -79,6 +79,8 @@ export async function writeLeadDrivenFixture(paths: {
     runner,
   );
   await chmod(runner, 0o755);
+  // The proof never asks GitHub anything.
+  await writeFile(path.join(path.dirname(runner), 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const seed = path.join(fixture, 'seed');
   await mkdir(seed);
   git(seed, 'init', '-q', '-b', 'main');

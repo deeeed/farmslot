@@ -52,10 +52,12 @@ export interface RunCloseRecord {
   branchKept: boolean;
   /** Patch of the uncommitted files, relative to the run's task directory. */
   patchPath?: string;
-  /** The staged versions, when a staged file changed again before the close. */
+  /** What was staged, when neither the commit nor the files held it. */
   stagedPatchPath?: string;
   /** Final diff against the dispatch baseline, relative to the run's task directory. */
   finalDiffPath?: string;
+  /** Uncommitted files a discard deleted. Lists the first ones. */
+  discardedFiles?: { count: number; paths: string[] };
 }
 
 export interface LeadDrivenRunState {
@@ -81,6 +83,16 @@ export interface LeadDrivenRunState {
   reviews?: RunLeadReview[];
   /** Set before a close stops the worker. From then on only the close moves the run. */
   closeStartedAt?: string;
+  /** What was asked, and about which work. Recorded with `closeStartedAt`, for a retry. */
+  closeIntent?: {
+    prRef?: string;
+    unsavedWork?: RunUnsavedWorkChoice;
+    headSha: string;
+    branch?: string;
+    /** Git trees of the files and the index the choice was made about. */
+    workTree: string;
+    indexTree: string;
+  };
   /** Without `closedAt`, a close that stopped before it finished. */
   close?: Omit<RunCloseRecord, 'closedAt'> & {
     closedAt?: string;

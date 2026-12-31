@@ -331,3 +331,12 @@ test('a slot field read as missing and as null is the same value; real values st
   assert.equal(sameSlotField(undefined, 'run-a'), false);
   assert.equal(sameSlotField('run-a', 'run-b'), false);
 });
+
+test('a reset leaves a slot whose checkout a lead close still changes', async (t) => {
+  const close_fence = { run_id: 'closing', token: 'close-1', since: '2026-12-31T00:00:00Z' };
+  const slotId = await withStatusFixture(t, { slot: 'closing-probe', close_fence });
+  assert.equal(await resetSlotIf(slotId, () => true), false);
+  assert.deepEqual((await readSlotRow(slotId))?.close_fence, close_fence);
+  await updateSlotStatusIf(slotId, () => true, { close_fence: null });
+  assert.equal(await resetSlotIf(slotId, () => true), true);
+});
