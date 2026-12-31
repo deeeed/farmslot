@@ -5,11 +5,18 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import type { ProjectChildEvent, ProjectPlan } from '@farmslot/protocol';
 
 const home = fs.mkdtempSync(path.join(tmpdir(), 'project-operations-'));
 process.env.FARMSLOT_HOME = home;
+process.env.FARMSLOT_ROOT = home;
+process.env.FARMSLOT_TEST_STATUS_FILE = path.join(home, 'status.json');
+// The code of this checkout with state of its own.
+const checkout = fileURLToPath(new URL('../../../../', import.meta.url));
+for (const name of ['CLAUDE.md', 'scripts', 'services'])
+  fs.symlinkSync(path.join(checkout, name), path.join(home, name));
 process.env.FARMSLOT_GATEWAY_TOKEN = 'gateway-secret';
 const cli = path.join(home, 'cli.sh');
 process.env.FARMSLOT_CLI = cli;
@@ -85,7 +92,7 @@ test('a plan streams its steps, and an apply holds its projects until it ends', 
     /another import is running/,
   );
   await until(() => events.some(({ steps }) => steps.length === 1), 'the first step');
-  assert.equal(manager.find(id(1))?.state, 'planning');
+  assert.equal(events.find(({ steps }) => steps.length === 1)?.state, 'planning');
   await until(() => manager.find(id(1))?.state === 'planned', 'the plan');
   const env = fs.readFileSync(path.join(home, 'stream', id(1), 'env'), 'utf-8');
   assert.doesNotMatch(env, /gateway-secret/, 'pack code gets no gateway credential');
@@ -159,7 +166,7 @@ test('a process group that took the id of an ended child is left alone', async (
 });
 
 test('a group whose first process ended keeps its operation active and is never stopped', async (t) => {
-  const leader = spawn('bash', ['-c', 'sleep 1.2 & sleep 0.1'], {
+  const leader = spawn('bash', ['-c', 'sleep 3 & sleep 0.1'], {
     detached: true,
     stdio: 'ignore',
   });
