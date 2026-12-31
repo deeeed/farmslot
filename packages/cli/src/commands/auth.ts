@@ -21,7 +21,7 @@ import {
   type StagedPersonExchange,
   verifyAndSavePersonExchange,
 } from '../gateway-auth.js';
-import { deviceKeysPath, saveDeviceKeys } from '../gateway-device-key.js';
+import { deviceKeysPath, removeDeviceKey } from '../gateway-device-key.js';
 import {
   type GatewayProfilesFile,
   loadProfiles,
@@ -310,6 +310,8 @@ export function registerAuthCommands(program: Command): void {
       const { name } = requireProfile(profiles, profileArg, output);
       const profile = profiles.gateways[name];
       const hadSecret = Boolean(profile.secret || profile.personSession);
+      const sessionId = profile.personSession?.session.id;
+      let revoked = true;
       if (profile.personSession) {
         if (!opts.yes) {
           if (!process.stdin.isTTY || output.json)
@@ -325,7 +327,7 @@ export function registerAuthCommands(program: Command): void {
         }
         const client = personSessionClient(profile, profiles);
         try {
-          await client.signOut();
+          revoked = await client.signOut();
         } finally {
           await client.dispose();
         }
@@ -333,9 +335,13 @@ export function registerAuthCommands(program: Command): void {
       delete profile.secret;
       delete profile.authMode;
       saveProfiles(profiles);
-      saveDeviceKeys(profiles, deviceKeysPath(profilesPath()));
-      if (output.json) output.writeJson({ profile: name, loggedOut: hadSecret });
+      removeDeviceKey(sessionId, deviceKeysPath(profilesPath()));
+      if (output.json) output.writeJson({ profile: name, loggedOut: hadSecret, revoked });
       else {
+        if (!revoked)
+          output.write(
+            `${name}: the gateway did not confirm this sign-out. Revoke the device under Signed-in devices.\n`,
+          );
         output.write(
           hadSecret
             ? `${green('[OK]')} ${name}: credential removed\n`

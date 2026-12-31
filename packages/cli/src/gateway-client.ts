@@ -23,6 +23,7 @@ import {
   presentCredential,
   type SocketCredential,
   socketCredentialFields,
+  withStoredBinding,
 } from './gateway-credential.js';
 import {
   connectionFailed,
@@ -145,7 +146,7 @@ export class GatewayClient {
           return keys;
         },
         storage: {
-          load: async () => credential.personSession ?? null,
+          load: async () => withStoredBinding(credential.personSession, credential.deviceSigner),
           save: async (value) => {
             await credential.persistPersonSession?.(value);
             if (value) credential.personSession = value;
@@ -205,17 +206,17 @@ export class GatewayClient {
    * per-invocation sockets via call().
    */
   connect(signal?: AbortSignal): Promise<GatewayConnection> {
-    return this.untilReconnected(() => this.openConnection(signal), signal);
+    return this.untilReconnected(() => this.openAuthenticated(signal), signal);
   }
 
-  private async openConnection(signal?: AbortSignal): Promise<GatewayConnection> {
+  private async openAuthenticated(signal?: AbortSignal): Promise<GatewayConnection> {
     signal?.throwIfAborted();
     return presentCredential(await this.currentCredentials(true), (credential) =>
-      this.openSocket(credential, signal),
+      this.openConnection(credential, signal),
     );
   }
 
-  private async openSocket(
+  private async openConnection(
     credential: SocketCredential | null,
     signal?: AbortSignal,
   ): Promise<GatewayConnection> {

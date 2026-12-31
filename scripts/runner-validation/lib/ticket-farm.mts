@@ -2,6 +2,7 @@
 // credential, and the raw HTTP and WebSocket calls of key-bound sign-in (ADR-087).
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -49,6 +50,8 @@ interface Issued {
 /** One gateway home. `start` runs a gateway on it, on the same port every time. */
 export class TicketFarm {
   child: ChildProcess | undefined;
+  /** Which of the gateway's listeners the next calls use. */
+  address = '127.0.0.1';
   private starts = 0;
 
   private constructor(
@@ -88,14 +91,15 @@ export class TicketFarm {
   }
 
   get http(): string {
-    return `http://127.0.0.1:${this.port}`;
+    return `http://${this.address}:${this.port}`;
   }
 
   get ws(): string {
-    return `ws://127.0.0.1:${this.port}/ws`;
+    return `ws://${this.address}:${this.port}/ws`;
   }
 
-  async start(mode?: 'off' | 'optional' | 'required'): Promise<void> {
+  /** `listen` names one remote interface; the gateway then also listens on 127.0.0.1. */
+  async start(mode?: 'off' | 'optional' | 'required', listen = '127.0.0.1'): Promise<void> {
     const log = openSync(
       path.join(this.host.evidence, `${this.name}-${++this.starts}.log`),
       'w',
@@ -119,7 +123,7 @@ export class TicketFarm {
           FARMSLOT_DISPATCH_QUEUE_FILE: path.join(dir, 'queue.json'),
           FARMSLOT_DISABLE_ORCHESTRATION: '1',
           FARMSLOT_DISPATCH_PRESSURE_ADMISSION: 'off',
-          GATEWAY_HOST: '127.0.0.1',
+          GATEWAY_HOST: listen,
           GATEWAY_PORT: String(this.port),
           ...(mode ? { FARMSLOT_GATEWAY_DPOP: mode } : {}),
         },
@@ -145,6 +149,24 @@ export class TicketFarm {
   async restart(mode?: 'off' | 'optional' | 'required'): Promise<void> {
     await stopProcess(this.child);
     await this.start(mode);
+  }
+
+  /** `farmslot login` in a process of its own; its exit code. */
+  async login(home: string, profile: string): Promise<number | null> {
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', 'src/entry.ts', 'login', profile, '--token', this.issued.person],
+      {
+        cwd: path.join(this.host.root, 'packages/cli'),
+        detached: true,
+        stdio: 'ignore',
+        env: { ...baseEnv, FARMSLOT_HOME: home, TSX_TSCONFIG_PATH: 'tsconfig.json' },
+      },
+    );
+    this.host.children.push(child);
+    this.host.reaper.group(child.pid);
+    const [code] = (await once(child, 'exit')) as [number | null];
+    return code;
   }
 
   /** One frame on a socket of its own, or on `socket`. */

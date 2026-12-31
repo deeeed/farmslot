@@ -130,6 +130,8 @@ test('a proof fits only the request it names; TLS may end before the gateway', (
     [{ htu: 'https://other.example/ws' }, {}, /another host/],
     [{ htu: 'https://farm.example:8443/ws' }, {}, /another host/],
     [{}, { host: undefined }, /another host/],
+    [{}, { host: 'user@farm.example' }, /another host/],
+    [{}, { host: 'farm.example/other' }, /another host/],
   ];
   for (const [claims, target, message] of cases)
     assert.throws(() => check(claims, target), refused(message), JSON.stringify(claims));

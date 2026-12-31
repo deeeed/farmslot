@@ -19,6 +19,20 @@ export interface GatewayCredential {
   forgetLegacyPerson?: () => Promise<void>;
 }
 
+/**
+ * A stored key means the session is bound. An older CLI drops `keyBound` when it rewrites
+ * gateways.json, and the token must not be offered because of that.
+ */
+export function withStoredBinding(
+  auth: PersonSessionAuth | undefined,
+  deviceSigner: GatewayCredential['deviceSigner'],
+): PersonSessionAuth | null {
+  if (!auth) return null;
+  return !auth.session.keyBound && deviceSigner?.(auth.session)
+    ? { ...auth, session: { ...auth.session, keyBound: true } }
+    : auth;
+}
+
 /** The credential fields of one `auth.connect` frame. */
 export interface SocketCredential {
   token?: string;

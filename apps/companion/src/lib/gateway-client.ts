@@ -230,12 +230,15 @@ export class GatewayClient {
 
   private async acceptAccess(token: string): Promise<GatewayAuthConnectResult> {
     if (!this.personSession) throw new PersonSessionEndedError();
-    const result = await this.personSession.connect(token, (credential) =>
-      this.requestRaw<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+    const socket = this.ws;
+    const result = await this.personSession.connect(token, async (credential) => {
+      // Getting a ticket takes time; it must not reach a socket opened meanwhile.
+      if (socket !== this.ws) throw new Error('Gateway connection changed during sign-in.');
+      return this.requestRaw<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
         clientKind: 'companion',
         ...credential,
-      }),
-    );
+      });
+    });
     this.lastAuthentication = result;
     this.auth.token = token;
     this.principal = result.principal ?? null;

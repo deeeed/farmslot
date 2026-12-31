@@ -293,12 +293,15 @@ export class GatewayClient {
           if (targetUrl !== boundUrl || storage !== this.personStorage) {
             throw new Error('Gateway endpoint changed during sign-in.');
           }
-          const result = await person.connect(grant.accessToken, (credential) =>
-            this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+          const result = await person.connect(grant.accessToken, async (credential) => {
+            // Getting a ticket takes time; it must not reach a socket opened meanwhile.
+            if (socket !== this.ws || targetUrl !== this.url || storage !== this.personStorage)
+              throw new Error('Gateway connection changed during sign-in.');
+            return this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
               clientKind: 'ui',
               ...credential,
-            }),
-          );
+            });
+          });
           if (!socket || socket !== this.ws || storage !== this.personStorage || this.disposed)
             throw new Error('Gateway connection changed during sign-in.');
           if (

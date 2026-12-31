@@ -34,14 +34,19 @@ export async function authenticateSocket(
   const clientIp = resolveRequestIp(req, runtime.store.env);
   if (params.ticket !== undefined || params.dpop !== undefined)
     return redeemTicket(runtime, params, req.headers.host, clientIp);
-  const result = await authenticateGatewayClient({ runtime, connectParams: params, clientIp });
-  const reference = result.authentication;
-  if (reference?.kind === 'person-session')
-    await assertBearerSession(
-      runtime.dpop,
-      runtime.store.snapshot().personSessions.find(({ id }) => id === reference.sessionId),
-    );
-  return result;
+  return authenticateGatewayClient({
+    runtime,
+    connectParams: params,
+    clientIp,
+    admit: async (reference) => {
+      if (reference?.kind !== 'person-session') return;
+      const { personSessions } = runtime.store.snapshot();
+      await assertBearerSession(
+        runtime.dpop,
+        personSessions.find(({ id }) => id === reference.sessionId),
+      );
+    },
+  });
 }
 
 /** Synchronous from the ticket's lookup to its deletion, so two sockets cannot both win. */

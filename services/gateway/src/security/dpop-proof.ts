@@ -150,7 +150,13 @@ export function assertDpopTarget(proof: DpopProof, target: DpopTarget): void {
   if (url.pathname !== target.path) throw invalidProof('it is for another address');
   // Parsed under the proof's scheme, so both sides drop the same default port.
   const received = `${url.protocol}//${target.host ?? ''}`;
-  if (!target.host || !URL.canParse(received) || new URL(received).host !== url.host)
+  // Only a host and port: a URL parser would also drop user information or a path.
+  if (
+    !target.host ||
+    /[^A-Za-z0-9.:[\]_-]/u.test(target.host) ||
+    !URL.canParse(received) ||
+    new URL(received).host !== url.host
+  )
     throw invalidProof('it is for another host');
 }
 

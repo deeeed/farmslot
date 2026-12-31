@@ -118,7 +118,7 @@ function sendUnauthenticatedPairingExchange(
       reject(Object.assign(error, { codeSent }));
     };
 
-    const request = (id: string, method: string, params: unknown) =>
+    const request = (method: string, params: unknown, id: string) =>
       new Promise<unknown>((resolve, reject) => {
         waiting = {
           id,
@@ -177,7 +177,7 @@ function sendUnauthenticatedPairingExchange(
   });
 }
 
-type PairingRequest = (id: string, method: string, params: unknown) => Promise<unknown>;
+type PairingRequest = (method: string, params: unknown, id: string) => Promise<unknown>;
 
 /** Spends the code for a credential or a device session, then signs in with it to verify. */
 async function redeemPairingCode(
@@ -187,18 +187,21 @@ async function redeemPairingCode(
 ): Promise<GatewayPairingExchange> {
   let exchanged: PairingExchangeResult | undefined;
   try {
-    exchanged = (await request('pairing-exchange', Methods.PAIRING_EXCHANGE, {
-      code,
-    })) as PairingExchangeResult;
+    exchanged = (await request(
+      Methods.PAIRING_EXCHANGE,
+      { code },
+      'pairing-exchange',
+    )) as PairingExchangeResult;
   } catch (error) {
     // This code signs a person in, so it buys a device session instead of a credential.
     if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
   }
   const verify = (credential: object) =>
-    request('pairing-verification', Methods.AUTH_CONNECT, {
-      clientKind: 'companion',
-      ...credential,
-    });
+    request(
+      Methods.AUTH_CONNECT,
+      { clientKind: 'companion', ...credential },
+      'pairing-verification',
+    );
   if (exchanged) {
     const verification = verifiedSignIn(await verify({ token: exchanged.profile.secret }));
     if (verification.principal?.subjectKind === 'person') throw unsupportedSignIn();
@@ -206,12 +209,11 @@ async function redeemPairingCode(
   }
   const keys = await signInDeviceKeys(url);
   const exchange = (proof: { dpop?: string }) =>
-    request('person-session-exchange', Methods.AUTH_SESSION_EXCHANGE, {
-      code,
-      deviceName: 'Mobile Companion',
-      deviceKind: 'companion',
-      ...proof,
-    });
+    request(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { code, deviceName: 'Mobile Companion', deviceKind: 'companion', ...proof },
+      'person-session-exchange',
+    );
   const grant = parsePersonSessionGrant(await (keys ? keys.exchange(exchange) : exchange({})));
   if (!grant) throw new Error('Gateway returned an invalid person session.');
   const { session, refreshToken, accessToken } = grant;

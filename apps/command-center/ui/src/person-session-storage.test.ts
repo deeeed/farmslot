@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { installFakeGateway } from './testing/fake-gateway.js';
+import { type DesktopConnection, initializeDesktopConnection } from './desktop-connection.js';
 import { resolveGatewayWebSocketUrls } from './gateway-url.js';
 import {
   CommandCenterPersonSessionStorage,
@@ -60,4 +61,32 @@ test('an existing bearer/password selection is not replaced by an older person l
   const previous = ['ws://localhost:5175/ws'];
   await new CommandCenterPersonSessionStorage(previous).save(auth);
   assert.deepEqual(retainedImplicitPersonGatewayUrls(current, previous, true), current);
+});
+
+test('Desktop 0.2.5 dropping keyBound does not unbind the session', async (t) => {
+  installFakeGateway(t);
+  const url = 'ws://localhost:7801/ws';
+  let stored: DesktopConnection = { url, personSession: auth };
+  window.farmslotDesktop = {
+    loadConnection: async () => stored,
+    // Desktop 0.2.5 keeps only the fields that its own parser knows.
+    saveConnection: async ({ personSession, ...rest }) => {
+      assert(personSession);
+      const { keyBound: _dropped, ...session } = personSession.session;
+      stored = { ...rest, personSession: { ...personSession, session } };
+    },
+    onResume: () => () => {},
+  };
+  await initializeDesktopConnection();
+  assert.equal(
+    (await new CommandCenterPersonSessionStorage([url]).load())?.session.keyBound,
+    undefined,
+  );
+  await new CommandCenterPersonSessionStorage([url]).save({
+    ...auth,
+    session: { ...auth.session, keyBound: true },
+  });
+  await initializeDesktopConnection();
+  assert.equal(stored.personSession?.session.keyBound, undefined);
+  assert.equal((await new CommandCenterPersonSessionStorage([url]).load())?.session.keyBound, true);
 });

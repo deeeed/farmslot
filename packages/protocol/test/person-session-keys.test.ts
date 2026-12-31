@@ -53,7 +53,11 @@ const discovery: Reply = {
 };
 
 /** A real HTTP server with scripted answers, and a client that holds a bound session with it. */
-async function fixture(t: TestContext, answer: (req: IncomingMessage) => Reply, signs = true) {
+async function fixture(
+  t: TestContext,
+  answer: (req: IncomingMessage) => Reply,
+  { signs = true, bindOrFail = false } = {},
+) {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     req.resume();
@@ -73,6 +77,7 @@ async function fixture(t: TestContext, answer: (req: IncomingMessage) => Reply, 
     url: `ws://127.0.0.1:${address.port}/ws`,
     clientKind: 'ui',
     signer: dpopSigner(await webCryptoDpopKey(pair)),
+    bindOrFail,
   });
   const { session, refreshToken } = boundGrant();
   let saved: PersonSessionAuth | null = { session, refreshToken };
@@ -90,7 +95,10 @@ async function fixture(t: TestContext, answer: (req: IncomingMessage) => Reply, 
       return boundGrant();
     },
   });
-  return { client, seen, requests, saved: () => saved };
+  const store = (value: PersonSessionAuth) => {
+    saved = value;
+  };
+  return { client, seen, requests, saved: () => saved, store };
 }
 
 const withTicket = (ticket: string): Reply => ({
@@ -99,7 +107,9 @@ const withTicket = (ticket: string): Reply => ({
 
 test('a bound session never shows its token where it cannot use its key', async (t) => {
   const never = async () => assert.fail('nothing may be sent');
-  const noSigner = await fixture(t, () => assert.fail('no request without a signer'), false);
+  const noSigner = await fixture(t, () => assert.fail('no request without a signer'), {
+    signs: false,
+  });
   await assert.rejects(noSigner.client.accessToken(), PersonSessionKeyError);
   await assert.rejects(noSigner.client.connect(ACCESS, never), PersonSessionKeyError);
 
@@ -111,7 +121,7 @@ test('a bound session never shows its token where it cannot use its key', async 
 
   assert.deepEqual([...noSigner.requests, ...otherApp.requests], []);
   assert(noSigner.saved(), 'the session is kept for when its key works again');
-  await noSigner.client.signOut();
+  assert.equal(await noSigner.client.signOut(), false, 'the gateway did not confirm it');
   assert.equal(noSigner.saved(), null, 'signing out still forgets it');
 });
 
@@ -146,4 +156,50 @@ test('a key the gateway does not know for this session ends it here', async (t) 
   );
   await assert.rejects(client.accessToken(), PersonSessionEndedError);
   assert.equal(saved(), null);
+});
+
+test('a gateway answer cannot take the key off a bound session', async (t) => {
+  const { session, ...grant } = boundGrant();
+  for (const keyBound of [false, undefined]) {
+    const { client, saved } = await fixture(t, (req) =>
+      req.url === '/api/auth/dpop'
+        ? discovery
+        : {
+            body: {
+              version: 1,
+              ticket: 'fst_1',
+              ticketExpiresInMs: 30_000,
+              nonce: 'nonce-2',
+              grant: { ...grant, session: { ...session, keyBound } },
+            },
+          },
+    );
+    await assert.rejects(client.accessToken(), /invalid device sign-in/);
+    assert.equal(saved()?.session.keyBound, true);
+  }
+});
+
+test('a passing HTTP failure neither drops a bound session nor starts an unbound one', async (t) => {
+  const params = { deviceName: 'CLI', deviceKind: 'cli', credential: 'fs_x' } as const;
+  for (const status of [429, 503]) {
+    const down = () => ({ status, body: { message: 'Try later.' } });
+    const bound = await fixture(t, down, { bindOrFail: true });
+    await assert.rejects(bound.client.signOut(), /Try later/);
+    assert(bound.saved(), 'the login is kept for another try');
+    await assert.rejects(bound.client.exchange(params), /Try later/);
+    assert.deepEqual(bound.requests, [], 'nothing was sent over the WebSocket');
+    const later = await fixture(t, down);
+    await later.client.exchange(params);
+    assert.deepEqual(later.requests, ['auth.session.exchange'], 'its next refresh binds it');
+  }
+});
+
+test('a session that another tab bound is not refreshed by its token', async (t) => {
+  const { client, store, requests } = await fixture(t, () => ({ body: '<!doctype html>' }));
+  const { session, refreshToken } = boundGrant();
+  store({ session: { ...session, keyBound: false }, refreshToken });
+  await client.restore();
+  store({ session, refreshToken });
+  await assert.rejects(client.accessToken(true), PersonSessionKeyError);
+  assert.deepEqual(requests, []);
 });

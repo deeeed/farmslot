@@ -228,7 +228,7 @@ export class PersonSessionClient {
     const task = (async () => {
       let grant: unknown;
       try {
-        const { session } = expected;
+        const session = await this.latestBinding(expected);
         const keys = await this.keys(session);
         grant = await keys?.refresh(refreshToken, session.keyBound === true);
         // Never for a bound session: hiding the key routes must not make it show its token.
@@ -259,6 +259,13 @@ export class PersonSessionClient {
     const session = this.saved?.session;
     const keys = session?.keyBound ? await this.keys(session) : null;
     return connectPersonSession(session, keys, accessToken, send);
+  }
+
+  /** Another tab or process may have bound this session since it was loaded here. */
+  private async latestBinding(held: PersonSessionAuth): Promise<PersonDeviceSession> {
+    if (held.session.keyBound) return held.session;
+    const stored = parsePersonSessionAuth(await this.options.storage.load());
+    return stored && samePersonSessionAuthority(stored, held) ? stored.session : held.session;
   }
 
   private async keys(session: PersonDeviceSession | null): Promise<PersonSessionKeys | null> {
@@ -292,19 +299,26 @@ export class PersonSessionClient {
     if (this.saved?.session.id === sessionId) await this.clear(generation);
   }
 
-  /** The caller confirms first. A transport failure preserves the saved login for retry. */
-  async signOut(): Promise<void> {
+  /**
+   * The caller confirms first. A transport failure preserves the saved login for retry. False when
+   * the login was only forgotten here, and the gateway may still list the session.
+   */
+  async signOut(): Promise<boolean> {
     await this.restore();
     this.clearTimer();
-    if (!this.saved) return;
+    if (!this.saved) return true;
     try {
       await this.revoke(this.saved.session.id);
     } catch (error) {
-      // Without its key the session can never be used or revoked from here again.
-      if (error instanceof PersonSessionKeyError) await this.clear(this.generation);
-      else if (!(error instanceof PersonSessionEndedError)) throw error;
+      if (error instanceof PersonSessionKeyError) {
+        // Without its key the session can never be used or revoked from here again.
+        await this.clear(this.generation);
+        return false;
+      }
       // A rejected refresh already cleared this confirmed expired/revoked session.
+      if (!(error instanceof PersonSessionEndedError)) throw error;
     }
+    return true;
   }
 
   /** Command Center and Companion keep idle sockets authenticated; CLI does not start a loop. */
@@ -362,6 +376,7 @@ export class PersonSessionClient {
       throw new Error('The gateway returned an invalid or expired device sign-in. Try again.');
     if (expected && !samePersonSessionAuthority(grant, expected))
       throw new Error('The gateway refresh changed the selected device sign-in. Sign in again.');
+    if (expected?.session.keyBound && !grant.session.keyBound) throw new PersonSessionKeyError();
     const saved = { session: grant.session, refreshToken: grant.refreshToken };
     const previousSaved = this.saved;
     const previousGrant = this.grant;

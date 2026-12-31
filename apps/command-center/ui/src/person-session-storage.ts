@@ -12,6 +12,12 @@ import {
   saveDesktopCredentials,
 } from './desktop-connection.js';
 
+/**
+ * The session Desktop holds that is bound to this device's key. Desktop 0.2.5 stores sessions with
+ * its own older parser, which drops `keyBound`; without it the token would be offered again.
+ */
+const DESKTOP_BOUND_SESSION_KEY = 'farmslot.desktop.key-bound-session';
+
 function personSessionStorageKey(urls: string[]): string {
   return `farmslot.gateway.person-session:${JSON.stringify([...new Set(urls)].sort())}`;
 }
@@ -78,6 +84,8 @@ export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
     if (value === null) return null;
     const auth = parsePersonSessionAuth(value);
     if (!auth) throw new Error('The saved device sign-in is invalid. Sign in again.');
+    if (this.desktop && localStorage.getItem(DESKTOP_BOUND_SESSION_KEY) === auth.session.id)
+      auth.session.keyBound = true;
     return auth;
   }
 
@@ -149,8 +157,11 @@ export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
         ? current
         : value;
     const serialized = JSON.stringify(latest);
-    if (this.desktop) await saveDesktopCredentials({ personSession: latest });
-    else localStorage.setItem(this.key, serialized);
+    if (this.desktop) {
+      if (latest?.session.keyBound)
+        localStorage.setItem(DESKTOP_BOUND_SESSION_KEY, latest.session.id);
+      await saveDesktopCredentials({ personSession: latest });
+    } else localStorage.setItem(this.key, serialized);
     this.expected = serialized;
   }
 }

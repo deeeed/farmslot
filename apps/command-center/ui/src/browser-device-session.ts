@@ -84,11 +84,7 @@ function revokeGrant(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
+      ws.close();
       fn();
     };
     const fail = (message: string) => settle(() => reject(new Error(message)));

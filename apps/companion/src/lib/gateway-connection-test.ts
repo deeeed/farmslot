@@ -49,6 +49,14 @@ export async function signOutGatewayDevice(
   await runGatewayConnection(url, auth, timeouts, 'sign-out');
 }
 
+/** The gateway's refusal as an error that keeps its code. */
+function refusal(value: unknown, fallback: string): Error {
+  const body = isRecord(value) ? value : {};
+  return Object.assign(new Error(typeof body.message === 'string' ? body.message : fallback), {
+    code: body.code,
+  });
+}
+
 function runGatewayConnection(
   url: string,
   auth: GatewayAuthCredentials,
@@ -211,30 +219,14 @@ function runGatewayConnection(
       if (sessionRequest) {
         sessionRequests.delete(response.id);
         if (response.ok) sessionRequest.resolve(response.payload);
-        else {
-          const error = isRecord(response.error) ? response.error : {};
-          sessionRequest.reject(
-            Object.assign(
-              new Error(
-                typeof error.message === 'string' ? error.message : 'Gateway sign-in failed.',
-              ),
-              { code: error.code },
-            ),
-          );
-        }
+        else sessionRequest.reject(refusal(response.error, 'Gateway sign-in failed.'));
         return;
       }
       if (response.id !== 'connection-test-auth' && response.id !== 'connection-test-ping') {
         return;
       }
       if (!response.ok) {
-        const body = isRecord(response.error) ? response.error : {};
-        const error = Object.assign(
-          new Error(
-            typeof body.message === 'string' ? body.message : 'Gateway connection test failed',
-          ),
-          { code: body.code },
-        );
+        const error = refusal(response.error, 'Gateway connection test failed');
         if (response.id === 'connection-test-auth') authentication?.reject(error);
         else finishWithError(error);
         return;

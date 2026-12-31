@@ -34,6 +34,11 @@ export interface GatewayPersonKeysOptions {
   clientKind: 'ui' | 'companion';
   signer: DpopSigner;
   fetch?: typeof fetch;
+  /**
+   * Refuses a sign-in while the gateway's HTTP side fails, instead of starting an unbound session.
+   * For a client that would not bind that session later.
+   */
+  bindOrFail?: boolean;
 }
 
 interface HeldTicket {
@@ -78,7 +83,7 @@ export class GatewayPersonKeys implements PersonSessionKeys {
 
   /** Starts a session bound to this key, or an unbound one where the gateway takes no proof. */
   async exchange<T>(send: (proof: { dpop?: string }) => Promise<T>): Promise<T> {
-    if (!(await this.supported(false))) return send({});
+    if (!(await this.supported(this.options.bindOrFail === true))) return send({});
     const dpop = () => this.socketProof(Methods.AUTH_SESSION_EXCHANGE);
     try {
       return await send({ dpop: await dpop() });
@@ -106,7 +111,14 @@ export class GatewayPersonKeys implements PersonSessionKeys {
     }
     const grant = isRecord(body) ? body.grant : undefined;
     const ticket = parseGatewayWsTicket(body);
-    if (!isRecord(grant) || typeof grant.accessToken !== 'string' || !ticket)
+    const session = isRecord(grant) ? grant.session : undefined;
+    if (
+      !isRecord(grant) ||
+      typeof grant.accessToken !== 'string' ||
+      !isRecord(session) ||
+      session.keyBound !== true ||
+      !ticket
+    )
       throw new Error('The gateway returned an invalid device sign-in. Try again.');
     this.hold(grant.accessToken, ticket);
     return grant;
@@ -173,21 +185,23 @@ export class GatewayPersonKeys implements PersonSessionKeys {
   }
 
   /**
-   * Whether the gateway takes key-bound sign-ins, with a usable nonce as a side effect. Without a
-   * bound session a gateway whose HTTP side does not answer is treated like an older one.
+   * Whether the gateway takes key-bound sign-ins, with a usable nonce as a side effect. A failure
+   * that may pass (no answer, 408, 429, 5xx) throws when `strict`; otherwise the gateway is treated
+   * like an older one, because a browser cannot tell the two apart across origins.
    */
-  private async supported(bound: boolean): Promise<boolean> {
+  private async supported(strict: boolean): Promise<boolean> {
     if (this.nonce && Date.now() < this.nonce.expiresAt) return true;
     this.nonce = null;
     let reply: GatewayReply;
     try {
       reply = await this.request(DPOP_DISCOVERY_PATH, { method: 'GET' });
     } catch (error) {
-      if (bound) throw error;
+      if (strict) throw error;
       // Nothing was sent yet, and today's WebSocket sign-in does not need this route.
       return false;
     }
-    if (reply.response.status >= 500 && bound) throw refusal(reply);
+    const { status } = reply.response;
+    if (strict && (status >= 500 || status === 408 || status === 429)) throw refusal(reply);
     const discovery = reply.response.ok ? parseGatewayDpopDiscovery(reply.body) : null;
     if (!discovery) return false;
     this.nonceLifetime = discovery.nonceExpiresInMs;

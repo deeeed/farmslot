@@ -25,7 +25,7 @@ import {
   type ReadinessReport,
 } from '@farmslot/slot-config';
 
-import { probeGatewayAuth } from '../gateway-auth.js';
+import { deviceKeyRoutesReachable, probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
 import {
   DEFAULT_GATEWAY_PORT,
@@ -708,12 +708,18 @@ async function gatewaySection(): Promise<DoctorSection> {
       const probe = await probeGatewayAuth(profile.url, storedProfileCredential(name, profile));
       const label = profiles.active === name ? `${name} (active)` : name;
       switch (probe.state) {
-        case 'authenticated':
+        case 'authenticated': {
+          const detail = `authenticated (${probe.authMode}) ${profile.url}`;
+          if (!probe.wsTickets || (await deviceKeyRoutesReachable(profile.url)))
+            return { name: label, ok: true, detail };
           return {
             name: label,
             ok: true,
-            detail: `authenticated (${probe.authMode}) ${profile.url}`,
+            warn: true,
+            detail: `${detail}, but its /api/auth routes do not answer`,
+            hint: 'forward /api/auth/* with /ws in the proxy before setting FARMSLOT_GATEWAY_DPOP=required',
           };
+        }
         case 'no-auth':
           return { name: label, ok: true, detail: `reachable, no auth required ${profile.url}` };
         case 'inactive':

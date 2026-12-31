@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +37,7 @@ import { GatewayClient } from '../../../packages/cli/src/gateway-client.js';
 import {
   type GatewayProfile,
   loadProfiles,
+  saveProfiles,
   storedProfileCredential,
 } from '../../../packages/cli/src/gateway-profiles.js';
 import { serviceBuildState } from '../../../packages/cli/src/prod-runtime.js';
@@ -93,7 +94,12 @@ try {
     TicketFarm.create(host, 'optional'),
     TicketFarm.create(host, 'required'),
   ]);
-  await Promise.all([farm.start(), strict.start('required')]);
+  // #3457 opens 127.0.0.1 beside a remote bind, so this gateway has two listeners.
+  const remote = Object.values(networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
+    .find(({ family, internal }) => family === 'IPv4' && !internal)?.address;
+  assert(remote, 'this proof needs one network address beside 127.0.0.1');
+  await Promise.all([farm.start(), strict.start('required', remote)]);
   const signer = await newSigner();
   const thief = await newSigner();
   let grant: PersonSessionGrant;
@@ -120,6 +126,7 @@ try {
     });
     assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /\bDPoP\b/);
     assert.equal(preflight.headers.get('access-control-max-age'), '600');
+    assert.equal(preflight.headers.get('access-control-expose-headers'), 'Retry-After');
   });
 
   await prove('an unbound session works as before, and its first refresh binds it', async () => {
@@ -303,12 +310,39 @@ try {
       }),
     );
     const connection = await client.connect();
-    await connection.call('gateway.ping', {});
+    // The TUI's renewal: a new grant, then a new ticket on the socket that is open.
+    await client.currentCredentials(true);
+    await connection.call('auth.session.list', {});
     connection.close();
     await rm(file);
     const lost = loadProfiles().gateways.proof!;
     const probe = await probeGatewayAuth(farm.ws, storedProfileCredential('proof', lost));
     assert.deepEqual([probe.state, probe.errorCode], ['inactive', 'AUTH_DPOP_UNAVAILABLE']);
+  });
+
+  await prove('logins of two CLI processes keep the key of every saved session', async () => {
+    const home = path.join(fixture, 'cli-race');
+    await mkdir(home);
+    process.env.FARMSLOT_HOME = home;
+    const profiles = loadProfiles();
+    for (const name of ['one', 'two']) profiles.gateways[name] = { url: farm.ws };
+    saveProfiles(profiles);
+    const codes = await Promise.all(['one', 'two'].map((name) => farm.login(home, name)));
+    assert(codes.includes(0), 'at least one login is saved');
+    const { gateways } = loadProfiles();
+    const { keys } = JSON.parse(readFileSync(path.join(home, 'gateway-keys.json'), 'utf8')) as {
+      keys: Record<string, { d: string }>;
+    };
+    const held = Object.values(gateways).flatMap(({ personSession }) => personSession ?? []);
+    assert.equal(held.length, codes.filter((code) => code === 0).length);
+    assert.deepEqual(Object.keys(keys).sort(), held.map(({ session }) => session.id).sort());
+    for (const { d } of Object.values(keys)) secrets.add(d);
+    for (const { refreshToken } of held) secrets.add(refreshToken);
+    // An older CLI drops keyBound when it rewrites gateways.json; the key still marks the session.
+    const [name, profile] = Object.entries(gateways).find(([, value]) => value.personSession)!;
+    delete profile.personSession!.session.keyBound;
+    const probe = await probeGatewayAuth(farm.ws, storedProfileCredential(name, profile));
+    assert.equal(probe.state, 'authenticated');
   });
 
   await prove('required mode refuses people without a key and nobody else', async () => {
@@ -334,6 +368,15 @@ try {
       .map(({ labels, value }) => `${labels.client_kind} ${labels.auth_method} ${value}`)
       .sort();
     assert.deepEqual(connects, ['node node 1', 'ui service 2', 'ui ticket 1']);
+  });
+
+  await prove('a ticket from one listener opens a socket on another', async () => {
+    strict.address = remote;
+    const dpop = await strict.proof(signer, { rpc: 'auth.session.exchange' });
+    const bound = await strict.exchange({ dpop });
+    const { ticket } = await strict.ticket(signer, bound.accessToken);
+    strict.address = '127.0.0.1';
+    await strict.connect({ ticket, dpop: await strict.socketProof(signer, ticket) });
   });
 
   await prove('turning it off brings back the old routes but not bearer use of a key', async () => {

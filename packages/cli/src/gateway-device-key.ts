@@ -11,12 +11,7 @@ import {
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import {
-  type GatewayProfilesFile,
-  readPrivateFile,
-  withCredentialLock,
-  writePrivateFile,
-} from '@farmslot/credential-store';
+import { readPrivateFile, withCredentialLock, writePrivateFile } from '@farmslot/credential-store';
 import { isRecord } from '@farmslot/protocol';
 import { type DpopSigner, dpopSigner } from '@farmslot/protocol/dpop';
 
@@ -75,23 +70,30 @@ export function storedDeviceSigner(sessionId: string, path: string): DpopSigner 
   return jwk ? deviceKeySigner(jwk) : null;
 }
 
-/** Stores `added`, and drops the keys of sessions no profile holds any more. */
-export function saveDeviceKeys(
-  profiles: GatewayProfilesFile,
-  path: string,
-  added?: { sessionId: string; key: JsonWebKey },
-): void {
-  if (!added && !existsSync(path)) return;
+/**
+ * Touches only the named session's key. Another `farmslot login` may have stored a key whose profile
+ * is not saved yet, so a key that no profile holds is not proof that nobody needs it.
+ */
+function updateKeys(path: string, update: (keys: DeviceKeysFile['keys']) => void): void {
   withCredentialLock(
     () => {
-      const held = new Set(
-        Object.values(profiles.gateways).map(({ personSession }) => personSession?.session.id),
-      );
-      const kept = Object.entries(load(path).keys).filter(([id]) => held.has(id));
-      if (added) kept.push([added.sessionId, added.key]);
-      const file: DeviceKeysFile = { version: 1, keys: Object.fromEntries(kept) };
+      const file = load(path);
+      update(file.keys);
       writePrivateFile(path, JSON.stringify(file, null, 2));
     },
     { FARMSLOT_HOME: dirname(path) },
   );
+}
+
+export function saveDeviceKey(sessionId: string, key: JsonWebKey, path: string): void {
+  updateKeys(path, (keys) => {
+    keys[sessionId] = key;
+  });
+}
+
+export function removeDeviceKey(sessionId: string | undefined, path: string): void {
+  if (!sessionId || !existsSync(path)) return;
+  updateKeys(path, (keys) => {
+    delete keys[sessionId];
+  });
 }
