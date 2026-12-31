@@ -1242,6 +1242,8 @@ const fakeVars = { remoteRepo: '/repo' } as any;
 interface ScriptedDepsOptions {
   reviewVerdicts: Array<'pass' | 'issues' | 'incomplete'>;
   reviewIssues?: ReviewIssue[][];
+  /** What an 'incomplete' reviewer closed with; none when it left no file. */
+  incompleteReason?: string;
   workerAlive?: boolean;
   relaunchOk?: boolean;
   fixSignals?: Array<WorkerSignal | undefined>; // undefined = timeout
@@ -1405,7 +1407,7 @@ function buildDeps(opts: ScriptedDepsOptions): { deps: ReviewRetryDeps; calls: C
       const completedAt = new Date(Date.now() + 1).toISOString();
       return {
         verdict,
-        ...(incomplete ? { incomplete: true } : {}),
+        ...(incomplete ? { incomplete: true, incompleteReason: opts.incompleteReason } : {}),
         ...(opts.lineage
           ? {
               reviewId: reviewId ?? undefined,
@@ -1490,6 +1492,33 @@ test('runReviewRetryLoop: incomplete re-review surfaces as skipped, not a false 
   assert.equal(result.reason, 'no-feedback-file');
   assert.notEqual(result.verdict, 'pass');
 });
+
+for (const workerReason of [undefined, 'device lost'])
+  test(`runReviewRetryLoop: a blocked re-review reports its reason ${workerReason ? "beside the worker's" : 'after a complete fix'}`, async () => {
+    const { deps } = buildDeps({
+      reviewVerdicts: ['incomplete'],
+      incompleteReason: 'review-blocked: row 2',
+      fixSignals: [
+        {
+          status: workerReason ? 'blocked' : 'complete',
+          reason: workerReason,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    });
+    const result = await runReviewRetryLoop({
+      ...baseArgs,
+      maxRetries: 1,
+      reviewResult: { verdict: 'issues', issues: ISSUES } satisfies ReviewAgentResult,
+      retryCount: 0,
+      deps,
+    });
+    const reason = 'review-blocked: row 2';
+    assert.equal(result.reason, workerReason ? `${workerReason}; re-review: ${reason}` : reason);
+    if (!workerReason) return;
+    assert.equal(result.attempts?.at(-1)?.reason, result.reason);
+    assert.deepEqual(result.issues, ISSUES, 'the earlier findings stand');
+  });
 
 test('resolveReviewMaxRetries keeps extra-review on the project cap', () => {
   assert.equal(

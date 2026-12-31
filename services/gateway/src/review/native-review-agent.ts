@@ -9,6 +9,7 @@ import {
   type ReviewSessionFallback,
   type ReviewValidationDepth,
   type RunnerSessionUsage,
+  type WorkerSignal,
 } from '@farmslot/protocol';
 import { reviewArtifactDir } from '@farmslot/review-dispatch';
 import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config';
@@ -107,7 +108,6 @@ import {
   nativeReviewerContextPrefix,
   persistReviewOutputArtifacts,
   prependReviewerExecutionContract,
-  readTerminalReviewSignal,
   refundedNativeReviewer,
   type ReReviewContinuation,
   resolveNativeReviewLaunchEffort,
@@ -123,7 +123,6 @@ import {
 import { type ReviewBaseOverride, reviewBaseRef, reviewRange } from './review-base.js';
 import {
   admitReviewRound,
-  recordReviewRoundVerdict,
   reviewLaunchStartedAt,
   reviewPolicyRound,
   reviewRoundAdmissionId,
@@ -131,6 +130,7 @@ import {
 } from './review-round-budget.js';
 import { noteReviewInputsAtLaunch } from './reviewed-inputs.js';
 import { ReviewerProgressClock } from './reviewer-progress.js';
+import { settleReviewRoundOutcome } from './round-outcome.js';
 import {
   claimWarmReviewerSession,
   invalidateWarmReviewerSessions,
@@ -924,6 +924,7 @@ async function runNativeReviewAttempt(
     const pollMs = 500;
     let turnStarted = false;
     let resultWithoutSignal = false;
+    let terminal: WorkerSignal | undefined;
     let eventCursor: number | undefined;
     // A slow or briefly unreachable node is not a reviewer failure: the reviewer runs on and its
     // progress waits on the node. Only a node silent for a whole inactivity window fails it.
@@ -1036,8 +1037,10 @@ async function runNativeReviewAttempt(
         probe.ok &&
         command?.state === 'completed' &&
         command.outcome === 'completed'
-      )
+      ) {
+        terminal = probe.signal;
         break;
+      }
       if (
         completion !== 'deferred' &&
         (['closed', 'failed'].includes(snapshot.session.state) || command?.outcome === 'failed')
@@ -1113,9 +1116,6 @@ async function runNativeReviewAttempt(
     }
     admit();
     // A valid ISSUES result accepted without its terminal mark has no signal to apply.
-    const terminal = resultWithoutSignal
-      ? undefined
-      : await readTerminalReviewSignal(vars, taskDir, target.signal);
     const feedback = applyTerminalReviewSignal(
       await readReviewFeedback(
         vars,
@@ -1251,8 +1251,7 @@ async function runNativeReviewAttempt(
       ),
     );
     await persistRunNow(getRun(runId)!, 'native reviewer result validated');
-    if (feedback.incomplete) await settleReviewRoundNoVerdict(runId, roundId, 'no-feedback-file');
-    else await recordReviewRoundVerdict(runId, roundId, context);
+    await settleReviewRoundOutcome(runId, roundId, feedback, context);
     await stopSettledReviewer(runId, contextId);
     // ADR-039 Amendment 10: this round's reviewer session is archived when the round settles.
     captureSessionAtEnd({ runId, contextId, vars, round: loopNumber });
@@ -1320,7 +1319,7 @@ async function runNativeReviewAttempt(
           startedAt,
           completedAt,
           durationMs: durationBetween(startedAt, completedAt),
-          verdict: feedback.verdict,
+          verdict: feedback.incomplete ? 'skipped' : feedback.verdict,
           unresolvedCount: feedback.verdict === 'pass' ? 0 : feedback.issues.length,
           artifactPaths,
         },

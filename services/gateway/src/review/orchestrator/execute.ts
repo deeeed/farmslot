@@ -9,6 +9,7 @@ import { withNativeReviewMutation, withNativeReviewOperation } from '../native-r
 import { initReviewProgress } from '../progress.js';
 import { liveNativeReviewer, type ReviewAgentResult, runReviewAgent } from '../review-agent.js';
 import { recordReviewedInputs } from '../reviewed-inputs.js';
+import { incompleteReviewReason } from '../round-outcome.js';
 import {
   invalidateWarmReviewerSessions,
   invalidateWarmReviewerSessionsForSlot,
@@ -123,7 +124,7 @@ function buildFirstPassResult(
     return {
       ...base,
       skipped: true,
-      reason: 'no-feedback-file',
+      reason: incompleteReviewReason(result),
       timeline: attempts.flatMap((attempt) => attempt.timeline ?? []),
     };
   }
@@ -205,7 +206,7 @@ async function runFirstReviewPass(
 
   if (result.incomplete) {
     console.warn(
-      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: agent exited without writing feedback`,
+      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: ${incompleteReviewReason(result)}`,
     );
     return buildFirstPassResult(plan, result, attempts, firstRetryCount, 'incomplete');
   }

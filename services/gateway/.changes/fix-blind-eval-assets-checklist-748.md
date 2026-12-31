@@ -1,0 +1,2 @@
+- Blind eval reviewers may read their recipe library's review rules, and record checklist rows that need a reference checkout as `N/A: blind eval` instead of closing the review as blocked.
+- A reviewer that closes as blocked or failed is reported as `review-blocked` or `review-failed` with its own reason, not as `no-feedback-file` or a missing result file, also after a partial worker fix. The review timeline shows that round as skipped instead of passed.

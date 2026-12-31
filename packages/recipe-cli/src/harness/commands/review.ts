@@ -232,6 +232,43 @@ function ownedPaths(
   return { domain: value.domain, globs };
 }
 
+/**
+ * A blind eval's worker has the first variable, its reviewer the second. Neither may read a
+ * reference checkout, so a parity row that needs one could only block the review.
+ */
+const blindEval = (): boolean =>
+  process.env.FARMSLOT_BLIND_TRIAL === '1' || Boolean(process.env.FARMSLOT_BLIND_CLAUDE_GUARD);
+
+const BLIND_PARITY = {
+  steps: [
+    'Parity: N/A in a blind eval, which allows no reference checkout. Record `N/A: blind eval` and mark this row.',
+  ],
+};
+
+/** The parity rows of the host's policy, or of its runtime pairs when it has none. */
+function resolveParity(
+  policy: ReviewCommandOptions,
+  input: { runtime: string; target: string; hasParityGuide: boolean },
+) {
+  const parity = policy.parityRuntimeIds?.[input.runtime];
+  const hostParity = policy.parity?.(input);
+  const needsReference = hostParity
+    ? Boolean(hostParity.reference ?? hostParity.referenceMissing)
+    : Boolean(parity);
+  const projectParity: typeof hostParity =
+    needsReference && blindEval() ? BLIND_PARITY : hostParity;
+  if (projectParity)
+    return { parity, projectParity, referenceMissing: projectParity.referenceMissing };
+  const reference = parity
+    ? process.env[`${harnessHost().envPrefix}_REF_${parity.toUpperCase()}`]
+    : undefined;
+  return {
+    parity,
+    reference,
+    referenceMissing: parity && !reference ? `no ${parity} checkout found` : undefined,
+  };
+}
+
 /** Review uses the host's authorized library composition without a private resolver. */
 export async function handleReview(
   argv: string[],
@@ -318,17 +355,11 @@ export async function handleReview(
   const hasParityGuide = Boolean(
     library && fs.existsSync(path.join(library.root, 'review/parity.md')),
   );
-  const parity = policy.parityRuntimeIds?.[runtime];
-  const projectParity = policy.parity?.({ runtime, target, hasParityGuide });
-  const reference =
-    !projectParity && parity
-      ? process.env[`${harnessHost().envPrefix}_REF_${parity.toUpperCase()}`]
-      : undefined;
-  const referenceMissing = projectParity
-    ? projectParity.referenceMissing
-    : parity && !reference
-      ? `no ${parity} checkout found`
-      : undefined;
+  const { parity, projectParity, reference, referenceMissing } = resolveParity(policy, {
+    runtime,
+    target,
+    hasParityGuide,
+  });
   const lines = [
     `# Review checklist — ${domain ? `${domain} (${runtime})` : runtime}`,
     '',
