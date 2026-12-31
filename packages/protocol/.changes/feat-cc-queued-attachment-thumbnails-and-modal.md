@@ -1,1 +1,0 @@
-- Add `attachmentRefs` to queued command receipts and `native.session.attachment.read`, which reads a staged file back in pieces.

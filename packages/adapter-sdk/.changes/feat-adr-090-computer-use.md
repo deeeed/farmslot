@@ -1,1 +1,0 @@
-- `createMacosAppAdapter` wraps a native Mac app as a project runtime, with its window as the recording target.

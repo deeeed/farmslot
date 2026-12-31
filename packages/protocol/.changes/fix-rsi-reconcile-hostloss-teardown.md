@@ -1,1 +1,0 @@
-- Native sessions report `hostStoppedAt`, and a run waiting for a worker whose native host stopped carries the cause and its resume deadline.

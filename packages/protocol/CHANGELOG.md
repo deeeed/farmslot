@@ -6,6 +6,43 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.101.0 - 2027-01-01
+
+- Add lead-driven runs (ADR-088): `parentSession` and `interactive` on `run.create`, the `run.review` and `run.close` methods, and the run's lead state (`waitingOn`, turn, steer and lead-wait counts, reviews, close record).
+- `native.session.send`, `read` and `respond` accept a `runId` in place of a session for a lead-driven run.
+- Drops carry the `runId` of the lead-driven run whose worker pushed them. `FARMSLOT_RUN_ID` and `FARMSLOT_TASK_DIR` are reserved environment names.
+- Add the project pack types: `PackOrigin`, `PackCheck`, `ProjectPlan`, `ProjectSourceStatus` and the operation error codes.
+- Add the `project.import`, `project.update`, `project.export`, `project.operation`, `project.sourceStatus` and `project.checkUpdates` contracts, and the `project.operation.step` event.
+- Move `autoCheckUpdates` from `PackOrigin` to `PackPreferences`, beside `allowAutoUpdateHook`.
+- Add `@farmslot/protocol/surfaces/import-link`, which reads and writes import links.
+- Projects can declare `computer_use` profiles, a pool file can set `computer_use.policy`, and `MachineHealth.computerUse` reports whether a Mac's screen can be used, by whom and what blocks it (ADR-090).
+- New admin methods `computerUse.install`, `computerUse.approve` and `computerUse.revoke`, and a `node-tool` action kind for runtime capability providers.
+- Add `attachmentRefs` to queued command receipts and `native.session.attachment.read`, which reads a staged file back in pieces.
+- Address a device no slot configures by its machine and identity, and report `direct`, `activeRuns` and the `devicectl` source in the device fleet. A take-over sent with `expectIdle` is refused with `DEVICE_IN_USE` instead of stopping a run.
+- Add key-bound person sessions: `ticket` and `dpop` on `auth.connect`, `capabilities.wsTickets`, `keyBound` on device sessions, and the `./dpop` and `./person-session-keys` entry points with the shared client.
+- `NodeNativeHostState` carries a native host's eval capsule version, and a skewed host's runtime build and eval compatibility, all optional.
+- `EvalBlindTrial.nativeHost` records the native host that started a trial's worker process, as `NativeSessionInfo.nativeHost` reports it.
+- Disk alerts judge a root partition under 100 GB by its free share (a warning under 25%, critical under 15%) when the host keeps its home or stores on another volume. It no longer marks the host critical while `/home` has room, and no longer hides a full `/home`. Every other volume keeps the 100 GB and 50 GB limits.
+- `run.delete` and `run.bulkDelete` accept `collectBundles` and report the bundle space freed and links that could not be updated; bulk deletion names the deleted and skipped runs.
+- `NodeSystemMetrics.egress` reports whether a host can reach the internet: `ok`, `degraded` or `down`, with the stage and error code of each failed probe. `@farmslot/protocol/node/egress-probe` runs the check, and a host that is not `ok` counts as needing attention in Fleet.
+- Add the `inlineGrant` node-link capability and the `durable` command option, which let a gateway send a durable command and its grant in one request.
+- Treat `file.inspect` as a read-only probe that needs no receipt.
+- Add `plaintextExposureWarning` for a gateway that listens on every network interface without TLS.
+- Breaking: replace `configuredSshTarget` with `configuredSshHost`.
+- Screenshot entries in `artifact-manifest.json` accept a `hud` block with the step, intent, outcome, duration and criteria they show; `readScreenshotHud` reads it.
+- Order session PRs open first, then created by the session, then newest, in every shared PR list.
+- Add `toParent` to `native.session.send`, `parentNotify` to the session hierarchy, and `lastTurnText` and `createdPrs` to session reads.
+- Gateway speech-to-text status names the model in use, without provider addresses, keys or commands.
+- Add `@farmslot/protocol/voice`: one transcriber shape, a transcription context (language, keywords, replacements, hint), a sub-millisecond glossary and streamed transcription events.
+- Recipe validation reports stylistic `workflow.invalid_intent` phrasing (generic verbs, UI mechanics such as `Click the Holders tab`) as a warning. A missing or empty intent, an official action name, or a copy of the node id, action, selector, test id or ref is still an error.
+- Export `BLIND_EVAL_ISOLATION_OPENING`, the pattern that recognizes the isolation rules of a blind eval brief.
+- Add the `GatewayListener` type and an optional `listeners` list to `GatewayListenInfo`.
+- Export `isSmallRoot`, the rule that judges a small root partition beside the workload volumes by its free share.
+- Native sessions report `hostStoppedAt`, and a run waiting for a worker whose native host stopped carries the cause and its resume deadline.
+- `run.list` summary rows of done and cancelled runs keep what lists show and drop the rest, about a third of their earlier size. `run.get` still returns the whole run.
+- Summary rows carry what Evals and Runs need for a trial: its trial id, review runner and model, base commit, harness profile, GitHub issue and worker effort.
+- `resourceChanges.summaryRows` names the revision of a gateway's summary rows. Rows a client kept from an earlier revision are read again once.
+
 ## 0.100.0 - 2026-12-29
 
 - Evals comparisons share one model and scorecard for archived and live trials: `evalArchiveWorkbench`, `evalCompareScorecard` and `evalComparePatches`.

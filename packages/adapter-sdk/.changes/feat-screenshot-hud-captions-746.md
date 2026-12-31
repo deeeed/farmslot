@@ -1,1 +1,0 @@
-- `EvidenceReviewModel.screenshotCaption()` titles a screenshot from its manifest `hud`, or from a generated filename when there is none. The run evidence view carries the caption and drops `agent-previews/*.webp` copies of listed screenshots.

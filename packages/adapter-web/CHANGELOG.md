@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.19.46 - 2027-01-01
+
+- Align workspace dependency ranges with the @farmslot/adapter-sdk@0.34.0, @farmslot/protocol@0.101.0, @farmslot/recipe-runner@0.55.0 release cohort.
+
 ## 0.19.45 - 2026-12-29
 
 - Align workspace dependency ranges with the @farmslot/adapter-sdk@0.33.0, @farmslot/protocol@0.100.0, @farmslot/recipe-runner@0.54.0 release cohort.

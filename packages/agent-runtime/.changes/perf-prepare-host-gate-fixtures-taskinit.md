@@ -1,3 +1,0 @@
-- Task initialization copies and hashes a task's retained tooling with overlapping reads, and reads each file once instead of twice. Recorded digests are unchanged.
-- Add `verifyTaskExecutionProvenanceAsync`, the same verification with overlapping reads, and `checkTaskExecutionReceipt`, which checks a receipt and its pin allocation without reading the pinned files.
-- `repinTask` now returns a promise; callers must await it for the new receipt.

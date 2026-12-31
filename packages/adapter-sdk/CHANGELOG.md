@@ -6,6 +6,12 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.34.0 - 2027-01-01
+
+- `createMacosAppAdapter` wraps a native Mac app as a project runtime, with its window as the recording target.
+- `runEvidenceView` lists the steps each measured recording shows in `videos[].steps`, with where to seek. A step that started before the footage or spans two recordings is included.
+- `EvidenceReviewModel.screenshotCaption()` titles a screenshot from its manifest `hud`, or from a generated filename when there is none. The run evidence view carries the caption and drops `agent-previews/*.webp` copies of listed screenshots.
+
 ## 0.33.0 - 2026-12-29
 
 - A provider can set `recording.unsupportedReason` when its assigned target has no video recorder, such as a physical iOS device. The engine passes it to the runner: UI recipes run without video, and an explicit full-run request fails with that reason.

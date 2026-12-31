@@ -6,6 +6,14 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.55.0 - 2027-01-01
+
+- `@farmslot/recipe-runner/runtime/computer-use` exports `createComputerUseTransport`: the standard `ui.*` actions on a native Mac app, through the run's computer-use lease. It writes `computer-use.json` with the driver hash, each action and the focus result.
+- Evidence validation and slot artifact retention accept the compact package a single-action `call` leaves.
+- An artifact that an action names like an engine file, such as `recipe.json`, is attributed to that action, so trimming a `call` keeps it and the trimmed call still validates. An action's `acceptance-status.json` stays listed, but the engine still overwrites its contents.
+- Evidence validation rejects a one-step `run` whose recipe and claims were removed when its summary has no call timings or its manifest still lists the run's own records.
+- `buildRecipeArtifactCommand` takes an optional shell word for the Node that runs the operation, so a caller can avoid a version-manager shim.
+
 ## 0.54.0 - 2026-12-29
 
 - `RecipeRecordingOptions.unsupportedReason` lets a trusted provider or host say its target has no video recorder, such as a physical iOS device. UI recipes then run without video and record `not-required` with a reason instead of `explicit-off`. An explicit full-run request fails with the reason. Other targets still require video.

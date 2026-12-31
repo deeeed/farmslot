@@ -370,7 +370,7 @@ final class ServeBrokerTests: XCTestCase {
     }
 
     private func fakeHello(_ capabilities: [String]?) -> BrokerHello {
-        BrokerHello(protocolVersion: 1, brokerVersion: "2.2.0", brokerPid: getpid(), capabilities: capabilities)
+        BrokerHello(protocolVersion: 1, brokerVersion: "2.3.0", brokerPid: getpid(), capabilities: capabilities)
     }
 
     func testMismatchedAnswerIdFailsTheConnectionWithoutForwardingIt() throws {

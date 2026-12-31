@@ -1,2 +1,0 @@
-- An artifact that an action names like an engine file, such as `recipe.json`, is attributed to that action, so trimming a `call` keeps it and the trimmed call still validates. An action's `acceptance-status.json` stays listed, but the engine still overwrites its contents.
-- Evidence validation rejects a one-step `run` whose recipe and claims were removed when its summary has no call timings or its manifest still lists the run's own records.
