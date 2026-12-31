@@ -16,16 +16,20 @@ import test, { type TestContext } from 'node:test';
 
 import type { Run, RunArtifactBundleRef } from '@farmslot/protocol';
 
+import { useReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
 import { DAY_MS, type RunRetentionRoots } from '../../runs/retention.js';
 import {
   finishStorageArchive,
   stageStoragePaths,
   storageArchiveManifest,
 } from '../../runs/storage-archive.js';
-import { isArchivedRunDeleted, markArchivedRunDeleted } from '../../runs/storage-archive-purge.js';
+import { markArchivedRunDeleted, readRunDeletion } from '../../runs/storage-archive-purge.js';
 import {
+  archiveRun,
   createRun,
+  deleteArchivedRun,
   deleteRun,
+  getRun,
   persistRunNow,
   runsDirectory,
   runSessionArchiveDir,
@@ -90,6 +94,7 @@ async function fixture(t: TestContext) {
     });
     await persistRunNow(created);
     t.after(async () => {
+      if (!getRun(created.id)) return;
       updateRun(created.id, { status: 'done', completedAt: new Date().toISOString() });
       await deleteRun(created.id);
     });
@@ -242,6 +247,103 @@ for (const who of ['owner', 'reader'] as const)
     assert.equal(await f.kept(runs.owner.id), true);
   });
 
+test('a run that takes a slot while the purge is deciding gets its storage back', async (t) => {
+  const f = await fixture(t);
+  const { owner, reader } = await sharedBundle(f);
+  let claimed = false;
+  const result = await f.purge(false, {
+    // The owner's slot is read as free, then claimed while the reader's row is being read.
+    holdsSlot: async (run) => {
+      if (run.id === owner.id) return claimed;
+      claimed = true;
+      return false;
+    },
+  });
+  assert.deepEqual(result.purged, []);
+  assert.deepEqual(result.held, { 'holds its slot': 1 });
+  assert.equal(await f.kept(owner.id), true);
+  assert.ok(reader);
+});
+
+test('a reader created and archived after the purge began still keeps the storage', async (t) => {
+  const f = await fixture(t);
+  const { owner } = await sharedBundle(f);
+  const earlier = await f.run({ familyId: 'earlier' });
+  await f.archiveTask(earlier);
+  let late: Run | undefined;
+  const result = await f.purge(false, {
+    // Whichever archive is decided first, a new reader is archived before the owner's decision.
+    holdsSlot: async () => {
+      if (late) return false;
+      late = await f.run({
+        familyId: 'late',
+        tags: ['keep'],
+        artifactBundle: owner.artifactBundle,
+      });
+      t.after(() => deleteArchivedRun(late!.id));
+      assert.equal(await archiveRun(late.id), true);
+      return false;
+    },
+  });
+  assert.ok(late);
+  assert.equal(await f.kept(owner.id), true);
+  assert.equal(result.held['referenced by another run'], 1);
+});
+
+test('a deleted run keeps its archive while a review or follow-up still reads it', async (t) => {
+  const f = await fixture(t);
+  const prior = await f.run({ familyId: 'prior' });
+  const parent = await f.run({ familyId: 'parent' });
+  for (const run of [prior, parent]) {
+    await f.archiveTask(run);
+    await markArchivedRunDeleted(f.roots.archiveRoot, run.id, run.familyId);
+    await deleteRun(run.id);
+  }
+  const running = { status: 'monitoring' as const, completedAt: undefined };
+  const review = await f.run({
+    ...running,
+    flowType: 'review-pr',
+    repeatReviewContext: {
+      version: 1,
+      chainId: 'chain',
+      generation: 2,
+      priorRunId: prior.id,
+      priorFamilyId: 'prior',
+      repository: 'o/r',
+      prNumber: 9,
+      currentHeadSha: 'c'.repeat(40),
+      verdict: 'request changes',
+      unresolvedFindings: [],
+      artifactRefs: [],
+      farmslotEvidenceRefs: [],
+      mode: 'warm',
+      validationDepth: 'static-code',
+    },
+  });
+  const followUp = await f.run({
+    ...running,
+    flowType: 'pr-complete',
+    familyId: 'parent',
+    parentRunId: parent.id,
+  });
+  assert.deepEqual((await f.purge(false)).held, {
+    'prior of an in-flight review': 1,
+    'inherited by an unsettled follow-up': 1,
+  });
+  for (const run of [review, followUp])
+    updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+  assert.equal((await f.purge(false)).purged.length, 2);
+});
+
+test('an archive that expires during a review admission is reported held, not skipped', async (t) => {
+  const f = await fixture(t);
+  const run = await f.run();
+  await f.archiveTask(run);
+  const result = await useReviewWorkspaceStorage(() => f.purge(false));
+  assert.deepEqual(result.held, { 'a review workspace is being admitted': 1 });
+  assert.equal(await f.kept(run.id), true);
+});
+
 test('a recently failed follow-up keeps the archives of the family it would replay from', async (t) => {
   const f = await fixture(t);
   const parent = await f.run({ familyId: 'family', completedAt: new Date(0).toISOString() });
@@ -287,11 +389,17 @@ test('the deletion note never writes through a link, and a link is not a note', 
   await symlink(path.join(outside, 'file'), marker);
   await assert.rejects(markArchivedRunDeleted(archiveRoot, run.id), /EEXIST/);
   assert.equal(await readFile(path.join(outside, 'file'), 'utf8'), 'precious');
-  assert.equal(isArchivedRunDeleted(archiveRoot, run.id), false);
+  assert.equal(readRunDeletion(archiveRoot, run.id), undefined);
   const linked = '22222222-3333-4444-5555-666666666666';
   await symlink(outside, path.join(archiveRoot, linked));
   await markArchivedRunDeleted(archiveRoot, linked);
   assert.deepEqual(await readdir(outside), ['file']);
+  // Nor may the archive root itself be a link into another archive.
+  const linkedRoot = path.join(path.dirname(archiveRoot), 'linked-root');
+  await symlink(archiveRoot, linkedRoot);
+  await rm(marker);
+  await markArchivedRunDeleted(linkedRoot, run.id);
+  assert.equal(existsSync(marker), false);
 });
 
 test('an archive with no run record is purged only when the run was deleted here', async (t) => {
@@ -340,19 +448,25 @@ test('orphan slot scaffolding expires too; other tenants of the archive root are
   assert.ok(existsSync(path.join(f.roots.archiveRoot, 'native-journals.json')));
 });
 
-test('a purge cut short after its decision finishes on the next pass', async (t) => {
-  const f = await fixture(t);
-  const run = await f.run();
-  await f.archiveTask(run);
-  const directory = path.join(f.roots.archiveRoot, run.id);
-  const generation = (await readdir(directory)).find((name) => name !== 'manifest.json')!;
-  await rename(path.join(directory, generation), path.join(directory, `.purging-${generation}`));
-  await f.purge(true);
-  assert.ok((await readdir(directory)).includes(`.purging-${generation}`), 'not by a dry run');
-  assert.deepEqual((await f.purge(false)).failed, []);
-  assert.deepEqual(await readdir(directory), ['manifest.json']);
-  assert.equal((await f.manifest(run.id)).entries[0].state, 'purged');
-});
+for (const recorded of [true, false])
+  test(`a purge cut short ${recorded ? 'after' : 'before'} its record is settled by the next pass`, async (t) => {
+    const f = await fixture(t);
+    const run = await f.run({ tags: ['keep'] });
+    await f.archiveTask(run);
+    const directory = path.join(f.roots.archiveRoot, run.id);
+    const generation = (await readdir(directory)).find((name) => name !== 'manifest.json')!;
+    await rename(path.join(directory, generation), path.join(directory, `.purging-${generation}`));
+    const manifest = await f.manifest(run.id);
+    if (recorded) {
+      Object.assign(manifest.entries[0], { state: 'purged', purgedAt: new Date().toISOString() });
+      await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest));
+    }
+    await f.purge(true);
+    assert.ok((await readdir(directory)).includes(`.purging-${generation}`), 'not by a dry run');
+    assert.deepEqual((await f.purge(false)).failed, []);
+    assert.equal(await f.kept(run.id), !recorded, 'an undecided removal is undone');
+    assert.equal((await readdir(directory)).includes(`.purging-${generation}`), false);
+  });
 
 test('an archive moved to another root is purged there, not at its recorded path', async (t) => {
   const f = await fixture(t);

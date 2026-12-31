@@ -223,10 +223,11 @@ test('a run whose backlog link cannot be updated is still reported deleted, and 
   });
   t.after(() => backlog.initBacklogStore(() => {}));
 
-  const deleted = await cli('--json', 'run', 'delete', run.id, '--yes');
+  const second = await endedRun(t);
+  const deleted = await cli('--json', 'run', 'delete', run.id, second.id, '--yes');
   assert.equal(deleted.code, 0, deleted.stdout);
   const { data } = JSON.parse(deleted.stdout);
-  assert.deepEqual(data.deletedRunIds, [run.id]);
+  assert.deepEqual(data.deletedRunIds, [run.id, second.id]);
   assert.deepEqual(data.linkErrors, [{ runId: run.id, reason: 'backlog listener is gone' }]);
   assert.equal(getRun(run.id), undefined);
   assert.equal(existsSync(directory), false);

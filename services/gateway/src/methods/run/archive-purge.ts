@@ -1,4 +1,4 @@
-import type { RunArchivePurge } from '@farmslot/protocol';
+import type { Run, RunArchivePurge } from '@farmslot/protocol';
 import { runBundleRetentionSettings } from '@farmslot/run-bundle';
 
 import { reclaimReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
@@ -13,12 +13,13 @@ import {
 import type { ArchivedStorageEntry } from '../../runs/storage-archive.js';
 import {
   type ArchiveHolds,
-  isArchivedRunDeleted,
   purgeStorageArchives,
+  readRunDeletion,
 } from '../../runs/storage-archive-purge.js';
 import {
   getAllRuns,
   getAllRunsWithArchived,
+  getArchivedRuns,
   getCachedRunWithArchived,
   getRunWithArchived,
   shouldUseIsolatedRunsDir,
@@ -67,50 +68,55 @@ export async function purgeRunArchives(
   if (days === 0) return { ...none, skipped: 'archiveRetentionDays is 0: archives are kept' };
   const roots = options.roots ?? (await gatewayRetentionRoots());
   // Read once, and only when something has expired: it lists every repository's open PRs.
-  let pass: Promise<ReaderIndex> | undefined;
+  let pass: Promise<RunRetentionContext> | undefined;
+  let readers: { archived: readonly Run[]; byIdentity: ReaderIndex } | undefined;
   return purgeStorageArchives({
     archiveRoot: roots.archiveRoot,
     maxAgeMs: days * DAY_MS,
     now: options.now,
     dryRun: options.dryRun,
     // The same admission locks a retention move takes, one archive at a time.
-    fence: (operation) =>
-      deps.withBundleLock(async () => {
+    fence: async (operation) => {
+      let entered = false;
+      await deps.withBundleLock(async () => {
+        // Skips its callback while a review workspace is being admitted.
         await reclaimReviewWorkspaceStorage(async () => {
+          entered = true;
           await operation();
           return [];
         });
-      }),
-    holds: async (runId, entries) =>
-      archiveHolds(
-        runId,
-        entries,
-        roots,
-        await (pass ??= readerIndex(options.now, roots, deps)),
-        deps,
-      ),
+      });
+      return entered;
+    },
+    holds: async (runId, entries) => {
+      const context = await (pass ??= getAllRunsWithArchived().then((runs) =>
+        retentionContext(runs, options.now, deps),
+      ));
+      const archived = await getArchivedRuns();
+      // The store replaces this list on every archive write, so a run archived since is read too.
+      if (readers?.archived !== archived)
+        readers = { archived, byIdentity: indexReaders(archived, roots) };
+      return archiveHolds(runId, entries, roots, { context, archived: readers.byIdentity }, deps);
+    },
   });
 }
 
-interface ReaderIndex {
-  context: RunRetentionContext;
-  /** Runs naming each storage identity, by id: their records are read again for every decision. */
-  readers: Map<string, Set<string>>;
-}
+type ReaderIndex = Map<string, Set<string>>;
 
-async function readerIndex(
-  now: number | undefined,
+/** The ids of `runs` naming each storage identity. */
+function indexReaders(
+  runs: readonly Run[],
   roots: RunRetentionRoots,
-  deps: ArchivePurgeDeps,
-): Promise<ReaderIndex> {
-  const runs = await getAllRunsWithArchived();
-  const readers: ReaderIndex['readers'] = new Map();
+  wanted?: ReadonlySet<string>,
+): ReaderIndex {
+  const readers: ReaderIndex = new Map();
   for (const run of runs)
     for (const identity of runStorageIdentities(run, roots)) {
+      if (wanted && !wanted.has(identity)) continue;
       const ids = readers.get(identity) ?? new Set();
       readers.set(identity, ids.add(run.id));
     }
-  return { context: await retentionContext(runs, now, deps), readers };
+  return readers;
 }
 
 /**
@@ -122,29 +128,25 @@ async function archiveHolds(
   runId: string | undefined,
   entries: readonly ArchivedStorageEntry[],
   roots: RunRetentionRoots,
-  { context, readers }: ReaderIndex,
+  { context, archived }: { context: RunRetentionContext; archived: ReaderIndex },
   deps: ArchivePurgeDeps,
 ): Promise<() => ArchiveHolds> {
-  const wanted = new Map(
-    entries.map((entry) => [entry, storageIdentity(entry.store, entry.source)]),
-  );
-  const identities = new Set(wanted.values());
-  const readersNow = () => {
-    const found = new Map([...identities].map((id) => [id, new Set(readers.get(id))]));
-    for (const run of getAllRuns())
-      for (const identity of runStorageIdentities(run, roots)) found.get(identity)?.add(run.id);
-    return found;
-  };
+  const identityOf = (entry: ArchivedStorageEntry) => storageIdentity(entry.store, entry.source);
+  const wanted = new Set(entries.map(identityOf));
+  const live = indexReaders(getAllRuns(), roots, wanted);
+  // `live` stays in use below: one of these runs may be archived before the decision.
+  const known = (identity: string) => [
+    ...(archived.get(identity) ?? []),
+    ...(live.get(identity) ?? []),
+  ];
   const slotHeld = new Map<string, boolean>();
-  for (const id of new Set([
-    ...(runId ? [runId] : []),
-    ...[...readersNow().values()].flatMap((ids) => [...ids]),
-  ])) {
+  for (const id of new Set([...(runId ? [runId] : []), ...[...wanted].flatMap(known)])) {
     const run = await getRunWithArchived(id);
     slotHeld.set(id, Boolean(run) && (await deps.holdsSlot(run!)));
   }
   return () => {
-    const sources = indexActiveSources(getAllRuns(), context);
+    const liveNow = getAllRuns();
+    const sources = indexActiveSources(liveNow, context);
     const hold = (id: string): string | undefined => {
       const run = getCachedRunWithArchived(id);
       if (run) {
@@ -153,16 +155,29 @@ async function archiveHolds(
       }
       return slotHeld.get(id) === false ? undefined : 'holds its slot';
     };
-    const own =
-      runId === undefined
-        ? undefined
-        : !getCachedRunWithArchived(runId) && !isArchivedRunDeleted(roots.archiveRoot, runId)
-          ? 'no run record in this store'
-          : hold(runId);
-    const current = readersNow();
-    const isRead = (entry: ArchivedStorageEntry) =>
-      [...current.get(wanted.get(entry)!)!].some((id) => id !== runId && hold(id));
-    return { run: own, referenced: new Set(entries.filter(isRead)) };
+    const own = (id: string): string | undefined => {
+      if (getCachedRunWithArchived(id)) return hold(id);
+      const deleted = readRunDeletion(roots.archiveRoot, id);
+      if (!deleted) return 'no run record in this store';
+      // Its record is gone, but a run that still reads it names it or its family.
+      return (
+        sources.reviewPriors.get(id) ??
+        (deleted.familyId && sources.followUps.has(deleted.familyId)
+          ? 'inherited by an unsettled follow-up'
+          : undefined)
+      );
+    };
+    const readersNow = indexReaders(liveNow, roots, wanted);
+    const isRead = (entry: ArchivedStorageEntry) => {
+      const identity = identityOf(entry);
+      return [...known(identity), ...(readersNow.get(identity) ?? [])].some(
+        (id) => id !== runId && hold(id),
+      );
+    };
+    return {
+      run: runId === undefined ? undefined : own(runId),
+      referenced: new Set(entries.filter(isRead)),
+    };
   };
 }
 

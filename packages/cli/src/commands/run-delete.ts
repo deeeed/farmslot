@@ -134,7 +134,9 @@ export function registerRunDeleteCommand(run: Command): void {
           for (const row of result.skipped ?? [])
             output.write(`  kept ${row.runId}: ${row.reason}\n`);
           for (const row of result.linkErrors ?? [])
-            output.write(`  backlog link of ${row.runId} not updated: ${row.reason}\n`);
+            output.write(
+              `  deleted ${row.runId}, but its backlog item or work graph may be out of date: ${row.reason}\n`,
+            );
           output.write(`${bundleLine(result.bundles)}\n`);
           process.exitCode = exitCode;
         }

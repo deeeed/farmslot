@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, renameSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, renameSync } from 'node:fs';
 import { lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -28,19 +28,39 @@ const RUN_DELETED_MARKER = 'run-deleted';
 const runDeletedMarker = (root: string, runId: string) =>
   path.join(path.dirname(storageArchiveManifest(root, runId)), RUN_DELETED_MARKER);
 
+/** The archive root or a run's directory in it must not lead somewhere else. */
+const isRealArchive = (root: string, runId: string): boolean =>
+  [root, path.join(root, runId)].every((directory) =>
+    lstatSync(directory, { throwIfNoEntry: false })?.isDirectory(),
+  );
+
+/** What a purge still needs to know about a run whose record is gone. */
+export interface RunDeletionNote {
+  deletedAt: string;
+  familyId?: string;
+}
+
 /**
  * Note in a run's archive that its record was deleted on purpose. Only then may a purge treat the
  * missing record as "nobody needs this": without the note it can also mean a wrong run store.
  */
-export async function markArchivedRunDeleted(root: string, runId: string): Promise<void> {
-  const marker = runDeletedMarker(root, runId);
-  // Neither the archive directory nor the note may lead somewhere else.
-  if (!(await isDirectory(path.dirname(marker))) || isArchivedRunDeleted(root, runId)) return;
-  await writeFile(marker, `${new Date().toISOString()}\n`, { flag: 'wx' });
+export async function markArchivedRunDeleted(
+  root: string,
+  runId: string,
+  familyId?: string,
+): Promise<void> {
+  if (!isRealArchive(root, runId) || readRunDeletion(root, runId)) return;
+  const note: RunDeletionNote = { deletedAt: new Date().toISOString(), familyId };
+  await writeFile(runDeletedMarker(root, runId), JSON.stringify(note), { flag: 'wx' });
 }
 
-export const isArchivedRunDeleted = (root: string, runId: string): boolean =>
-  Boolean(lstatSync(runDeletedMarker(root, runId), { throwIfNoEntry: false })?.isFile());
+/** The note `markArchivedRunDeleted` left, or undefined. An unreadable note throws. */
+export function readRunDeletion(root: string, runId: string): RunDeletionNote | undefined {
+  const marker = runDeletedMarker(root, runId);
+  if (!isRealArchive(root, runId) || !lstatSync(marker, { throwIfNoEntry: false })?.isFile())
+    return undefined;
+  return JSON.parse(readFileSync(marker, 'utf8')) as RunDeletionNote;
+}
 
 /** Why a run's archive stays as a whole, or which of its entries another run still needs. */
 export interface ArchiveHolds {
@@ -54,8 +74,11 @@ export interface ArchivePurgeOptions {
   maxAgeMs: number;
   now?: number;
   dryRun: boolean;
-  /** Keeps runs from being admitted while a decision is made and carried out. */
-  fence: (operation: () => Promise<void>) => Promise<void>;
+  /**
+   * Keeps runs from being admitted while a decision is made and carried out. False when an
+   * admission was already under way, so `operation` did not run.
+   */
+  fence: (operation: () => Promise<void>) => Promise<boolean>;
   /**
    * Reads what needs awaiting for these entries, and returns the decision itself: synchronous and
    * made from the runs as they are when it is called, so nothing can change before the storage goes.
@@ -118,27 +141,39 @@ async function expiredEntries(
   return expired;
 }
 
-/** Delete what a decision already took out of the archive, now or before the gateway stopped. */
-async function removeDetached(root: string, key: string, now: number): Promise<void> {
-  const detached = (await readdir(path.join(root, key))).filter(
-    (name) => name.startsWith(PURGING) && UUID.test(name.slice(PURGING.length)),
-  );
+const detachedPath = (directory: string) =>
+  path.join(path.dirname(directory), `${PURGING}${path.basename(directory)}`);
+
+/** Record the detached entries as purged, then delete them. */
+async function removeDetached(
+  root: string,
+  key: string,
+  detached: readonly ExpiredEntry[],
+  now: number,
+): Promise<void> {
   if (!detached.length) return;
-  const generations = new Set(detached.map((name) => name.slice(PURGING.length)));
-  const entries = (await readEntries(root, key)).filter((entry) => {
-    const directory = generationDirectory(root, key, entry);
-    return directory !== undefined && generations.has(path.basename(directory));
-  });
   await saveManifest(storageArchiveManifest(root, key), {
     runId: key,
-    entries: entries.map((entry) => ({
+    entries: detached.map(({ entry }) => ({
       ...entry,
       state: 'purged',
       purgedAt: entry.purgedAt ?? new Date(now).toISOString(),
     })),
   });
-  for (const name of detached)
-    await rm(path.join(root, key, name), { recursive: true, force: true });
+  for (const { directory } of detached)
+    await rm(detachedPath(directory), { recursive: true, force: true });
+}
+
+/** Settle what a stopped gateway left detached: recorded as purged goes, the rest goes back. */
+async function recoverDetached(root: string, key: string, now: number): Promise<void> {
+  const recorded: ExpiredEntry[] = [];
+  for (const entry of await readEntries(root, key)) {
+    const directory = generationDirectory(root, key, entry);
+    if (!directory || !(await isDirectory(detachedPath(directory)))) continue;
+    if (entry.state === 'purged') recorded.push({ entry, directory });
+    else renameSync(detachedPath(directory), directory);
+  }
+  await removeDetached(root, key, recorded, now);
 }
 
 async function purgeKey(
@@ -147,33 +182,40 @@ async function purgeKey(
   now: number,
 ): Promise<{ purged?: RunArchivePurge['purged'][number]; held?: string }> {
   const { archiveRoot } = options;
-  if (!options.dryRun) await removeDetached(archiveRoot, key, now);
+  if (!options.dryRun) await recoverDetached(archiveRoot, key, now);
   const expired = await expiredEntries(options, key, now);
   if (!expired.length) return {};
   const sizes = new Map<ExpiredEntry, number>();
   for (const item of expired) sizes.set(item, await diskBytes(item.directory));
-  let gone: ExpiredEntry[] = [];
+  let gone = expired;
   let held: string | undefined;
-  const decide = async (remove: boolean) => {
+  /** Ask again about what is left in `gone`; `settle` acts on the answer before anything awaits. */
+  const decide = async (settle: (kept: ExpiredEntry[]) => void = () => {}) => {
     const holds = await options.holds(
       SLOT_SCAFFOLDING.test(key) ? undefined : key,
-      expired.map(({ entry }) => entry),
+      gone.map(({ entry }) => entry),
     );
-    // From here to the last rename nothing awaits, so no run can come back into use in between.
     const { run, referenced } = holds();
-    gone = run ? [] : expired.filter(({ entry }) => !referenced.has(entry));
-    held = run ?? (referenced.size ? 'referenced by another run' : undefined);
-    if (remove)
-      for (const { directory } of gone)
-        renameSync(
-          directory,
-          path.join(path.dirname(directory), `${PURGING}${path.basename(directory)}`),
-        );
+    const kept = gone.filter(({ entry }) => run || referenced.has(entry));
+    gone = gone.filter((item) => !kept.includes(item));
+    held ??= run ?? (referenced.size ? 'referenced by another run' : undefined);
+    settle(kept);
   };
-  if (options.dryRun) await decide(false);
+  if (options.dryRun) await decide();
   else {
-    await options.fence(() => decide(true));
-    await removeDetached(archiveRoot, key, now);
+    const entered = await options.fence(async () => {
+      await decide(() => {
+        for (const { directory } of gone) renameSync(directory, detachedPath(directory));
+      });
+      // Slot rows were read before the renames. Read them again: a run that took a slot by then
+      // gets its storage back, and one that takes it later comes after the purge.
+      if (gone.length)
+        await decide((kept) => {
+          for (const { directory } of kept) renameSync(detachedPath(directory), directory);
+        });
+    });
+    if (!entered) return { held: 'a review workspace is being admitted' };
+    await removeDetached(archiveRoot, key, gone, now);
   }
   const bytes = gone.reduce((total, item) => total + sizes.get(item)!, 0);
   return {

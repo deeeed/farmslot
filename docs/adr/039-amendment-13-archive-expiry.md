@@ -19,7 +19,8 @@ the archive only grows. Two changes bound it:
   it forever) is deleted by the hourly retention turn and by `run.cleanup`.
 
 The purge asks the same questions as Amendment 8's hold, under the same admission locks, and takes
-the storage out of the archive in the same step as the answer. An archive stays while its run is unsettled, tagged `keep`, on an open or
+the storage out of the archive in the same step as the answer. It then asks once more, and puts the
+storage back if a run took its slot meanwhile. An archive stays while its run is unsettled, tagged `keep`, on an open or
 unreadable PR, read by an unsettled follow-up or holding its slot, and while a held run references
 the same storage. An archive whose run has no record stays as well, unless `run.delete` marked it:
 a missing record can also mean the gateway reads the wrong run store.
