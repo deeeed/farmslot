@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { NativeSessionEvent, NativeSessionResponse } from '@farmslot/protocol';
 
 import { VoiceTextInput } from '../../../components/VoiceTextInput';
+import { pickOption, useCardDraft, withEntry } from '../card-drafts';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 export function NativeRequestCard({
@@ -17,15 +17,14 @@ export function NativeRequestCard({
   attempted: boolean;
   respond: (requestId: string, response: NativeSessionResponse) => void;
 }) {
-  const [answers, setAnswers] = useState<Record<string, string[]>>({});
-  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
   const request = event.request;
+  const { draft, updateDraft } = useCardDraft(`request:${request?.id ?? ''}`);
   if (!request) return null;
   const questions = request.questions ?? [];
   const submittedAnswers = Object.fromEntries(
     questions.map((question) => {
-      const custom = customAnswers[question.id]?.trim();
-      return [question.id, custom ? [custom] : (answers[question.id] ?? [])];
+      const custom = draft.customInputs?.get(question.id)?.trim();
+      return [question.id, custom ? [custom] : (draft.selectedOptions?.get(question.id) ?? [])];
     }),
   );
   const locked = disabled || attempted || event.responseState === 'unknown';
@@ -65,7 +64,9 @@ export function NativeRequestCard({
             <View key={question.id} style={styles.card}>
               <Text style={styles.text}>{question.prompt}</Text>
               {question.options.map((option) => {
-                const selected = (answers[question.id] ?? []).includes(option.label);
+                const selected = (draft.selectedOptions?.get(question.id) ?? []).includes(
+                  option.label,
+                );
                 return (
                   <Pressable
                     key={option.label}
@@ -74,13 +75,12 @@ export function NativeRequestCard({
                     accessibilityState={{ selected, disabled: locked }}
                     style={[styles.button, selected && styles.selected, locked && styles.disabled]}
                     onPress={() =>
-                      setAnswers((current) => ({
-                        ...current,
-                        [question.id]: question.multiSelect
-                          ? selected
-                            ? (current[question.id] ?? []).filter((value) => value !== option.label)
-                            : [...(current[question.id] ?? []), option.label]
-                          : [option.label],
+                      updateDraft((current) => ({
+                        selectedOptions: pickOption(
+                          current.selectedOptions,
+                          question,
+                          option.label,
+                        ),
                       }))
                     }
                   >
@@ -98,9 +98,11 @@ export function NativeRequestCard({
                 placeholder="Custom answer"
                 editable={!locked}
                 style={styles.input}
-                value={customAnswers[question.id] ?? ''}
+                value={draft.customInputs?.get(question.id) ?? ''}
                 onChangeText={(value) =>
-                  setCustomAnswers((current) => ({ ...current, [question.id]: value }))
+                  updateDraft((current) => ({
+                    customInputs: withEntry(current.customInputs, question.id, value),
+                  }))
                 }
               />
             </View>

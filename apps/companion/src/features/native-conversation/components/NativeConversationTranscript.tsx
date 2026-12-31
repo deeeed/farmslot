@@ -24,6 +24,7 @@ import {
 } from '../../../lib/native-conversation';
 import { resolveThinkingOpenForMode } from '../../../lib/native-display-mode';
 import { VoiceClipCell } from '../../voice-clips/components/VoiceClipCell';
+import { CardDraftsProvider } from '../card-drafts';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { outlineStyles } from '../styles/native-outline.styles';
 import type {
@@ -391,27 +392,29 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
   return (
     <View style={outlineStyles.timeline}>
       {/* FlashList v2 measures its rows itself: no estimated item size. */}
-      <FlashList
-        ref={transcript.listRef}
-        testID="companion-native-transcript"
-        data={transcript.items}
-        extraData={transcript.listExtraData}
-        renderItem={renderItem}
-        keyExtractor={nativeTranscriptItemKey}
-        getItemType={nativeTranscriptItemType}
-        ItemSeparatorComponent={NativeTranscriptGap}
-        contentContainerStyle={styles.list}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={listHeader}
-        onLayout={transcript.onLayout}
-        onScroll={onScroll}
-        {...scrollGestures}
-        scrollEventThrottle={100}
-        onContentSizeChange={transcript.onContentSizeChange}
-        maintainVisibleContentPosition={KEEP_PLACE}
-        onStartReached={nearTop ? onLoadEarlier : undefined}
-        onStartReachedThreshold={LOAD_EARLIER_SCREENS}
-      />
+      <CardDraftsProvider value={transcript.cardDrafts}>
+        <FlashList
+          ref={transcript.listRef}
+          testID="companion-native-transcript"
+          data={transcript.items}
+          extraData={transcript.listExtraData}
+          renderItem={renderItem}
+          keyExtractor={nativeTranscriptItemKey}
+          getItemType={nativeTranscriptItemType}
+          ItemSeparatorComponent={NativeTranscriptGap}
+          contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={listHeader}
+          onLayout={transcript.onLayout}
+          onScroll={onScroll}
+          {...scrollGestures}
+          scrollEventThrottle={100}
+          onContentSizeChange={transcript.onContentSizeChange}
+          maintainVisibleContentPosition={KEEP_PLACE}
+          onStartReached={nearTop ? onLoadEarlier : undefined}
+          onStartReachedThreshold={LOAD_EARLIER_SCREENS}
+        />
+      </CardDraftsProvider>
       {historyWindow?.loadingEarlier ? (
         <View
           testID="companion-native-history-loading"

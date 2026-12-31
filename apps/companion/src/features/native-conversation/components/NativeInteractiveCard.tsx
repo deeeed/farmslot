@@ -34,6 +34,7 @@ import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
+import { pickOption, useCardDraft, withEntry, withoutEntry } from '../card-drafts';
 
 import { ClientSettingCard } from './ClientSettingCard';
 import {
@@ -111,8 +112,6 @@ export function NativeInteractiveCard({
   resolveArtifactUrl,
 }: NativeInteractiveCardProps) {
   const [localReceipt, setLocalReceipt] = useState<InteractiveCardReceipt>();
-  const [selectedOptions, setSelectedOptions] = useState<Map<string, string[]>>(() => new Map());
-  const [customInputs, setCustomInputs] = useState<Map<string, string>>(() => new Map());
   const [expandedDiffPaths, setExpandedDiffPaths] = useState<Set<string>>(() => new Set());
   const [failedMediaKeys, setFailedMediaKeys] = useState<Set<string>>(() => new Set());
   const [lightboxMediaFailed, setLightboxMediaFailed] = useState(false);
@@ -120,21 +119,22 @@ export function NativeInteractiveCard({
     item: InteractiveMediaItem;
     scope?: CompanionMediaPinScope;
   } | null>(null);
-  const [gateNote, setGateNote] = useState('');
-  const [confirmNote, setConfirmNote] = useState('');
-  const [project, setProject] = useState(card.kind === 'dispatch' ? (card.project ?? '') : '');
-  const [task, setTask] = useState(card.kind === 'dispatch' ? (card.task ?? '') : '');
-  const [flow, setFlow] = useState(card.kind === 'dispatch' ? (card.flow ?? '') : '');
-  const [machine, setMachine] = useState(card.kind === 'dispatch' ? (card.machine ?? '') : '');
-  const [slot, setSlot] = useState(card.kind === 'dispatch' ? (card.slot ?? '') : '');
-  const [, setPickerTick] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
 
   const cardSignature = useMemo(() => JSON.stringify(card), [card]);
   const cardIdentity = `${cardKey}::${cardSignature}`;
   const cardRef = useRef(card);
   cardRef.current = card;
+
+  // A card that scrolls out of the transcript unmounts; what was entered in it waits in the draft.
+  const { draft, updateDraft, clearDraft } = useCardDraft(cardIdentity);
+  const { selectedOptions, customInputs, gateNote = '', confirmNote = '' } = draft;
+  const { submitting = false, error = '' } = draft;
+  const seed = card.kind === 'dispatch' ? card : undefined;
+  const project = draft.project ?? seed?.project ?? '';
+  const task = draft.task ?? seed?.task ?? '';
+  const flow = draft.flow ?? seed?.flow ?? '';
+  const machine = draft.machine ?? seed?.machine ?? '';
+  const slot = draft.slot ?? seed?.slot ?? '';
 
   const mountedIdentityRef = useRef<string | null>(cardIdentity);
   mountedIdentityRef.current = cardIdentity;
@@ -149,23 +149,11 @@ export function NativeInteractiveCard({
   useEffect(() => {
     if (seededIdentityRef.current === cardIdentity) return;
     seededIdentityRef.current = cardIdentity;
-    const currentCard = cardRef.current;
     setLocalReceipt(undefined);
-    setSelectedOptions(new Map());
-    setCustomInputs(new Map());
     setExpandedDiffPaths(new Set());
     setFailedMediaKeys(new Set());
     setLightboxMediaFailed(false);
     setLightboxItem(null);
-    setGateNote('');
-    setConfirmNote('');
-    setProject(currentCard.kind === 'dispatch' ? (currentCard.project ?? '') : '');
-    setTask(currentCard.kind === 'dispatch' ? (currentCard.task ?? '') : '');
-    setFlow(currentCard.kind === 'dispatch' ? (currentCard.flow ?? '') : '');
-    setMachine(currentCard.kind === 'dispatch' ? (currentCard.machine ?? '') : '');
-    setSlot(currentCard.kind === 'dispatch' ? (currentCard.slot ?? '') : '');
-    setSubmitting(false);
-    setError('');
   }, [cardIdentity]);
 
   const previousReceiptPhaseRef = useRef(receipt?.phase);
@@ -176,12 +164,13 @@ export function NativeInteractiveCard({
     previousReceiptPhaseRef.current = receipt?.phase;
   }, [receipt]);
 
-  const dispatchPicker = useMemo(() => {
+  const seededPicker = useMemo(() => {
     const currentCard = cardRef.current;
     return currentCard.kind === 'dispatch'
       ? createSeededDispatchPicker(currentCard, modelCatalog)
       : undefined;
   }, [cardIdentity, modelCatalog]);
+  const dispatchPicker = draft.dispatchPicker ?? seededPicker;
 
   const effectiveReceipt =
     localReceipt?.phase === 'dismissed' ? localReceipt : (receipt ?? localReceipt);
@@ -196,7 +185,7 @@ export function NativeInteractiveCard({
       card.kind === 'visual' ? phase !== 'dismissed' && phase !== 'queued' : phase === 'open';
     if (!canDismiss || submitting) return;
     setLocalReceipt({ phase: 'dismissed' });
-    setError('');
+    clearDraft();
     onDismiss?.();
   };
 
@@ -207,33 +196,34 @@ export function NativeInteractiveCard({
         : locked;
     if (submitLocked) return false;
     const originIdentity = cardIdentity;
-    setSubmitting(true);
-    setError('');
+    updateDraft({ submitting: true, error: '' });
     try {
-      let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
-      if (onSubmitReply) {
-        const outcome = await onSubmitReply(replyText, summary);
-        if (mountedIdentityRef.current !== originIdentity) return false;
-        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
-          setError('Could not send selection. Check session status and try again.');
-          return false;
-        }
-        if (typeof outcome === 'object' && outcome.status === 'queued') {
-          nextReceipt = { phase: 'queued', commandId: outcome.commandId, summary };
-        }
+      const outcome = onSubmitReply ? await onSubmitReply(replyText, summary) : true;
+      if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
+        updateDraft({
+          submitting: false,
+          error: 'Could not send selection. Check session status and try again.',
+        });
+        return false;
       }
-      if (mountedIdentityRef.current !== originIdentity) return false;
-      setLocalReceipt(nextReceipt);
+      const queued = typeof outcome === 'object' && outcome.status === 'queued';
+      // A queued reply can still come back undelivered, and a visual card keeps pins added meanwhile.
+      if (queued || card.kind === 'visual') updateDraft({ submitting: false });
+      else clearDraft();
+      if (mountedIdentityRef.current === originIdentity) {
+        setLocalReceipt(
+          queued
+            ? { phase: 'queued', commandId: outcome.commandId, summary }
+            : { phase: 'submitted', summary },
+        );
+      }
       return true;
     } catch (cause) {
-      if (mountedIdentityRef.current === originIdentity) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
+      updateDraft({
+        submitting: false,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
       return false;
-    } finally {
-      if (mountedIdentityRef.current === originIdentity) {
-        setSubmitting(false);
-      }
     }
   };
 
@@ -901,10 +891,7 @@ export function NativeInteractiveCard({
           editable={!locked}
           style={[cardStyles.input, locked && cardStyles.disabled]}
           value={gateNote}
-          onChangeText={(value) => {
-            setGateNote(value);
-            setError('');
-          }}
+          onChangeText={(value) => updateDraft({ gateNote: value, error: '' })}
         />
 
         {renderLinks(card.links)}
@@ -1030,10 +1017,7 @@ export function NativeInteractiveCard({
             editable={!locked}
             style={[cardStyles.input, locked && cardStyles.disabled]}
             value={confirmNote}
-            onChangeText={(value) => {
-              setConfirmNote(value);
-              setError('');
-            }}
+            onChangeText={(value) => updateDraft({ confirmNote: value, error: '' })}
           />
         ) : null}
 
@@ -1140,7 +1124,7 @@ export function NativeInteractiveCard({
         {card.detail ? <Text style={cardStyles.detail}>{card.detail}</Text> : null}
 
         {card.questions.map((question, qIndex) => {
-          const picked = selectedOptions.get(question.id) ?? [];
+          const picked = selectedOptions?.get(question.id) ?? [];
           return (
             <View key={question.id} style={cardStyles.questionBlock}>
               <Text style={cardStyles.questionPrompt}>{question.prompt}</Text>
@@ -1158,29 +1142,19 @@ export function NativeInteractiveCard({
                       selected && cardStyles.optionCardSelected,
                       locked && cardStyles.disabled,
                     ]}
-                    onPress={() => {
-                      setSelectedOptions((current) => {
-                        const next = new Map(current);
-                        const prev = next.get(question.id) ?? [];
-                        next.set(
-                          question.id,
-                          question.multiSelect
-                            ? selected
-                              ? prev.filter((value) => value !== option.label)
-                              : [...prev, option.label]
-                            : [option.label],
-                        );
-                        return next;
-                      });
-                      if (!question.multiSelect && customInputs.get(question.id)) {
-                        setCustomInputs((current) => {
-                          const next = new Map(current);
-                          next.delete(question.id);
-                          return next;
-                        });
-                      }
-                      setError('');
-                    }}
+                    onPress={() =>
+                      updateDraft((current) => ({
+                        selectedOptions: pickOption(
+                          current.selectedOptions,
+                          question,
+                          option.label,
+                        ),
+                        ...(question.multiSelect
+                          ? {}
+                          : { customInputs: withoutEntry(current.customInputs, question.id) }),
+                        error: '',
+                      }))
+                    }
                   >
                     <View style={cardStyles.optionTopRow}>
                       <Text style={cardStyles.optionLabel}>{option.label}</Text>
@@ -1209,22 +1183,16 @@ export function NativeInteractiveCard({
                   placeholder="Or type a custom answer…"
                   editable={!locked}
                   style={[cardStyles.input, locked && cardStyles.disabled]}
-                  value={customInputs.get(question.id) ?? ''}
-                  onChangeText={(value) => {
-                    setCustomInputs((current) => {
-                      const next = new Map(current);
-                      next.set(question.id, value);
-                      return next;
-                    });
-                    if (!question.multiSelect && value.trim()) {
-                      setSelectedOptions((current) => {
-                        const next = new Map(current);
-                        next.delete(question.id);
-                        return next;
-                      });
-                    }
-                    setError('');
-                  }}
+                  value={customInputs?.get(question.id) ?? ''}
+                  onChangeText={(value) =>
+                    updateDraft((current) => ({
+                      customInputs: withEntry(current.customInputs, question.id, value),
+                      ...(!question.multiSelect && value.trim()
+                        ? { selectedOptions: withoutEntry(current.selectedOptions, question.id) }
+                        : {}),
+                      error: '',
+                    }))
+                  }
                 />
               ) : null}
             </View>
@@ -1315,10 +1283,7 @@ export function NativeInteractiveCard({
           autoCorrect={false}
           style={[cardStyles.input, locked && cardStyles.disabled]}
           value={project}
-          onChangeText={(value) => {
-            setProject(value);
-            setError('');
-          }}
+          onChangeText={(value) => updateDraft({ project: value, error: '' })}
         />
       </View>
 
@@ -1331,10 +1296,7 @@ export function NativeInteractiveCard({
           editable={!locked}
           style={[cardStyles.input, locked && cardStyles.disabled]}
           value={task}
-          onChangeText={(value) => {
-            setTask(value);
-            setError('');
-          }}
+          onChangeText={(value) => updateDraft({ task: value, error: '' })}
         />
       </View>
 
@@ -1355,10 +1317,7 @@ export function NativeInteractiveCard({
                   selected && cardStyles.chipSelected,
                   locked && cardStyles.disabled,
                 ]}
-                onPress={() => {
-                  setFlow(selected ? '' : flowOption);
-                  setError('');
-                }}
+                onPress={() => updateDraft({ flow: selected ? '' : flowOption, error: '' })}
               >
                 <Text style={[cardStyles.chipText, selected && cardStyles.chipTextSelected]}>
                   {flowOption}
@@ -1381,10 +1340,7 @@ export function NativeInteractiveCard({
             autoCorrect={false}
             style={[cardStyles.input, locked && cardStyles.disabled]}
             value={machine}
-            onChangeText={(value) => {
-              setMachine(value);
-              setError('');
-            }}
+            onChangeText={(value) => updateDraft({ machine: value, error: '' })}
           />
         </View>
         <View style={cardStyles.targetField}>
@@ -1398,10 +1354,7 @@ export function NativeInteractiveCard({
             autoCorrect={false}
             style={[cardStyles.input, locked && cardStyles.disabled]}
             value={slot}
-            onChangeText={(value) => {
-              setSlot(value);
-              setError('');
-            }}
+            onChangeText={(value) => updateDraft({ slot: value, error: '' })}
           />
         </View>
       </View>
@@ -1414,7 +1367,7 @@ export function NativeInteractiveCard({
             disabled={locked}
             discover={discoverModels}
             testID={`companion-interactive-dispatch-picker-${cardKey}`}
-            onChange={() => setPickerTick((tick) => tick + 1)}
+            onChange={() => updateDraft({ dispatchPicker })}
           />
         </View>
       ) : null}

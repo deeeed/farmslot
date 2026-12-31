@@ -16,7 +16,9 @@ import type { TranscriptScrollGestures } from './use-transcript-follow-scroll';
 
 interface FollowScroll {
   listRef: { current: unknown };
-  follow: { following: boolean };
+  follow: { following: boolean; unseen: number };
+  disclose: () => void;
+  handleJumpToLatest: () => void;
   onLayout: (event: { nativeEvent: { layout: { height: number } } }) => void;
   onScroll: (event: ScrollEvent) => void;
   scrollGestures: TranscriptScrollGestures;
@@ -24,9 +26,13 @@ interface FollowScroll {
 }
 type ScrollEvent = Parameters<TranscriptScrollGestures['onScrollEndDrag']>[0];
 
-function scrollAt(offset: number, height = 500): ScrollEvent {
+function scrollAt(offset: number, content = 1000): ScrollEvent {
   return {
-    nativeEvent: { contentOffset: { x: 0, y: offset }, layoutMeasurement: { width: 400, height } },
+    nativeEvent: {
+      contentOffset: { x: 0, y: offset },
+      contentSize: { width: 400, height: content },
+      layoutMeasurement: { width: 400, height: 500 },
+    },
   };
 }
 
@@ -79,7 +85,11 @@ function mountAtEnd(os = 'android') {
   const render = (input: typeof params) => hook.render(input) as FollowScroll;
   let scroll = render(params);
   let pins = 0;
-  scroll.listRef.current = { scrollToEnd: () => (pins += 1) };
+  const pin = () => (pins += 1);
+  scroll.listRef.current = {
+    scrollToEnd: pin,
+    scrollToOffset: pin,
+  };
   scroll.onLayout({ nativeEvent: { layout: { height: 500 } } });
   scroll.onContentSizeChange(0, 1000);
   scroll.onScroll(scrollAt(500));
@@ -93,6 +103,11 @@ function mountAtEnd(os = 'android') {
       return pins;
     },
     rerender: () => (scroll = render(params)),
+    /** Adds an entry, as one new event of the session does. */
+    receive: () => {
+      params.entries = entriesFrom(1, params.entries.length + 1);
+      scroll = render(params);
+    },
     advance: (ms: number) => (now += ms),
     blur: () => blurListeners.forEach((listener) => listener()),
     blurListenerCount: () => blurListeners.size,
@@ -119,7 +134,7 @@ test('a finger resting on the list mid-drag keeps holding its place until it lif
   list.advance(NATIVE_DRAG_HOLD_MS - 1);
   list.scroll.onContentSizeChange(0, 1050);
   assert.equal(list.pins, 0);
-  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(470));
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(480, 1050));
   list.scroll.onContentSizeChange(0, 1100);
   assert.equal(list.pins, 1);
 });
@@ -187,4 +202,83 @@ test('the list keeps its end in view when the bars around it resize it', () => {
   assert.equal(list.pins, 1);
   list.scroll.onLayout({ nativeEvent: { layout: { height: 468 } } });
   assert.equal(list.pins, 1);
+});
+
+/** The reader drags up to 300px and lets go, 200px above the end. */
+function scrollUp(list: ReturnType<typeof mountAtEnd>) {
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(300));
+}
+
+test('output that arrives before the next render does not pin a reader who just let go', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.scroll.onContentSizeChange(0, 1100);
+  assert.equal(list.pins, 0);
+});
+
+test('new messages, streamed text and size changes never move a reader who scrolled up', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.rerender();
+  for (let content = 1040; content <= 2000; content += 40) {
+    if (content % 200 === 0) list.receive();
+    list.scroll.onContentSizeChange(0, content);
+    list.scroll.onScroll(scrollAt(300, content));
+    list.rerender();
+  }
+  assert.equal(list.pins, 0);
+  assert.equal(list.scroll.follow.following, false);
+  assert.equal(list.scroll.follow.unseen, 5);
+});
+
+test('the list correcting its own offset does not make a reader follow', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.rerender();
+  // Rows above were measured 400px taller: the offset moves before the new height is reported.
+  list.scroll.onScroll(scrollAt(700, 1400));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, false);
+  list.scroll.onContentSizeChange(0, 1400);
+  assert.equal(list.pins, 0);
+});
+
+test('letting go during such a correction reads the height the scroll itself reports', () => {
+  const list = mountAtEnd();
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.onScroll(scrollAt(300));
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(700, 1400));
+  list.scroll.onContentSizeChange(0, 1400);
+  list.rerender();
+  assert.equal(list.pins, 0);
+  assert.equal(list.scroll.follow.following, false);
+});
+
+test('content that shrinks under a reader does not make them follow', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.rerender();
+  list.scroll.disclose();
+  list.scroll.onContentSizeChange(0, 820);
+  list.scroll.onScroll(scrollAt(300, 820));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, false);
+  list.scroll.onContentSizeChange(0, 1200);
+  assert.equal(list.pins, 0);
+});
+
+test('scrolling back to the end or jumping to latest follows again', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(500));
+  list.scroll.onContentSizeChange(0, 1100);
+  assert.equal(list.pins, 1);
+
+  scrollUp(list);
+  list.scroll.handleJumpToLatest();
+  assert.equal(list.pins, 2);
+  list.scroll.onContentSizeChange(0, 1200);
+  assert.equal(list.pins, 3);
 });

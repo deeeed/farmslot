@@ -21,7 +21,7 @@ import {
 
 /** The part of a scroll event the follow reads. */
 interface ScrollEvent {
-  nativeEvent: Pick<NativeScrollEvent, 'contentOffset' | 'layoutMeasurement'>;
+  nativeEvent: Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement'>;
 }
 
 export interface TranscriptScrollGestures {
@@ -35,7 +35,10 @@ export interface TranscriptScrollGestures {
  * The reader's drag or fling owns the list's place: new output does not pull it back to the end.
  * Where the reader lets go, or the fling stops, decides the follow through `onScroll`.
  */
-function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart: () => void) {
+function useReaderScrollHold(
+  onScroll: (event: ScrollEvent, byReader: boolean) => void,
+  onDragStart: () => void,
+) {
   const heldUntil = useRef(0);
   const holdMs = useRef(NATIVE_FLING_HOLD_MS);
   const hold = useCallback((ms = holdMs.current) => {
@@ -62,13 +65,13 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
       },
       onScrollEndDrag: (event) => {
         release();
-        onScroll(event);
+        onScroll(event, true);
       },
       onMomentumScrollBegin: () => hold(NATIVE_FLING_HOLD_MS),
       // Android can drop the last scroll event of a fling (scrollEventThrottle).
       onMomentumScrollEnd: (event) => {
         release();
-        onScroll(event);
+        onScroll(event, true);
       },
     }),
     [hold, onDragStart, onScroll, release],
@@ -76,8 +79,9 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
   // Each scroll event of a drag or fling is a sign of motion: the hold lasts while it moves.
   const onReaderScroll = useCallback(
     (event: ScrollEvent) => {
-      if (holding()) hold();
-      onScroll(event);
+      const byReader = holding();
+      if (byReader) hold();
+      onScroll(event, byReader);
     },
     [hold, holding, onScroll],
   );
@@ -87,24 +91,28 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
 /** Following again on a new conversation; counting the entries a reader away from the end missed. */
 function useFollowState(cardSessionScope: string, entries: readonly NativeTimelineEntry[]) {
   const [follow, setFollow] = useState(NATIVE_FOLLOW_LATEST);
+  // Changed at once, ahead of the render: the list can grow in between, and must not pin to the
+  // end for a reader who just left it.
   const followRef = useRef(follow);
-  followRef.current = follow;
+  const changeFollow = useCallback((change: (current: NativeFollow) => NativeFollow) => {
+    followRef.current = change(followRef.current);
+    setFollow(followRef.current);
+  }, []);
   const newest = useRef(entries.at(-1)?.key);
   useEffect(() => {
     newest.current = entries.at(-1)?.key;
-    setFollow(NATIVE_FOLLOW_LATEST);
+    changeFollow(() => NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
   useEffect(() => {
     const added = entriesAfter(entries, newest.current);
     newest.current = entries.at(-1)?.key;
-    if (added) setFollow((current) => nativeFollowGrew(current, added));
+    if (added) changeFollow((current) => nativeFollowGrew(current, added));
   }, [entries]);
-  const stopFollowing = useCallback(() => {
-    // The list can grow before the next render; it must not pin to the end then.
-    followRef.current = { ...followRef.current, following: false };
-    setFollow((current) => ({ ...current, following: false }));
-  }, []);
-  return { follow, setFollow, followRef, stopFollowing };
+  const stopFollowing = useCallback(
+    () => changeFollow((current) => ({ ...current, following: false })),
+    [changeFollow],
+  );
+  return { follow, changeFollow, followRef, stopFollowing };
 }
 
 /** Taking over from a scroll to the end, leaving the end on purpose, and how near the reader is to the oldest loaded row. */
@@ -147,7 +155,10 @@ export function useTranscriptFollowScroll(params: {
 }) {
   const { cardSessionScope, entries } = params;
   const listRef = useRef<FlashListRef<NativeTranscriptItem>>(null);
-  const { follow, setFollow, followRef, stopFollowing } = useFollowState(cardSessionScope, entries);
+  const { follow, changeFollow, followRef, stopFollowing } = useFollowState(
+    cardSessionScope,
+    entries,
+  );
   const { viewport, distanceFromEnd } = useViewport();
   const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
@@ -162,7 +173,12 @@ export function useTranscriptFollowScroll(params: {
     autoScrolling.current = nativeAwayFromEnd(
       contentHeight - viewport.current.offset - viewport.current.height,
     );
-    void listRef.current?.scrollToEnd({ animated: false });
+    // Not the list's own scrollToEnd: that one works for several frames before it moves, and lands
+    // on a reader who began to scroll away meanwhile. Rows measured after this pin again.
+    listRef.current?.scrollToOffset({
+      offset: Math.max(0, contentHeight - viewport.current.height),
+      animated: false,
+    });
   }, []);
 
   const reportFollow = useCallback(
@@ -173,8 +189,8 @@ export function useTranscriptFollowScroll(params: {
   useEffect(() => reportFollow(follow), [follow, reportFollow]);
 
   const onScroll = useCallback(
-    (event: ScrollEvent) => {
-      const { contentOffset, layoutMeasurement } = event.nativeEvent;
+    (event: ScrollEvent, byReader: boolean) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       // Content height comes only from onContentSizeChange; Android can deliver older scroll sizes late.
       viewport.current = {
         ...viewport.current,
@@ -187,11 +203,14 @@ export function useTranscriptFollowScroll(params: {
         reportFollow(followRef.current);
         return;
       }
-      const next = nativeFollowScrolled(followRef.current, distance);
-      reportFollow(next);
-      setFollow((current) => nativeFollowScrolled(current, distance));
+      // The list also moves on its own: it corrects its offset as rows above are measured, and is cut
+      // short when a turn folds. Only a reader who scrolls to the end, on both known heights, follows.
+      const returned = byReader && !nativeAwayFromEnd(distanceFromEnd(contentSize.height));
+      if (nativeAwayFromEnd(distance) || returned)
+        changeFollow((current) => nativeFollowScrolled(current, distance));
+      reportFollow(followRef.current);
     },
-    [distanceFromEnd, reportFollow],
+    [changeFollow, distanceFromEnd, reportFollow],
   );
   const { onDragStart, leaveEnd, isNearTop } = useReaderPlace(
     viewport,
@@ -211,10 +230,10 @@ export function useTranscriptFollowScroll(params: {
 
   const handleJumpToLatest = useCallback(() => {
     release();
-    setFollow(NATIVE_FOLLOW_LATEST);
+    changeFollow(() => NATIVE_FOLLOW_LATEST);
     // Instant, like Command Center: an animated scroll reports positions short of the end.
     scrollToLatest(viewport.current.content);
-  }, [release, scrollToLatest]);
+  }, [changeFollow, release, scrollToLatest]);
 
   // The bars around the list (live activity, read status, subagents) change its height: a reader
   // at the end stays there instead of the newest lines sliding under the composer.
@@ -236,13 +255,14 @@ export function useTranscriptFollowScroll(params: {
       const action = pins(disclosedRef.current);
       if (action === 'recheck') {
         disclosedRef.current = false;
-        const distance = distanceFromEnd(height);
-        setFollow((current) => nativeFollowScrolled(current, distance));
+        // Opening a cell can take the end away from the reader; closing one never brings it back.
+        if (nativeAwayFromEnd(distanceFromEnd(height)))
+          changeFollow((current) => nativeFollowScrolled(current, distanceFromEnd(height)));
       } else if (action === 'pin') {
         scrollToLatest(height);
       }
     },
-    [distanceFromEnd, pins, reportFollow, scrollToLatest],
+    [changeFollow, distanceFromEnd, pins, reportFollow, scrollToLatest],
   );
 
   return {
