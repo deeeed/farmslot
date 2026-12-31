@@ -64,6 +64,18 @@ export interface GatewayReleaseNotes {
   items: string[];
 }
 
+/** One socket the gateway serves, or is waiting to open. */
+export interface GatewayListener {
+  host: string;
+  port: number;
+  /** wss:// when true, ws:// when false. */
+  tls: boolean;
+  /** Who can reach it: this machine, one interface's network, or every interface. */
+  scope: 'loopback' | 'interface' | 'all';
+  /** `waiting`: this machine does not have `host` yet; the gateway keeps retrying. */
+  state: 'listening' | 'waiting';
+}
+
 /** How the gateway process is bound — relevant for LAN/Tailscale Companion pairing. */
 export interface GatewayListenInfo {
   /** Normalized bind host (`0.0.0.0` when all interfaces). */
@@ -75,6 +87,8 @@ export interface GatewayListenInfo {
   tlsPort?: number;
   /** Hosts the TLS listener's unexpired certs cover; wss:// URLs are advertised only for these. */
   tlsCertSans?: TlsCertSans;
+  /** Every socket, ws:// first; absent on older gateways and before the gateway binds. */
+  listeners?: GatewayListener[];
 }
 
 /** DNS and IP Subject Alternative Names a TLS certificate (or cert set) covers. */

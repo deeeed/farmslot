@@ -25,6 +25,7 @@ import {
   clearGatewayListenAddressForTests,
   getGatewayListenSnapshot,
   setGatewayListenAddress,
+  setGatewayListeners,
   setGatewayTlsListenPort,
 } from './listen-address.js';
 
@@ -123,6 +124,9 @@ test(
     assert.ok(material);
     // What the listener records once bound; /health and pairing both read this snapshot.
     setGatewayListenAddress('0.0.0.0', 7777);
+    setGatewayListeners(true, [
+      { host: '0.0.0.0', port: 7778, tls: true, scope: 'all', state: 'listening' },
+    ]);
     setGatewayTlsListenPort(7778, gatewayTlsCertCoverage(material));
     const later = Date.now() + 2 * 24 * 60 * 60 * 1000; // both test certs are valid for 1 day
     assert.deepEqual(getGatewayListenSnapshot()?.tlsCertSans?.dnsNames.sort(), [

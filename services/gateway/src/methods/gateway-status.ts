@@ -384,15 +384,7 @@ export async function gatewayStatus(
     observation: sourceObservation(),
     update,
     releaseNotes: gatewayReleaseNotes,
-    ...(listen
-      ? {
-          listen: {
-            host: listen.host,
-            port: listen.port,
-            remotePairingAllowed: listen.remotePairingAllowed,
-          },
-        }
-      : {}),
+    ...(listen ? { listen } : {}),
     capabilities: {
       experimentalWorkerHistory: workerSessionHistoryEnabled(),
     },

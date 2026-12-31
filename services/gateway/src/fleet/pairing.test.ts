@@ -14,8 +14,13 @@ function testHome(prefix: string): string {
   return home;
 }
 
-import { type PairingCreateParams, parseTailscaleDnsNameFromStatus } from '@farmslot/protocol';
+import {
+  type GatewayListener,
+  type PairingCreateParams,
+  parseTailscaleDnsNameFromStatus,
+} from '@farmslot/protocol';
 
+import { listenerScope } from '../core/listen-address.js';
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
 import { parseCredentialWire } from '../security/credential-secret.js';
 import { loadCredentialStore } from '../security/credential-store.js';
@@ -31,6 +36,11 @@ import {
   runTailscaleCommand,
   type TailscaleExec,
 } from './pairing.js';
+
+/** An open gateway socket; port 7778 is the TLS one. */
+function socket(host: string, port = 7801): GatewayListener {
+  return { host, port, tls: port === 7778, scope: listenerScope(host), state: 'listening' };
+}
 
 test('parseTailscaleDnsNameFromStatus extracts MagicDNS without trailing dot', () => {
   assert.equal(
@@ -626,7 +636,7 @@ test('reachablePairingCandidates emits direct TLS wss:// candidates filtered by 
       publicUrl: null,
       tailscaleServeUrls: [],
       directTlsPort: 7778,
-      listenHost: '192.168.1.12',
+      listeners: [socket('192.168.1.12'), socket('192.168.1.12', 7778)],
     },
   );
   assert.deepEqual(boundLanOnly, [
@@ -689,6 +699,7 @@ test('pairingCandidates matches Serve routes against bound listener port on loop
         host: '127.0.0.1',
         port: 7801,
         remotePairingAllowed: false,
+        listeners: [socket('127.0.0.1')],
       },
       interfaces: { en0: [ipv4('192.168.1.12')] },
       host: 'macpro',
@@ -738,6 +749,7 @@ test('pairingCandidates preserves forwarded params.port for direct plaintext can
         host: '0.0.0.0',
         port: 7801,
         remotePairingAllowed: true,
+        listeners: [socket('0.0.0.0')],
       },
       interfaces: { en0: [ipv4('192.168.1.12')] },
       host: 'macpro',
@@ -774,19 +786,28 @@ test('parseTailscaleServeRoutes verifies loopback upstream can reach bound liste
     },
   });
   assert.deepEqual(
-    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '192.168.1.10' }),
+    parseTailscaleServeRoutes(stdout, 7801, {
+      upstreamScheme: 'http',
+      listeners: [socket('192.168.1.10')],
+    }),
     [],
   );
   assert.deepEqual(
-    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '127.0.0.1' }),
+    parseTailscaleServeRoutes(stdout, 7801, {
+      upstreamScheme: 'http',
+      listeners: [socket('127.0.0.1')],
+    }),
     [{ gatewayUrl: 'wss://v4.tail73dab7.ts.net:7843/ws', servesUi: true }],
   );
   assert.deepEqual(
-    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '::1' }),
+    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listeners: [socket('::1')] }),
     [{ gatewayUrl: 'wss://v6.tail73dab7.ts.net:7844/ws', servesUi: true }],
   );
   assert.deepEqual(
-    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '0.0.0.0' }),
+    parseTailscaleServeRoutes(stdout, 7801, {
+      upstreamScheme: 'http',
+      listeners: [socket('0.0.0.0')],
+    }),
     [
       { gatewayUrl: 'wss://v4.tail73dab7.ts.net:7843/ws', servesUi: true },
       { gatewayUrl: 'wss://v6.tail73dab7.ts.net:7844/ws', servesUi: true },
@@ -805,7 +826,7 @@ test('reachablePairingCandidates merges servesUi:false from Serve when deduplica
       tailscaleServeRoutes: [
         { gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws', servesUi: false },
       ],
-      listenHost: 'macpro.local',
+      listeners: [socket('macpro.local')],
     },
   );
   assert.deepEqual(candidates, [
@@ -824,9 +845,10 @@ test('reachablePairingCandidates merges servesUi:false from Serve when deduplica
   ]);
 });
 
-test('pairingCandidates does not advertise loopback Serve routes when bound solely to a LAN IP', async () => {
+test('pairingCandidates follows the open sockets, not the configured host', async () => {
   const execTailscale: TailscaleExec = async (_command, args) => {
-    if (args[0] === 'status') return { stdout: '{}' };
+    if (args[0] === 'status')
+      return { stdout: JSON.stringify({ Self: { DNSName: 'macpro.tail73dab7.ts.net.' } }) };
     return {
       stdout: JSON.stringify({
         TCP: { '7843': { HTTPS: true } },
@@ -838,27 +860,38 @@ test('pairingCandidates does not advertise loopback Serve routes when bound sole
       }),
     };
   };
-  const result = await pairingCandidates(
-    { port: 7801 },
-    {
-      listenSnapshot: {
-        host: '192.168.1.12',
-        port: 7801,
-        remotePairingAllowed: true,
-      },
-      interfaces: { en0: [ipv4('192.168.1.12')], utun1: [ipv4('100.101.102.103')] },
-      host: 'macpro',
-      env: {},
-      execTailscale,
-    },
-  );
-  assert.deepEqual(result.candidates, [
-    {
-      gatewayUrl: 'ws://192.168.1.12:7801/ws',
-      profileName: 'macpro (LAN)',
-      kind: 'lan',
-    },
+  const urls = async (listeners: GatewayListener[]) =>
+    (
+      await pairingCandidates(
+        { port: 7801 },
+        {
+          listenSnapshot: {
+            host: '100.101.102.103',
+            port: 7801,
+            remotePairingAllowed: true,
+            tlsPort: 7778,
+            listeners,
+          },
+          interfaces: { en0: [ipv4('192.168.1.12')], utun1: [ipv4('100.101.102.103')] },
+          host: 'macpro',
+          env: {},
+          execTailscale,
+        },
+      )
+    ).candidates.map(({ gatewayUrl }) => gatewayUrl);
+  const serve = 'wss://macpro.tail73dab7.ts.net:7843/ws';
+  const direct = ['ws://macpro.tail73dab7.ts.net:7801/ws', 'ws://100.101.102.103:7801/ws'];
+  const waitingTls: GatewayListener = { ...socket('100.101.102.103', 7778), state: 'waiting' };
+
+  assert.deepEqual(await urls([socket('100.101.102.103')]), direct);
+  assert.deepEqual(await urls([socket('127.0.0.1'), socket('100.101.102.103'), waitingTls]), [
+    serve,
+    ...direct,
   ]);
+  assert.deepEqual(
+    await urls([socket('127.0.0.1'), { ...socket('100.101.102.103'), state: 'waiting' }]),
+    [serve],
+  );
 });
 
 test('pairingCandidates includes bound direct TLS port filtered by SANs and strictly matches https:// Serve upstream', async () => {
@@ -887,6 +920,7 @@ test('pairingCandidates includes bound direct TLS port filtered by SANs and stri
         remotePairingAllowed: true,
         tlsPort: 7778,
         tlsCertSans: { dnsNames: ['localhost'], ipAddresses: ['127.0.0.1', '192.168.1.12'] },
+        listeners: [socket('0.0.0.0'), socket('0.0.0.0', 7778)],
       },
       interfaces: { en0: [ipv4('192.168.1.12')], utun1: [ipv4('100.101.102.103')] },
       host: 'macpro',

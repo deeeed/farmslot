@@ -14,11 +14,11 @@ import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   type GatewayInstance,
   GatewayService,
-  plistString,
   sameRealPath,
   type ServiceHost,
   systemServiceHost,
 } from '../gateway-service.js';
+import { plistString } from '../plist-xml.js';
 
 import {
   AddError,
