@@ -5,6 +5,7 @@ import {
   Key,
   matchesKey,
   truncateToWidth,
+  wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
 
 import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
@@ -27,6 +28,8 @@ export interface VoiceDictationHost {
   context: () => VoiceTranscriptionContext;
   insert: (transcript: string) => void;
   notify: (message: string) => void;
+  /** Whether the pane is too short to show what `notify` is given. */
+  compact: () => boolean;
   /** The bar changed. */
   refresh: () => void;
 }
@@ -58,9 +61,14 @@ export function insertTranscript(editor: Editor, transcript: string): void {
   );
 }
 
-/** The dictation of a chat and, as a component, its bar: one line, or none while idle. */
+/** Rows a problem may take in a compact pane. */
+const PROBLEM_ROWS = 3;
+
+/** The dictation of a chat and, as a component, its bar, which takes no rows while idle. */
 export class VoiceDictation implements Component {
   private current: Dictation | undefined;
+  /** Why the last dictation failed, until the next key. */
+  private problem = '';
   /** Cancelled recordings stay here until their process is gone. */
   private readonly recorders = new Set<VoiceRecorder>();
 
@@ -74,6 +82,7 @@ export class VoiceDictation implements Component {
 
   /** Takes the keys of a dictation. Everything else still edits the draft. */
   handleKey(data: string): boolean {
+    this.problem = '';
     if (matchesKey(data, Key.alt('v'))) {
       this.toggle();
       return true;
@@ -105,6 +114,8 @@ export class VoiceDictation implements Component {
   invalidate(): void {}
 
   render(width: number): string[] {
+    if (this.problem && this.host.compact())
+      return wrapTextWithAnsi(ansi.yellow(this.problem), width).slice(0, PROBLEM_ROWS);
     const line = this.bar();
     return line ? [truncateToWidth(` ${line}`, width)] : [];
   }
@@ -125,6 +136,12 @@ export class VoiceDictation implements Component {
       : `${status}${ansi.dim(' · Enter or Alt+V stop · Esc cancel')}`;
   }
 
+  private fail(problem: string): void {
+    this.cancel();
+    this.problem = problem;
+    this.host.notify(problem);
+  }
+
   private stop(dictation: Dictation): void {
     dictation.transcribing = {};
     dictation.recorder.stop();
@@ -141,9 +158,8 @@ export class VoiceDictation implements Component {
     }
     if (!capability || this.current !== dictation) return;
     if (!capability.enabled) {
-      this.cancel();
-      this.host.notify(
-        'Voice dictation is disabled on this gateway. Set FARMSLOT_VOICE_STT_ENABLED=1 there to enable it.',
+      this.fail(
+        'Voice dictation is off on this gateway. Check FARMSLOT_VOICE_STT_ENABLED=1 and the other FARMSLOT_VOICE_STT_* settings there.',
       );
       return;
     }
@@ -192,8 +208,7 @@ export class VoiceDictation implements Component {
     } catch (error) {
       // After a cancel the aborted upload rejects, which is what the operator asked for.
       if (this.current !== dictation) return;
-      this.current = undefined;
-      this.host.notify(errorMessage(error));
+      this.fail(errorMessage(error));
     }
   }
 }

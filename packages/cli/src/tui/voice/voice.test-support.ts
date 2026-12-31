@@ -43,6 +43,7 @@ export function isAlive(pid: number): boolean {
 
 export interface TestRecorder {
   command: RecorderCommand;
+  started: () => boolean;
   /** Resolves once the process runs. */
   pid: () => Promise<number>;
 }
@@ -60,10 +61,12 @@ export function testRecorder(
     require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
     const pcm = Buffer.from(${JSON.stringify(tone(100, amplitude).toString('base64'))}, 'base64');
     setInterval(() => process.stdout.write(pcm), 10);`;
+  const started = () => existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== '';
   return {
+    started,
     command: { bin: process.execPath, args: ['-e', script] },
     pid: async () => {
-      await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8') !== '', 'recorder');
+      await until(started, 'recorder');
       return Number(readFileSync(pidFile, 'utf8'));
     },
   };

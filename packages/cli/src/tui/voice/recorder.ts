@@ -62,10 +62,9 @@ export class VoiceRecorder {
    * Rejects with a `VoiceRecorderError` when there is no audio.
    */
   readonly finished: Promise<Buffer | null>;
-  /** The recording ends at this size. It may change while it runs. */
-  maxBytes = maxPcmBytes(DEFAULT_MAX_UPLOAD_BYTES);
   private readonly chunks: Buffer[] = [];
   private bytes = 0;
+  private limit = maxPcmBytes(DEFAULT_MAX_UPLOAD_BYTES);
   private ending: 'stop' | 'cancel' | undefined;
   private terminate: (() => void) | undefined;
 
@@ -74,6 +73,16 @@ export class VoiceRecorder {
     private readonly onAudio: (chunk: Buffer) => void,
   ) {
     this.finished = this.record(commands);
+  }
+
+  get maxBytes(): number {
+    return this.limit;
+  }
+
+  /** The recording ends at this size: at once if it is already longer, keeping that much. */
+  set maxBytes(bytes: number) {
+    this.limit = bytes;
+    if (this.bytes >= bytes) this.stop();
   }
 
   /** Ends the recording and keeps its audio. */
@@ -91,7 +100,7 @@ export class VoiceRecorder {
   }
 
   private async record(commands: readonly RecorderCommand[]): Promise<Buffer | null> {
-    const limit = setTimeout(() => this.stop(), VOICE_MAX_DURATION_MS);
+    const timeout = setTimeout(() => this.stop(), VOICE_MAX_DURATION_MS);
     const failures: string[] = [];
     try {
       for (const command of commands) {
@@ -100,21 +109,21 @@ export class VoiceRecorder {
         if (failure) failures.push(failure);
       }
     } finally {
-      clearTimeout(limit);
+      clearTimeout(timeout);
     }
     if (this.ending === 'cancel') return null;
-    if (this.bytes > 0) return Buffer.concat(this.chunks);
+    if (this.bytes > 0) return Buffer.concat(this.chunks).subarray(0, this.limit);
     if (this.ending) throw new VoiceRecorderError('No audio was captured. Speak, then stop.');
     throw openFailure(failures);
   }
 
   private accept(chunk: Buffer): void {
-    if (this.ending === 'cancel' || this.bytes >= this.maxBytes) return;
-    const kept = chunk.subarray(0, this.maxBytes - this.bytes);
+    if (this.ending === 'cancel' || this.bytes >= this.limit) return;
+    const kept = chunk.subarray(0, this.limit - this.bytes);
     this.chunks.push(kept);
     this.bytes += kept.length;
     this.onAudio(kept);
-    if (this.bytes >= this.maxBytes) this.stop();
+    if (this.bytes >= this.limit) this.stop();
   }
 
   /** Runs one recorder until it is reaped. Returns why it failed, or null if it is not installed. */

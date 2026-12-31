@@ -63,6 +63,16 @@ test('a recording ends by itself at the size limit', async () => {
   assert.equal((await roomy.finished)?.length, 120 * 32_000, 'two minutes');
 });
 
+test('a limit that arrives below what is already captured ends the recording at that size', async (t) => {
+  const source = testRecorder(t);
+  let heard = 0;
+  const recorder = new VoiceRecorder([source.command], (chunk) => (heard += chunk.length));
+  await until(() => heard > 32_000, 'a second of audio');
+  recorder.maxBytes = 16_000;
+  assert.equal((await recorder.finished)?.length, 16_000);
+  assert.equal(isAlive(await source.pid()), false);
+});
+
 test('the next recorder takes over from one that is missing or cannot open the input', async (t) => {
   const broken = {
     bin: process.execPath,

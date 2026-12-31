@@ -7,7 +7,6 @@ import test from 'node:test';
 import { stripTerminalSequences, Text, visibleWidth } from '@earendil-works/pi-tui';
 
 import {
-  type CopilotRuntimeSession,
   type EventFrame,
   Events,
   formatChoiceCardReply,
@@ -39,6 +38,7 @@ import {
   resolveBrowserOpenCommand,
 } from './chat-interactive-cards.js';
 import {
+  makeCopilotRuntime,
   makeSession,
   makeSubscribeResult,
   screenText,
@@ -64,69 +64,6 @@ import {
   parseQuestionAnswerInput,
   wrapTranscriptRows,
 } from './chat-view-model.js';
-
-function makeCopilotRuntime(overrides: Partial<CopilotRuntimeSession> = {}): CopilotRuntimeSession {
-  return {
-    runtimeId: 'gateway-copilot',
-    status: 'stopped',
-    nativeSession: {
-      sessionId: 'cccccccc-0000-4000-8000-000000000001',
-      executionNodeId: 'local',
-    },
-    runner: 'claude',
-    model: 'claude-sonnet-4-6',
-    autostart: false,
-    safetyTier: 'sandboxed',
-    checkout: {
-      path: '/dev/farmslot',
-      branch: 'main',
-      head: 'abc1234',
-      dirtyFileCount: 0,
-      dirtyPaths: [],
-    },
-    workload: {
-      severity: 'normal',
-      totals: {
-        implementation: 0,
-        review: 0,
-        reviewRework: 0,
-        ciFix: 0,
-        fullQa: 0,
-        recipe: 0,
-        prepare: 0,
-        devServer: 0,
-        copilot: 0,
-        total: 0,
-      },
-      hosts: [],
-      policy: {
-        singleton: true,
-        automaticCancellation: false,
-        automaticDispatch: false,
-        automaticFanOut: false,
-      },
-    },
-    lastDelivery: {
-      id: 'del-1',
-      state: 'idle',
-      requestedAt: '2026-12-03T00:00:00Z',
-    },
-    updatedAt: '2026-12-03T00:00:00Z',
-    dangerousLaunch: {
-      fingerprint: 'fp-1',
-      typedPhrase: 'RUN DANGEROUS COPILOT',
-      warning: 'Dangerous mode grants unrestricted tool execution.',
-      checkout: '/dev/farmslot',
-      branch: 'main',
-      head: 'abc1234',
-      dirtyFileCount: 0,
-      runner: 'claude',
-      model: 'claude-sonnet-4-6',
-      safetyTier: 'dangerous',
-    },
-    ...overrides,
-  };
-}
 
 test('chat-view-model parses slash commands, cycles modes, and formats header/transcript rows', () => {
   assert.equal(cycleChatDisplayMode('quiet'), 'standard');

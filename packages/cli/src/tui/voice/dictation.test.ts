@@ -2,11 +2,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { type GatewayVoiceSttCapability, Methods } from '@farmslot/protocol';
+import {
+  type CopilotRuntimeSession,
+  type EventFrame,
+  Events,
+  type GatewayVoiceSttCapability,
+  Methods,
+} from '@farmslot/protocol';
 import { decodeVoiceTranscriptionContext } from '@farmslot/protocol/voice';
 
 import type { GatewayConnection } from '../../gateway-client.js';
 import {
+  makeCopilotRuntime,
   makeSession,
   makeSubscribeResult,
   screenText,
@@ -24,6 +31,7 @@ import {
   speechServer,
   testRecorder,
   type TestScope,
+  until,
 } from './voice.test-support.js';
 
 const ALT_V = '\x1bv';
@@ -31,36 +39,53 @@ const ENTER = '\r';
 const ESCAPE = '\x1b';
 const LEFT = '\x1b[D';
 
+interface ChatOverrides {
+  voiceStt?: Partial<GatewayVoiceSttCapability>;
+  copilot?: CopilotRuntimeSession;
+  rows?: number;
+}
+
 function openChat(
   t: TestScope,
   gatewayUrl: string,
   recorders: RecorderCommand[],
-  voiceStt: Partial<GatewayVoiceSttCapability> = { enabled: true, maxBytes: 25_000_000 },
+  { voiceStt = { enabled: true, maxBytes: 25_000_000 }, copilot, rows = 24 }: ChatOverrides = {},
 ) {
-  const session = makeSession();
+  const sessions = [makeSession()];
   const sent: unknown[] = [];
+  const listeners = new Set<(event: EventFrame) => void>();
   const connection: GatewayConnection = {
     call: async <T>(method: string, params?: unknown): Promise<T> => {
-      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) return makeSubscribeResult(session) as T;
-      if (method === Methods.NATIVE_SESSION_SEND) sent.push((params as { text: string }).text);
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        const { sessionId } = params as { sessionId: string };
+        return makeSubscribeResult(sessions.find(({ id }) => id === sessionId)!) as T;
+      }
       if (method === Methods.GATEWAY_STATUS) return { voiceStt } as T;
-      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [session] } as T;
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) sent.push((params as { text: string }).text);
       return { submitted: true, accepted: true, state: 'accepted' } as T;
     },
-    onEvent: () => () => undefined,
+    onEvent: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     onClose: () => () => undefined,
     currentCredentials: async () => ({ token: 'fsa_test' }),
     close: () => undefined,
   };
-  const terminal = new VirtualTerminal(110, 24);
+  const terminal = new VirtualTerminal(110, rows);
   const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl,
-    initialSession: session,
+    initialSession: sessions[0],
+    copilot,
     terminal,
     voiceRecorders: recorders,
   });
-  return { handle, terminal, sent };
+  const emit = (event: string, payload: unknown) => {
+    for (const listener of listeners) listener({ type: 'event', event, payload } as EventFrame);
+  };
+  return { handle, terminal, sent, sessions, emit };
 }
 
 test('Alt+V records, Enter stops, and the transcript joins the draft without being sent', async (t) => {
@@ -113,28 +138,25 @@ test('Esc cancels a recording and an upload, and keeps the draft', async (t) => 
   assert.equal(isAlive(pid), false);
   terminal.send(ALT_V);
   await waitForScreen(handle, /Transcribing…/u);
-  for (let i = 0; i < 200 && !requests.length; i += 1)
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => requests.length === 1, 'the upload');
   terminal.send(ESCAPE);
   assert.match(await waitForScreen(handle, /dictation cancelled/u), /keep me/u);
-  for (let i = 0; i < 200 && !aborted; i += 1)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(aborted, true, 'the upload is given up');
+  await until(() => aborted, 'the upload to be given up');
 });
 
-test('/voice starts a recording, and a flat input is called out', async (t) => {
+test('/voice keeps the text after it as the draft, and a flat input is called out', async (t) => {
   const { gatewayUrl } = await speechServer(t, (res) =>
     sendRefusal(res, 422, 'No speech was detected in the audio.'),
   );
   const { handle, terminal, sent } = openChat(t, gatewayUrl, [
     testRecorder(t, { amplitude: 0 }).command,
   ]);
-  terminal.type('/voice ');
+  terminal.type('/voice fix the');
   terminal.send(ENTER);
-  await waitForScreen(handle, /no signal — check default mic/u, 300);
-  terminal.type('draft');
+  assert.match(await waitForScreen(handle, /no signal — check default mic/u, 300), /^ fix the/mu);
+  terminal.type(' draft');
   terminal.send(ENTER);
-  assert.match(await waitForScreen(handle, /No speech was detected/u, 200), /draft/u);
+  assert.match(await waitForScreen(handle, /No speech was detected/u, 200), /^ fix the draft/mu);
   assert.deepEqual(sent, []);
 
   const suggestions = await createChatSlashAutocompleteProvider().getSuggestions(['/vo'], 0, 3, {
@@ -168,8 +190,7 @@ test('a missing recorder and a refused upload are reported, and the draft stays'
 test('the gateway limits the recording, and ends it when voice is disabled', async (t) => {
   const { gatewayUrl, requests } = await speechServer(t, (res) => sendTranscript(res, 'in time'));
   const limited = openChat(t, gatewayUrl, [testRecorder(t).command], {
-    enabled: true,
-    maxBytes: 44 + 2 * 32_000,
+    voiceStt: { enabled: true, maxBytes: 44 + 2 * 32_000 },
   });
   limited.terminal.send(ALT_V);
   await waitForScreen(limited.handle, /● REC 0:01 \/ 0:02/u, 200);
@@ -177,27 +198,79 @@ test('the gateway limits the recording, and ends it when voice is disabled', asy
   assert.equal(requests[0]?.body.length, 44 + 2 * 32_000);
 
   const source = testRecorder(t);
-  const disabled = openChat(t, gatewayUrl, [source.command], { enabled: false });
+  const disabled = openChat(t, gatewayUrl, [source.command], {
+    voiceStt: { enabled: false },
+  });
   disabled.terminal.type('draft');
   disabled.terminal.send(ALT_V);
-  assert.match(await waitForScreen(disabled.handle, /disabled on this gateway/u, 200), /draft/u);
+  assert.match(await waitForScreen(disabled.handle, /off on this gateway/u, 200), /draft/u);
   assert.equal(requests.length, 1);
 });
 
-test('Alt+V does nothing while the transcript search or the picker owns the keys', async (t) => {
+test('a dictation ends with its conversation when Co-Pilot rotates to a new session', async (t) => {
+  let answer = () => undefined as void;
+  const { gatewayUrl, requests } = await speechServer(t, (res) => {
+    answer = () => sendTranscript(res, 'too late');
+  });
+  const at = (sessionId: string) => ({
+    status: 'running' as const,
+    nativeSession: { sessionId, executionNodeId: 'local' },
+  });
+  for (const phase of ['recording', 'transcribing'] as const) {
+    const source = testRecorder(t);
+    const next = makeSession({ id: '22222222-2222-4222-8222-222222222222', name: 'rotated' });
+    const { handle, terminal, sessions, emit } = openChat(t, gatewayUrl, [source.command], {
+      copilot: makeCopilotRuntime(at(makeSession().id)),
+    });
+    terminal.type('draft');
+    terminal.send(ALT_V);
+    await waitForScreen(handle, /● REC 0:0[1-9]/u, 200);
+    if (phase === 'transcribing') {
+      terminal.send(ALT_V);
+      await until(() => requests.length === 1, 'the upload');
+    }
+    sessions.push(next);
+    emit(Events.COPILOT_RUNTIME_UPDATED, { session: makeCopilotRuntime(at(next.id)) });
+    const rotated = await waitForScreen(handle, /rotated to a fresh session/u, 200);
+    assert.match(rotated, /draft/u);
+    assert.doesNotMatch(rotated, /● REC|Transcribing/u);
+    answer();
+    const pid = await source.pid();
+    await until(() => !isAlive(pid), 'the recorder to end');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.doesNotMatch(screenText(handle), /too late/u);
+  }
+});
+
+test('a pane too short for the footer still says why a dictation failed', async (t) => {
   const { gatewayUrl } = await speechServer(t, (res) => sendTranscript(res, 'x'));
-  const { handle, terminal } = openChat(t, gatewayUrl, [testRecorder(t).command]);
+  const missing = [{ bin: 'farmslot-no-such-recorder', args: [] }];
+  const { handle, terminal } = openChat(t, gatewayUrl, missing, { rows: 12 });
+  terminal.type('draft');
+  terminal.send(ALT_V);
+  assert.match(await waitForScreen(handle, /No audio recorder found/u), /draft/u);
+  terminal.type('s');
+  assert.match(await waitForScreen(handle, /drafts/u), /drafts/u);
+  assert.doesNotMatch(screenText(handle), /No audio recorder/u);
+});
+
+test('Alt+V starts nothing while an overlay or the picker owns the keys', async (t) => {
+  const { gatewayUrl } = await speechServer(t, (res) => sendTranscript(res, 'x'));
+  const source = testRecorder(t);
+  const { handle, terminal } = openChat(t, gatewayUrl, [source.command]);
   await waitForScreen(handle, /lead/u);
   const overlay = handle.tui.showOverlay({ render: () => ['search'], invalidate: () => undefined });
   assert.equal(handle.tui.hasOverlay(), true);
   terminal.send(ALT_V);
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert.doesNotMatch(screenText(handle), /● REC/u);
   overlay.hide();
   terminal.send(ESCAPE); // To the picker.
   terminal.send(ALT_V);
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert.doesNotMatch(screenText(handle), /● REC/u);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(source.started(), false);
+  terminal.send(ENTER); // Back in the conversation the same recorder does start.
+  await waitForScreen(handle, /message>/u);
+  terminal.send(ALT_V);
+  await source.pid();
 });
 
 test('Ctrl+C, SIGTERM and detach leave no recorder behind', async (t) => {

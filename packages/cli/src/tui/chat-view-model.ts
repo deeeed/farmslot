@@ -118,7 +118,7 @@ export type ChatSlashAction =
   | { kind: 'diff' }
   | { kind: 'model'; arg: string }
   | { kind: 'stats' }
-  | { kind: 'voice' }
+  | { kind: 'voice'; draft: string }
   | { kind: 'detach' }
   | { kind: 'sessions' }
   | { kind: 'help' }
@@ -153,6 +153,8 @@ export function parseChatComposerInput(raw: string): ChatSlashAction {
       if (!arg) return { kind: 'open' };
       if (/^\d+$/.test(arg) && Number(arg) >= 1) return { kind: 'open', index: Number(arg) };
       return { kind: 'error', message: 'Usage: /open [index]' };
+    case '/voice':
+      return { kind: 'voice', draft: arg };
     case '/card':
       return { kind: 'card', arg };
     case '/model':

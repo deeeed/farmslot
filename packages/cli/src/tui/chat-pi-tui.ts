@@ -649,6 +649,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       notice = message;
       syncUi();
     },
+    compact: () => terminal.rows < 13, // Where the footer goes.
     refresh: () => tui.requestRender(),
   });
   const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
@@ -681,8 +682,10 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     };
     instance.onSubmit = (text) => {
       if (busy) return;
-      if (parseChatComposerInput(text).kind === 'voice') voice.toggle();
-      else void submitComposer(text);
+      const action = parseChatComposerInput(text);
+      if (action.kind !== 'voice') return void submitComposer(text);
+      instance.setText(action.draft);
+      voice.toggle();
     };
     return instance;
   }
@@ -692,6 +695,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
   /** Recreate the editor on session switch so undo history and kill-ring state stay session-scoped. */
   function resetEditor(preserveChatDraft?: string): void {
+    voice.cancel(); // What was said belongs to the conversation that is left.
     editor = createSessionEditor();
     if (preserveChatDraft) {
       editor.setText(preserveChatDraft);
@@ -1595,7 +1599,6 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   // --- Navigation & Gateway RPC actions ---
   function openPickerEntry(entry: ChatPickerEntry): void {
     navEpoch += 1;
-    voice.cancel();
     pickerSubMode = 'list';
     filterInput.setValue('');
     pickerList.setFilter('');
@@ -1615,7 +1618,6 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
   function returnToPicker(): void {
     navEpoch += 1;
-    voice.cancel();
     selectedSession = undefined;
     focusedStoppedCopilot = false;
     pickerSubMode = 'list';
