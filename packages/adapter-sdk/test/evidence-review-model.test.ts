@@ -744,7 +744,7 @@ test('identical video bytes retain distinct original clocks and playback identit
   assert.equal(view.steps[0]?.cue, null);
   assert.deepEqual(
     view.videos.map(({ steps }) => steps?.map(({ seekMs, startMs }) => [seekMs, startMs])),
-    [[[1_500, 1_500]], [[500, 0]]],
+    [[[1_400, 1_400]], [[500, 0]]], // The first recording's last frame is at 1,400 ms.
   );
 });
 
