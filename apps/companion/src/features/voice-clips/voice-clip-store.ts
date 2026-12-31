@@ -12,6 +12,7 @@ import {
   type VoiceClipEngine,
   type VoiceClipHeldDraft,
   type VoiceClipIntent,
+  voiceClipOwnedBy,
   type VoiceClipOwner,
 } from './voice-clip';
 
@@ -91,8 +92,11 @@ export class VoiceClipStore {
   private readonly writes = new Map<string, Promise<void>>();
   private restoring: Promise<void> | null = null;
   private damagedRecords = 0;
-  /** Recordings that are running, with what their speakers were likely to say. */
-  private readonly claims = new Map<string, VoiceTranscriptionContext | undefined>();
+  /** Recordings that are running or being saved. */
+  private readonly claims = new Map<
+    string,
+    Pick<VoiceClipClaim, 'owner' | 'field' | 'context'> & { forgotten?: boolean }
+  >();
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -131,7 +135,7 @@ export class VoiceClipStore {
    * the next launch finds the file by it. Rejects when it cannot be written: do not record then.
    */
   async claim({ id, owner, field, context, ...recording }: VoiceClipClaim): Promise<void> {
-    this.claims.set(id, context);
+    this.claims.set(id, { owner, field, context });
     const clip = this.newClip(id, { owner, field, ...recording, mimeType: '', durationMs: 0 });
     try {
       await this.enqueueWrite(id, () =>
@@ -155,7 +159,12 @@ export class VoiceClipStore {
   async add(input: NewVoiceClip): Promise<string> {
     const id = input.id ?? this.deps.createId();
     const clip = this.newClip(id, input);
+    const forgotten = this.claims.get(id)?.forgotten;
     this.claims.delete(id);
+    if (forgotten) {
+      this.remove(clip);
+      return id;
+    }
     this.publish([...this.clips, clip]);
     await this.save(id);
     if (!input.interruption) void this.transcribe(id, clip.engine, clip.modelId);
@@ -184,6 +193,17 @@ export class VoiceClipStore {
     if (!clip || clip.stage === 'sending') return undefined;
     this.remove(clip);
     return clip;
+  }
+
+  /**
+   * Deletes what this owner dictated into a field whose draft was dropped, also a recording that is
+   * still running or being saved. What they dictate into the field after this is kept.
+   */
+  forgetField(owner: VoiceClipOwner, field: string): void {
+    for (const claim of this.claims.values())
+      if (claim.field === field && voiceClipOwnedBy(claim.owner, owner)) claim.forgotten = true;
+    for (const clip of this.clips)
+      if (clip.field === field && voiceClipOwnedBy(clip, owner)) this.discard(clip.id);
   }
 
   /** Claims a transcribed clip, so that two mounted views of one conversation send it once. */
@@ -256,7 +276,7 @@ export class VoiceClipStore {
       id,
       intent: intent ?? 'draft',
       createdAt: this.deps.now(),
-      context: this.claims.get(id),
+      context: this.claims.get(id)?.context,
       commandId: `mobile-voice-${id}`,
       held: held ?? null,
       field: field ?? null,

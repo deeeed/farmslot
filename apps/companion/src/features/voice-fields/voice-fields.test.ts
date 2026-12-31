@@ -12,7 +12,6 @@ import {
 import {
   deliverFieldClip,
   discardForgottenFieldClips,
-  ForgottenFields,
   unnamedField,
   VOICE_FIELD_CLIP_SCOPE,
 } from './voice-field-clips';
@@ -89,25 +88,55 @@ test('only recordings of forms that dropped their text are deleted', async () =>
   );
 });
 
-test('a dropped draft takes its recordings along, also one saved afterwards', async () => {
-  let now = 10_000;
-  const { store } = createTestVoiceClips({ now: () => now });
-  const fields = new ForgottenFields(store, () => now);
-  const spoken = (id: string, field = 'note:skip:AC1') =>
-    store.add({ ...recording(field), id, durationMs: 1_000 });
-  await spoken('transcribed');
-  await spoken('of another criterion', 'note:skip:AC2');
-  fields.forget('note:skip:AC1');
-  // It was still recording when the draft was dropped.
-  now = 10_500;
-  await spoken('saved late');
-  now = 20_000;
-  await spoken('for the next draft');
+const ownedBy = (principalId: string) => ({
+  ...TEST_CLIP_OWNER,
+  scope: VOICE_FIELD_CLIP_SCOPE,
+  principalId,
+});
+
+test('a dropped draft takes along only the recordings of its own field and person', async () => {
+  const { store, removed } = createTestVoiceClips();
+  const spoken = (id: string, principalId: string, field = 'note:skip:AC1') =>
+    store.add({ ...recording(field), owner: ownedBy(principalId), id, fileUri: `${id}.wav` });
+  await spoken('a', 'account-a');
+  await spoken('b', 'account-b');
+  await spoken('b elsewhere', 'account-b', 'note:skip:AC2');
   await flush();
+  store.forgetField({ ...ownedBy('account-b'), gatewayKey: 'other-gateway' }, 'note:skip:AC1');
+  assert.equal(store.getSnapshot().length, 3);
+  store.forgetField(ownedBy('account-b'), 'note:skip:AC1');
+  await store.settled();
   assert.deepEqual(
     store.getSnapshot().map(({ id }) => id),
-    ['of another criterion', 'for the next draft'],
+    ['a', 'b elsewhere'],
   );
+  assert.deepEqual(removed, ['b.wav']);
+});
+
+test('a recording that stops slowly is still deleted with the draft it was for', async () => {
+  let now = 20_000;
+  const { store, saved, removed } = createTestVoiceClips({ now: () => now });
+  const skip = recording('note:skip:AC1');
+  const claim = (id: string, owner = skip.owner) => store.claim({ ...skip, owner, id });
+  await claim('old note');
+  await claim('of account a', ownedBy('account-a'));
+  // Undo, while the native recorder is still closing a 600 ms recording.
+  now = 20_900;
+  store.forgetField(skip.owner, 'note:skip:AC1');
+  now = 21_300;
+  await claim('new note');
+  now = 21_800;
+  await store.add({ ...skip, id: 'old note', durationMs: 600, fileUri: 'old.wav' });
+  await store.add({ ...skip, id: 'new note', durationMs: 400, fileUri: 'new.wav' });
+  await store.add({ ...skip, owner: ownedBy('account-a'), id: 'of account a' });
+  await flush();
+  await store.settled();
+  assert.deepEqual(
+    store.getSnapshot().map(({ id }) => id),
+    ['new note', 'of account a'],
+  );
+  assert.deepEqual(removed, ['old.wav']);
+  assert.equal(saved.has('old note'), false);
 });
 
 test('of two inputs for one field, the one shown or used last takes the text', () => {
