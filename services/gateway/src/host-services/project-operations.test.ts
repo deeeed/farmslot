@@ -124,12 +124,18 @@ test('a plan streams its steps, and an apply holds its projects until it ends', 
 test('a restarted gateway follows a running child, and reports one that vanished', async (t) => {
   const first = operations(t, 'restart').manager;
   nextChild(
-    `${emit({ type: 'step', label: 'before restart' })}\nsleep 0.6\n${emit({ type: 'planned', plan })}`,
+    `${emit({ type: 'step', label: 'before restart' })}\nsleep 1.5\n${emit({ type: 'planned', plan })}`,
   );
   first.plan({ operationId: id(3), kind: 'import', source }, request);
   first.stop();
-  const second = operations(t, 'restart').manager;
+  // Written while no gateway follows, and nothing more until the plan is ready.
+  const written = path.join(home, 'restart', id(3), 'events.jsonl');
+  await until(() => fs.readFileSync(written, 'utf-8').includes('before restart'), 'the step');
+  const { manager: second, events } = operations(t, 'restart');
   second.start();
+  await until(() => events.length > 0, 'the missed step');
+  assert.equal(events[0]?.state, 'planning');
+  assert.equal(events[0]?.steps.length, 1);
   assert.equal(second.active?.operationId, id(3));
   await until(() => second.find(id(3))?.state === 'planned', 'the adopted child');
   assert.equal(second.find(id(3))?.steps.length, 1);

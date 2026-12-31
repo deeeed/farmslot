@@ -86,10 +86,13 @@ export function readChildProgress(dir: string): ChildProgress {
   return progress;
 }
 
-/** Calls `changed` while the child writes. The exit of the child is what ends an operation. */
+/**
+ * Calls `changed` for what the child wrote so far and while it writes more. The exit of the child is
+ * what ends an operation.
+ */
 export function watchChildProgress(dir: string, changed: () => void): fs.FSWatcher {
   let pending = false;
-  const watcher = fs.watch(eventsFile(dir), { persistent: false }, () => {
+  const read = () => {
     if (pending) return;
     pending = true;
     // One read for a burst of lines.
@@ -97,6 +100,9 @@ export function watchChildProgress(dir: string, changed: () => void): fs.FSWatch
       pending = false;
       changed();
     }, 100).unref();
-  });
+  };
+  const watcher = fs.watch(eventsFile(dir), { persistent: false }, read);
+  // The child may have written before the watch began, or while no gateway ran.
+  read();
   return watcher;
 }
