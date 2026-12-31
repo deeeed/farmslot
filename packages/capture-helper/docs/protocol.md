@@ -553,6 +553,8 @@ Consumers should treat stderr as the structured control/diagnostic channel and s
 
 `permissions` on macOS also reports `accessibilityTrusted`, and when it is false `accessibilityCode` (`accessibility_not_trusted`) and `accessibilityRemediation`. Its exit code and other fields describe Screen Recording alone.
 
+`window_enumeration` covers listing only. A listed Simulator or Device Hub window can still show "Connecting display..." or a black screen, so check a `snapshot` before relying on its content.
+
 Stable doctor codes include:
 
 | Code                        | Meaning                                                                      |
@@ -565,7 +567,7 @@ Stable doctor codes include:
 | `ffmpeg_missing`            | `ffmpeg` is missing. Optional on macOS (native `record`); required on Linux. |
 | `screencapture_present`     | `/usr/sbin/screencapture` is available for `snapshot`.                       |
 | `screencapture_missing`     | `snapshot` dependency is unavailable.                                        |
-| `window_enumeration_ok`     | ScreenCaptureKit returned capturable windows.                                |
+| `window_enumeration_ok`     | ScreenCaptureKit can list capturable windows. Their content is not checked.  |
 | `no_capturable_windows`     | ScreenCaptureKit worked but no usable app windows were visible.              |
 | `screen_recording_denied`   | Screen Recording permission appears denied.                                  |
 | `window_server_unavailable` | GUI session / WindowServer appears unavailable.                              |
