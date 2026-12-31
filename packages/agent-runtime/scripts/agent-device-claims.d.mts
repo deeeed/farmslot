@@ -19,8 +19,8 @@ export function daemonStopRefusal(
   claims: readonly (DeviceClaim | undefined)[],
   claim: DeviceClaim,
 ): Promise<string | undefined>;
-/** SIGTERM and a bounded wait. False when the daemon is still running after it. */
-export function stopDaemon(pid: number): Promise<boolean>;
+/** SIGTERM and a bounded wait. False when the process is still running after it. */
+export function stopDaemon(pid: number, waitMs?: number): Promise<boolean>;
 
 export interface SimulatorClaimRequest {
   /** Name or UDID. */
@@ -34,6 +34,7 @@ export interface SimulatorClaimResult {
   outcome: 'free' | 'held' | 'skipped';
   /** Daemons this call stopped. */
   stopped: number[];
+  /** Why it is held or skipped; for a free simulator, the detached XCTest runner that was stopped. */
   detail?: string;
 }
 
