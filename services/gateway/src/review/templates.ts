@@ -40,7 +40,12 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
-import { blindIsolation, blindReferences, judgeReferences } from '../evals/worker-isolation.js';
+import {
+  blindIsolation,
+  blindReferences,
+  blindReviewRows,
+  judgeReferences,
+} from '../evals/worker-isolation.js';
 import { remoteBranchRefspec } from '../methods/slot/slot-tracking.js';
 import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-scope.js';
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
@@ -462,7 +467,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
     .filter(Boolean)
     .map((section) => `\n${section}\n`)
     .join('');
-  return `${expanded.trimEnd()}${bindingSection}\n${planningBrief.trimEnd()}\n\n${scope}\n\n${check}\n${extra}${reviewBudgetScopeBrief(getRun(run.id) ?? run)}`;
+  return `${expanded.trimEnd()}${bindingSection}\n${planningBrief.trimEnd()}\n\n${scope}\n\n${check}\n${extra}${reviewBudgetScopeBrief(getRun(run.id) ?? run)}${blindReviewRows(run)}`;
 }
 
 /** A no-recipe trial's worker cannot run the recipe steps of the pack's standard fix template. */

@@ -44,6 +44,25 @@ test('blocked reviewer signal cannot become a passing review', () => {
     verdict: 'pass',
     issues: [],
     incomplete: true,
+    incompleteReason: 'review-blocked: reviewer quota exhausted',
+  });
+});
+
+test('a reviewer that closes blocked after writing its findings reports the block', () => {
+  const signal = parseTerminalReviewSignal(
+    JSON.stringify({
+      status: 'blocked',
+      outcome: 'partial',
+      disposition: 'blocked',
+      reason: 'row 2',
+    }),
+  );
+  const issues = [{ file: 'src/a.ts', line: 1, description: 'finding' }];
+  assert.deepEqual(applyTerminalReviewSignal({ verdict: 'issues', issues }, signal), {
+    verdict: 'pass',
+    issues: [],
+    incomplete: true,
+    incompleteReason: 'review-blocked: row 2',
   });
 });
 

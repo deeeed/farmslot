@@ -223,3 +223,39 @@ test('without resolveLibrary, a declared domain is found among the host librarie
   assert.deepEqual(result.library, f.library);
   assert.match(result.checklist, /^# Review checklist — cart \(shop\)/u);
 });
+
+for (const name of ['FARMSLOT_BLIND_TRIAL', 'FARMSLOT_BLIND_CLAUDE_GUARD'])
+  test(`a blind checklist (${name}) records parity as N/A and never names the reference`, async (t) => {
+    const f = fixture(t);
+    const output = captureOutput(t);
+    const before = process.env[name];
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+    const hooks: ReviewCommandOptions = {
+      runtime: () => 'shop',
+      resolveLibrary: () => f.library,
+      parity: () => ({
+        reference: { adapter: 'kiosk', root: '/work/kiosk-ref', source: 'env' },
+        steps: ['Compare each screen with /work/kiosk-ref.'],
+      }),
+      header: ({ reference }) => (reference ? [`Parity reference: ${reference.root}.`] : []),
+    };
+    const args = ['checklist', '--domain', 'cart', '--base', 'trunk', '--json'];
+    delete process.env[name];
+    await handleReview(args, hooks);
+    assert.match(output().stdout, /Compare each screen with \/work\/kiosk-ref/u);
+
+    process.env[name] = '1';
+    await handleReview(args, hooks);
+    const report = JSON.parse(output().stdout);
+    assert.doesNotMatch(report.checklist, /kiosk-ref/u);
+    assert.match(report.checklist, /## Parity\n- \[ \] \d+\. Parity: N\/A in a blind eval/u);
+    assert.deepEqual([report.reference, report.referenceMissing], [null, null]);
+    assert.match(report.checklist, /open review\/antipatterns\.md once/u, 'library rules stay');
+
+    // A row that reads no reference checkout is kept.
+    await handleReview(args, { ...hooks, parity: () => ({ steps: ['Check both consumers.'] }) });
+    assert.match(output().stdout, /Check both consumers\./u);
+  });

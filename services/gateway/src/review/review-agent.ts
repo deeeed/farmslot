@@ -117,7 +117,9 @@ export function applyTerminalReviewSignal(
     ? { ...feedback, checklistTiming: signal.checklistTiming }
     : feedback;
   if (isSuccessfulTerminalReviewSignal(signal)) return withTiming;
-  return { ...withTiming, verdict: 'pass', issues: [], incomplete: true };
+  // The reviewer closed the review itself, whatever files it wrote: its own reason is the cause.
+  const incompleteReason = `review-${signal.status}${signal.reason ? `: ${signal.reason}` : ''}`;
+  return { ...withTiming, verdict: 'pass', issues: [], incomplete: true, incompleteReason };
 }
 
 export async function readTerminalReviewSignal(
@@ -731,6 +733,8 @@ export interface ReviewAgentResult {
   startedAt?: string;
   completedAt?: string;
   incomplete?: boolean; // true when feedback file was never written (agent didn't finish)
+  /** Why an incomplete review has no verdict, when it is not a missing feedback file. */
+  incompleteReason?: string;
   /** Stable invalid artifact: recovery must stop and ask the operator, not poll again. */
   terminalInvalidReason?: string;
   /**

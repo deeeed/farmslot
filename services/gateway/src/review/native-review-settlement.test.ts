@@ -38,6 +38,7 @@ type Ending =
   | 'timeout'
   | 'exit'
   | 'incomplete'
+  | 'blocked-signal'
   | 'verdict'
   | 'uncertain-launch'
   | 'uncertain-delivery'
@@ -582,7 +583,15 @@ mock.module('./review-agent.js', {
   namedExports: {
     ...reviewAgent,
     persistReviewOutputArtifacts: async () => ({ artifactPaths: [] }),
-    readTerminalReviewSignal: async () => null,
+    readTerminalReviewSignal: async () =>
+      ending === 'blocked-signal'
+        ? {
+            status: 'blocked',
+            outcome: 'partial',
+            disposition: 'blocked',
+            reason: 'Step 6 cannot close: domain row 2 is open.',
+          }
+        : null,
   },
 });
 mock.module('./reviewed-inputs.js', { namedExports: { noteReviewInputsAtLaunch: noop } });
@@ -1432,6 +1441,18 @@ test('a reviewer that leaves no feedback file settles no-verdict; a verdict coun
   );
   const budget = await runReviewRoundBudget(getRun(reviewed.id)!);
   assert.deepEqual([budget.used, budget.noVerdict], [1, 0]);
+});
+
+test('a reviewer that closes blocked settles with its block reason, not a missing file', async (t) => {
+  ending = 'blocked-signal';
+  const run = await nativeRun(t);
+  const result = await review(run.id);
+  const reason = 'review-blocked: Step 6 cannot close: domain row 2 is open.';
+  assert.deepEqual([result.incomplete, result.incompleteReason], [true, reason]);
+  assert.deepEqual(
+    Object.values(getRun(run.id)!.reviewRoundSettlements ?? {}).map((entry) => entry.reason),
+    [reason],
+  );
 });
 
 test('a static slot reviewer reads recorded evidence without launching validation', async (t) => {

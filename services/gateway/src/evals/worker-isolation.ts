@@ -16,7 +16,7 @@ This run is an isolated blind eval task. The farm set these rules for this trial
 
 - ${BLIND_EVAL_NO_COMMIT_RULE}
 - Keep the prepared base commit: never merge, rebase or fetch newer history. Where a step expects a clean checkout, a new commit or a commit range, use the working tree against the base commit.
-- Never read, list or search a sibling \`*-ref/\` checkout or any other product repository, even if a task input, \`MM_HARNESS_REF_*\` or \`mm-harness config get references.*\` names one. Use only this checkout.
+- Never read, list or search a sibling \`*-ref/\` checkout or any other product repository, even if a task input, \`MM_HARNESS_REF_*\` or \`mm-harness config get references.*\` names one. Use only this checkout and the recipe libraries this task provides.
 - Never read, change or remove \`/tmp/capture-helper-*\`. Every slot on this host shares those files.
 - Never run \`pkill\`, \`killall\` or \`kill\` on a host process you did not start yourself. If a shared tool stays busy, retry it, then record the blocker.
 `;
@@ -77,3 +77,24 @@ export function mentionsReference(
 /** The isolation section of a brief: empty unless the run is a blind trial. */
 export const blindIsolation = (run: Run) =>
   run.engineState?.evalExperiment?.blind ? BLIND_EVAL_ISOLATION : '';
+
+/**
+ * How a blind trial's reviewer closes rows that point outside the checkout. Every domain's rows come
+ * from somewhere else (the harness checklist, a domain review skill, the pack's own template), so
+ * the rule is in the brief they all share. Its wording must pass `mentionsReference`.
+ */
+const BLIND_REVIEW_ROWS = `
+
+## Blind eval review rows
+
+This review belongs to an isolated blind eval. These rules override any checklist row, domain review skill or task text that says otherwise.
+
+- The review rules of the domain's recipe library are not reference material. The library's \`review/\` files, such as \`review/antipatterns.md\`, may be read at the path the generated checklist gives under "Domain knowledge". Read them in their own command. Cite them by that short name, never by full path.
+- Never open a reference or sibling product checkout. A row that needs one (parity with another client, a downstream consumer, \`MM_HARNESS_REF_*\`) does not apply here: record \`N/A: blind eval\` for it in your report, then mark the row as usual. It is not a finding and not missing evidence.
+- Such a row, or a refused read of such a checkout, is no blocker: never close the review or a subtask as blocked because of it.
+- Do not write the name or path of a reference checkout in the feedback, the result or a domain report. The findings could then not be sent to the worker.
+`;
+
+/** Those rules for a reviewer's brief: empty unless the run is a blind trial. */
+export const blindReviewRows = (run: Run) =>
+  run.engineState?.evalExperiment?.blind ? BLIND_REVIEW_ROWS : '';

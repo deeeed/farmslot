@@ -16,6 +16,7 @@ import {
 } from '../session-mode.js';
 import { debugReviewLog, reviewAttemptFromResult } from '../snapshots.js';
 import {
+  incompleteReviewReason,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
@@ -123,7 +124,7 @@ function buildFirstPassResult(
     return {
       ...base,
       skipped: true,
-      reason: 'no-feedback-file',
+      reason: incompleteReviewReason(result),
       timeline: attempts.flatMap((attempt) => attempt.timeline ?? []),
     };
   }
@@ -205,7 +206,7 @@ async function runFirstReviewPass(
 
   if (result.incomplete) {
     console.warn(
-      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: agent exited without writing feedback`,
+      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: ${incompleteReviewReason(result)}`,
     );
     return buildFirstPassResult(plan, result, attempts, firstRetryCount, 'incomplete');
   }

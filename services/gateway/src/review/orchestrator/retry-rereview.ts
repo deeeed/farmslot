@@ -11,6 +11,7 @@ import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { captureSessionAtEnd } from '../../run-traces/session-capture.js';
 import { reReviewContinuation, type ReviewAgentResult } from '../review-agent.js';
 import { debugReviewLog, durationBetween, reviewAttemptFromResult } from '../snapshots.js';
+import { incompleteReviewReason } from '../terminal-result.js';
 import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
 import { blockedReviewAttempt, completeReviewFix, fixDeltaIsKnownEmpty } from './fix-completion.js';
@@ -280,16 +281,16 @@ export function buildRetryLoopTerminalResult(opts: {
     start,
   } = opts;
   if (result.incomplete) {
-    // A re-review after a fix pass exited without writing feedback. Its verdict
+    // A re-review after a fix pass ended without a usable result. Its verdict
     // is a placeholder 'pass' from readReviewFeedback — returning it would
     // silently clear the previous reviewer's unresolved issues. Surface as
     // skipped (like the initial-review incomplete path) so the gate re-presents.
     console.warn(
-      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: re-review exited without writing feedback`,
+      `[review] run ${runId.slice(0, 8)} — INCOMPLETE re-review: ${incompleteReviewReason(result)}`,
     );
     return {
       skipped: true,
-      reason: 'no-feedback-file',
+      reason: incompleteReviewReason(result),
       retryCount,
       maxRetries,
       feedbackSent,

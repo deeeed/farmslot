@@ -153,7 +153,7 @@ test('the blind Pi guard resolves file tool paths as Pi opens them', async (t) =
 });
 
 const REF_REFUSED =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
 
 test('the blind Pi guard refuses a sibling reference and allows the checkout', async (t) => {
   const { temporary, cwd, ref, call } = await guard(t);

@@ -153,6 +153,7 @@ import {
 import { expandReviewTemplate } from './templates.js';
 import {
   classifyNativeReviewerCommandFailure,
+  incompleteReviewReason,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
@@ -1251,7 +1252,8 @@ async function runNativeReviewAttempt(
       ),
     );
     await persistRunNow(getRun(runId)!, 'native reviewer result validated');
-    if (feedback.incomplete) await settleReviewRoundNoVerdict(runId, roundId, 'no-feedback-file');
+    if (feedback.incomplete)
+      await settleReviewRoundNoVerdict(runId, roundId, incompleteReviewReason(feedback));
     else await recordReviewRoundVerdict(runId, roundId, context);
     await stopSettledReviewer(runId, contextId);
     // ADR-039 Amendment 10: this round's reviewer session is archived when the round settles.

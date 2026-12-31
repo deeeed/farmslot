@@ -334,11 +334,12 @@ mock.module('./worker-lifecycle.js', {
 mock.module('./progress.js', {
   namedExports: { ...progress, startProgressWatcher: () => ({ stop() {} }) },
 });
+let terminalSignal: { status: 'blocked'; reason: string } | null = null;
 mock.module('./review-agent.js', {
   namedExports: {
     ...reviewAgent,
     persistReviewOutputArtifacts: async () => ({ artifactPaths: [] }),
-    readTerminalReviewSignal: async () => null,
+    readTerminalReviewSignal: async () => terminalSignal,
   },
 });
 mock.module('./reviewed-inputs.js', {
@@ -675,6 +676,23 @@ test('a blind trial re-review records the working tree at its base, and the comm
   currentHead = 'd'.repeat(40);
   await reReview(run.id, { loopNumber: 3 });
   assert.deepEqual(deltaCaptures, [head]);
+});
+
+test('a first review that closes blocked reports its block reason to the run', async (t) => {
+  terminalSignal = { status: 'blocked', reason: 'domain row 2 is open' };
+  t.after(() => {
+    terminalSignal = null;
+  });
+  const run = await prePublishRun(t);
+  const result = await executeReview(run.id, vars.slotId, {
+    reviewRunner: 'claude',
+    model: 'opus',
+    validationDepth: 'static-code',
+  });
+  assert.deepEqual(
+    [result.skipped, result.reason, result.verdict],
+    [true, 'review-blocked: domain row 2 is open', undefined],
+  );
 });
 
 test('a comparison replay re-reviewed over a rebase gets the working-tree scope with its interdiff', async (t) => {
