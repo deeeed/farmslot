@@ -240,10 +240,17 @@ export function assertNoCollisions(
 export function stageBeforeReplace(
   { name, src, dest }: { name: string; src: string; dest: string },
   backups: string,
-  staged: PreservedFiles,
-  projectJson: Buffer,
+  preserved: PreservedFiles,
+  projectJson: { content: Buffer; mode: number; customized: boolean },
   progress: AddProgress,
 ): string | undefined {
+  // A customized project.json joins the stage, so an interrupted sync still keeps it. It is a merge,
+  // so the original it replaces is backed up below all the same.
+  const { customized, ...merged } = projectJson;
+  const staged: PreservedFiles = {
+    files: [...preserved.files, ...(customized ? [{ rel: 'project.json', ...merged }] : [])],
+    links: preserved.links,
+  };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let stagingTmp: string | undefined;
   if (staged.files.length > 0 || staged.links.length > 0) {
@@ -265,8 +272,8 @@ export function stageBeforeReplace(
     const lost = filesPackReplaces(
       dest,
       src,
-      (rel) => (rel === 'project.json' ? projectJson : readFileSync(join(src, rel))),
-      new Set([...staged.files, ...staged.links].map(({ rel }) => rel)),
+      (rel) => (rel === 'project.json' ? projectJson.content : readFileSync(join(src, rel))),
+      new Set([...preserved.files, ...preserved.links].map(({ rel }) => rel)),
     );
     if (lost.length > 0) {
       const backup = join(backups, stamp);

@@ -224,7 +224,11 @@ test('a required file that links to a secret elsewhere stays that link', async (
   const product = farm.remote('product', { 'README.md': 'product\n' });
   const files = packFiles(product.url);
   const requires = {
-    files: [{ path: 'fixtures/./key', sample: 'fixtures/key.sample', secret: true }],
+    files: [
+      { path: 'fixtures/./key', sample: 'fixtures/key.sample', secret: true },
+      { path: 'fixtures/token/', sample: 'fixtures/key.sample', secret: true },
+      { path: 'linked/pin', sample: 'fixtures/key.sample', secret: true },
+    ],
   };
   const pack = farm.remote('team-pack', {
     ...files,
@@ -240,6 +244,12 @@ test('a required file that links to a secret elsewhere stays that link', async (
   pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
   await update(farm);
   assert.equal(readlinkSync(key), secret);
+  rmSync(join(farm.project(), 'linked'), { recursive: true });
+  symlinkSync('fixtures', join(farm.project(), 'linked'));
+  writeFiles(farm.project(), {
+    'fixtures/token': 'plain password\n',
+    'fixtures/pin': 'plain password\n',
+  });
   // It is not exported either, however the pack spells the path, nor without the pack's clone.
   writeFiles(farm.project(), { 'fixtures/.env': 'plain password\n' });
   rmSync(join(farm.ws.root, 'packs', 'team-pack'), { recursive: true });

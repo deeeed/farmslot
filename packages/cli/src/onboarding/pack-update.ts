@@ -1,11 +1,10 @@
 // onboarding/pack-update.ts: bring an installed pack to the tip it follows, for `farmslot update`.
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { AddProgress } from './add.js';
-import { projectName } from './pack.js';
 import { writeInstalledBase } from './pack-files.js';
 import { assertSameName, stageInstalled } from './pack-operation.js';
-import { assertNotSourceBound } from './pack-source.js';
 import { installStagedPack, nextOrigin, openStaging } from './pack-stage.js';
 import { applyPackUpdate, type PackUpdate, preparePackUpdate } from './pack-sync.js';
 import { childStdio } from './slot-install.js';
@@ -48,8 +47,11 @@ export function updateInstalledPack(
     const staged = stageInstalled(name, installed, undefined, ws, staging, stdio, progress.info);
     const update = preparePackUpdate(staged, ws, state, progress);
     assertSameName(update, name, ws);
-    assertNotSourceBound(update.projects.map(projectName));
-    if (update.hash === installed.hash) {
+    // The same content still has work to do when a project directory is gone.
+    const missing = installed.projects.some(
+      (project) => update.resolutions.has(project) && !existsSync(join(ws.projectsDir, project)),
+    );
+    if (update.hash === installed.hash && !missing) {
       progress.info(`pack ${name} unchanged`);
       return {
         state: recordCurrentVersion(update, installed, ws, state, progress),

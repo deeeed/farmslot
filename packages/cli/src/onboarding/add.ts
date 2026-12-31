@@ -25,13 +25,13 @@ import {
   statSync,
   symlinkSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 import {
   listPackOwnedEntries,
   packEntryLinkTarget,
 } from '@farmslot/protocol/node/pack-portability';
-import { ORCHESTRATOR_TASK_DIR, parseProjectRequires } from '@farmslot/slot-config';
+import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 
 import { gitOriginUrl } from './git-probe.js';
 import {
@@ -48,12 +48,14 @@ import { AddError, PackOperationError } from './pack-error.js';
 import {
   assertInstallable,
   FARM_DIRS,
+  keepInstalledBase,
   LEARNINGS_DIR,
   markProjectReplacing,
   type OverwritePolicy,
   type ProjectResolution,
   readInstalledBase,
   readPackSnapshot,
+  requiredFiles,
   resolveAccepted,
   resolveProject,
   writeInstalledBase,
@@ -253,7 +255,7 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
   };
   walk('');
   const ignored = packIgnoredFiles(src, candidates);
-  const required = requiredProjectFiles(src);
+  const required = requiredProjectFiles(src, dest);
   // A declared required file belongs to the operator even when the pack also ships that path:
   // the installed copy (filled in after scaffolding) wins over the pack's.
   const shipped = [...required].filter(
@@ -265,16 +267,9 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
 }
 
 /** Project-relative paths a pack project's `requires.files` declares. */
-function requiredProjectFiles(src: string): Set<string> {
+function requiredProjectFiles(src: string, dest: string): Set<string> {
   const projectJson = join(src, 'project.json');
-  if (!existsSync(projectJson)) return new Set();
-  const config = JSON.parse(readFileSync(projectJson, 'utf-8')) as { requires?: unknown };
-  const { requires } = parseProjectRequires(config.requires);
-  return new Set(
-    (requires?.files ?? [])
-      .map((file) => normalize(file.path))
-      .filter((rel) => !isAbsolute(rel) && !rel.startsWith('~') && !rel.startsWith('..')),
-  );
+  return new Set(existsSync(projectJson) ? requiredFiles(readFileSync(projectJson), dest) : []);
 }
 
 /**
@@ -387,14 +382,8 @@ function reportKeptSettings(
  * them, so they are not installed. Ignored files are what an operator provisions in the clone.
  */
 function strayFiles(src: string, shipped: ReadonlySet<string>): string[] {
-  if (gitOriginUrl(src) === '') return [];
-  const listed = spawnSync(
-    'git',
-    ['-C', src, 'ls-files', '--others', '--exclude-standard', '-z'],
-    GIT_OUTPUT,
-  );
-  if (listed.status !== 0) throw new AddError(`cannot list ${src}: ${listed.stderr}`);
-  return listed.stdout.split('\0').filter((rel) => rel && !shipped.has(rel));
+  // Lists a submodule by its own index, which a plain `ls-files --others` of the pack does not.
+  return listPackOwnedEntries(src).flatMap(({ rel }) => (shipped.has(rel) ? [] : [rel]));
 }
 
 /** Copy the pack's project over `dest`, except the farm-owned directories `dest` keeps. */
@@ -470,17 +459,12 @@ export function registerProject(
   let staging: string | undefined;
   let finishReplacing = () => {};
   if (keepFarmDirs) {
-    // A customized project.json joins the recovery stage, so an interrupted sync still keeps it.
-    const mode = statSync(join(src, 'project.json')).mode;
-    const projectJson = { rel: 'project.json', content: resolution.projectJson, mode };
+    const { mode } = statSync(join(src, 'project.json'));
     staging = stageBeforeReplace(
       { name, src, dest },
       backups,
-      {
-        files: [...preserved.files, ...(resolution.customized ? [projectJson] : [])],
-        links: preserved.links,
-      },
-      resolution.projectJson,
+      preserved,
+      { content: resolution.projectJson, mode, customized: resolution.customized },
       progress,
     );
     finishReplacing = markProjectReplacing(ws, name, resolution.drop);
@@ -1040,11 +1024,12 @@ async function addStagedPack(
   if (mutate) assertNotSourceBound(selected.projects.map(projectName));
 
   const upstream = readPackSnapshot(staged.dir, pack, ws);
-  assertInstallable(upstream);
+  assertInstallable(upstream, selected.projects);
   if (mutate)
     for (const proj of selected.projects) recoverInterruptedSync(projectName(proj), ws, progress);
   // Read before the staged content replaces the clone, which is an older install's only base.
   const base = readInstalledBase(ws, pack.name, state.packs[pack.name]);
+  keepInstalledBase(ws, pack.name, base);
   installStagedPack(staged, ws, progress.info);
   const packDir = staged.checkout;
   const claimedState = mutate ? claimProjects(selection, staged, ws, state) : state;

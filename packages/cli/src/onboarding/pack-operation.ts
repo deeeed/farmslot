@@ -18,7 +18,7 @@ import {
 import type { CloneStdio } from './clone-progress.js';
 import { type PackProject, projectName, projectShortName } from './pack.js';
 import { isPackArchive, stagePackArchive } from './pack-archive.js';
-import { sameContent } from './pack-compare.js';
+import { type PackTree, sameContent } from './pack-compare.js';
 import { AddError, PackOperationError } from './pack-error.js';
 import { type OverwritePolicy } from './pack-files.js';
 import { planCommits, planDigest, planFiles, planScripts } from './pack-plan.js';
@@ -229,15 +229,27 @@ function slotNotes(
   });
 }
 
-/** Whether the staged content and commits are exactly the ones installed. */
-function isInstalled({ staged, base, upstream }: PackUpdate, installed?: PackState): boolean {
+/** Whether the staged content and commits are exactly the ones installed, with nothing to repair. */
+function isInstalled(update: PackUpdate, installed?: PackState): boolean {
+  const { staged, base, upstream, projects, resolutions } = update;
   const same = ({ installedSha, submodules }: Partial<PackOrigin> = {}) =>
     JSON.stringify([installedSha, submodules]);
   if (!base || same(installed?.origin) !== same(staged.origin)) return false;
+  if ([...resolutions.values()].some(({ files }) => files.some((f) => f.change !== 'keep-local')))
+    return false;
+  // A project of the pack that is not installed has no base, and no part in this answer.
+  const synced = (tree: PackTree) =>
+    new Map(
+      [...tree].filter(
+        ([rel]) =>
+          !rel.startsWith('projects/') || projects.some(({ dir }) => rel.startsWith(`${dir}/`)),
+      ),
+    );
+  const [before, after] = [synced(base.tree), synced(upstream.tree)];
   return (
-    base.tree.size === upstream.tree.size &&
-    [...upstream.tree].every(([rel, content]) => {
-      const was = base.tree.get(rel);
+    before.size === after.size &&
+    [...after].every(([rel, content]) => {
+      const was = before.get(rel);
       return was !== undefined && sameContent(was, content);
     })
   );
@@ -260,7 +272,6 @@ function prepareOperation(
     only = filterPackProjects(pack, selectors).projects.map(projectName);
   }
   const update = preparePackUpdate(staged, ws, state, progress, overwrite, only);
-  if (request.kind === 'update') assertNotSourceBound(update.projects.map(projectName));
   if (request.kind === 'update')
     assertSameName(update, installedPack(state, request.project)[0], ws);
   const { pack, projects, upstream, base } = update;

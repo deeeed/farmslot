@@ -16,6 +16,7 @@ import { type PackProject, projectName } from './pack.js';
 import type { PackContent } from './pack-compare.js';
 import { type PackSnapshot, subtree } from './pack-files.js';
 import { describeCommitMove } from './pack-git.js';
+import { withoutCredentialsIn } from './pack-source.js';
 import type { StagedPack } from './pack-stage.js';
 import type { PackUpdate } from './pack-sync.js';
 
@@ -148,7 +149,8 @@ function diffFiles(
       const index = Number(/^diff --git (?:local|pack)\/(\d+) /.exec(part)?.[1]);
       const hunk = part.search(/^@@ /m);
       if (!pairs[index] || hunk < 0) continue;
-      const body = part.slice(hunk);
+      // An installed repo_url may hold a token. Anything else is shown as it is, to be reviewed.
+      const body = part.slice(hunk).replace(/^.*"repo_url".*$/gm, withoutCredentialsIn);
       diffs.set(
         pairs[index].path,
         body.length > MAX_DIFF_CHARS ? `${body.slice(0, MAX_DIFF_CHARS)}\n(diff cut)\n` : body,

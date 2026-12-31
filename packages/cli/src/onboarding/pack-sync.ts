@@ -18,6 +18,8 @@ import { hashPackDir, type PackJson, type PackProject, projectName } from './pac
 import { PackOperationError } from './pack-error.js';
 import {
   assertInstallable,
+  assertNoUrlCredentials,
+  keepInstalledBase,
   type OverwritePolicy,
   type PackSnapshot,
   type ProjectResolution,
@@ -27,6 +29,7 @@ import {
   resolveProject,
   writeInstalledBase,
 } from './pack-files.js';
+import { assertNotSourceBound, sourceBoundProjects } from './pack-source.js';
 import { installStagedPack, nextOrigin, type StagedPack } from './pack-stage.js';
 import { recoverInterruptedSync } from './project-recovery.js';
 import {
@@ -86,17 +89,21 @@ export function preparePackUpdate(
   const installed = state.packs[pack.name];
   const base = readInstalledBase(ws, pack.name, installed);
   const upstream = readPackSnapshot(staged.dir, pack, ws);
-  assertInstallable(upstream);
   const projects = only
     ? pack.projects.filter((proj) => only.includes(projectName(proj)))
     : projectsToSync(pack, installed, base);
+  assertInstallable(upstream, projects);
+  // Before the repairs below: a source-bound project is not this pack's to touch. An import lists
+  // it as a blocker instead.
+  if (!only) assertNotSourceBound(projects.map(projectName));
+  const bound = sourceBoundProjects();
   for (const proj of projects) {
-    if (!installed?.projects.includes(projectName(proj))) continue;
-    recoverInterruptedSync(projectName(proj), ws, progress);
+    const name = projectName(proj);
+    if (!installed?.projects.includes(name) || bound.has(name)) continue;
+    recoverInterruptedSync(name, ws, progress);
     if (!existsSync(join(staged.checkout, proj.dir))) continue;
     const repaired = repairRegisteredProjectLinks(proj, staged.checkout, ws, state, pack.name);
-    if (repaired)
-      progress.info(`restored ${repaired} relative pack link(s) in ${projectName(proj)}`);
+    if (repaired) progress.info(`restored ${repaired} relative pack link(s) in ${name}`);
   }
   const resolutions = new Map(
     projects.map((proj) => [
@@ -104,6 +111,8 @@ export function preparePackUpdate(
       resolveProject(proj, staged.dir, ws, base, upstream, overwrite),
     ]),
   );
+  for (const [name, { projectJson }] of resolutions)
+    assertNoUrlCredentials(pack.name, name, projectJson);
   const conflicts = [...resolutions].flatMap(([name, { files }]) =>
     files
       .filter(({ rel, change }) => change === 'conflict' && !overwrite.file(name, rel))
@@ -160,7 +169,7 @@ export function assertNoConflicts(update: PackUpdate): void {
   const { conflicts, base, pack } = update;
   if (conflicts.length === 0) return;
   const why = base
-    ? 'changed both here and in the pack'
+    ? 'were changed or removed here, and the pack has its own version'
     : 'differ from the pack, and the installed version is unknown, so a local edit cannot be told from a pack change';
   throw new PackOperationError(
     'LOCAL_CONFLICT',
@@ -188,6 +197,7 @@ export function applyPackUpdate(
   if (!options.claim)
     for (const name of names)
       assertProjectOwnership(name, pack.name, state, join(ws.projectsDir, name));
+  keepInstalledBase(ws, pack.name, update.base);
   installStagedPack(staged, ws, progress.info);
   if (!options.claim) runPackHook(pack, 'sync', staged.checkout, ws, progress);
   const before = state.packs[pack.name];

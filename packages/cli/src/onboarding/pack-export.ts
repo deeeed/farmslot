@@ -15,10 +15,12 @@ import { type ArchiveFormat, writePackArchive } from './pack-archive-write.js';
 import type { PackContent } from './pack-compare.js';
 import { PackOperationError } from './pack-error.js';
 import {
+  assertInstallable,
   ignoredByPack,
   installedPackDir,
   LEARNINGS_DIR,
   readInstalledBase,
+  readPackSnapshot,
   requiredFiles,
 } from './pack-files.js';
 import { withoutUrlCredentials } from './pack-source.js';
@@ -77,7 +79,9 @@ function projectEntries(name: string, source: ExportSource): ArchiveEntry[] {
   if (!existsSync(join(root, 'project.json')))
     throw new PackOperationError('NOT_INSTALLED', `project '${name}' has no ${root}/project.json`);
   const owned = listPackOwnedEntries(root);
-  const required = new Set(requiredFiles(owned.find(({ rel }) => rel === 'project.json')?.content));
+  const required = new Set(
+    requiredFiles(owned.find(({ rel }) => rel === 'project.json')?.content, root),
+  );
   const packPath = (rel: string) => `projects/${name}/${rel}`;
   // Registration copies only the project, so a rule at the pack root is missing from the copy and
   // a filled-in secret file would look like pack content.
@@ -159,12 +163,24 @@ function assertNoSecrets(entries: readonly ArchiveEntry[]): void {
 }
 
 /** Read the finished archive back the way an import would. */
-async function assertImportable(file: string, scratch: string, poolDir: string): Promise<void> {
+async function assertImportable(
+  file: string,
+  scratch: string,
+  ws: Workspace,
+  poolDir: string,
+): Promise<void> {
   const { entries } = await readPackArchive(file);
   const dir = join(scratch, 'check');
   writePackEntries(entries, dir);
-  const { errors } = validatePackDir(dir, poolDir);
-  if (errors.length > 0) refuse(`an import would reject it:\n  - ${errors.join('\n  - ')}`);
+  const { pack, errors } = validatePackDir(dir, poolDir);
+  if (!pack || errors.length > 0)
+    return refuse(`an import would reject it:\n  - ${errors.join('\n  - ')}`);
+  try {
+    assertInstallable(readPackSnapshot(dir, pack, ws), pack.projects);
+  } catch (error) {
+    if (error instanceof PackOperationError) refuse(`an import would reject it: ${error.message}`);
+    throw error;
+  }
 }
 
 /** The pack a project came from, and its checkout while that still exists. */
@@ -251,7 +267,7 @@ export async function exportProjectPack(
   validateArchiveEntries(entries);
   const out = resolve(options.out ?? `${exported.name}.tar.gz`);
   const poolDir = state ? workspacePoolDir(ws, state) : join(ws.farmslotDir, 'pool');
-  const sha256 = await writeChecked(entries, out, poolDir);
+  const sha256 = await writeChecked(entries, out, ws, poolDir);
   return {
     path: out,
     sha256,
@@ -283,6 +299,7 @@ function packLevelEntries(packDir: string, whole: boolean): ArchiveEntry[] {
 async function writeChecked(
   entries: ArchiveEntry[],
   out: string,
+  ws: Workspace,
   poolDir: string,
 ): Promise<string> {
   const format: ArchiveFormat | undefined = /\.zip$/i.test(out)
@@ -297,7 +314,7 @@ async function writeChecked(
   try {
     const draft = join(scratch, `pack.${format}`);
     writeFileSync(draft, bytes);
-    await assertImportable(draft, scratch, poolDir);
+    await assertImportable(draft, scratch, ws, poolDir);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

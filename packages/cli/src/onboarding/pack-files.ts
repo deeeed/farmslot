@@ -9,18 +9,23 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, posix } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, posix, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
 import { listPackOwnedEntries } from '@farmslot/protocol/node/pack-portability';
-import { ORCHESTRATOR_TASK_DIR, parseProjectRequires } from '@farmslot/slot-config';
+import {
+  expandRequiresPath,
+  ORCHESTRATOR_TASK_DIR,
+  parseProjectRequires,
+} from '@farmslot/slot-config';
 
 import {
   expandPackVars,
@@ -180,6 +185,19 @@ export function readInstalledBase(
   );
 }
 
+/**
+ * An older install's only base is its clone, which the staged content is about to replace. Write it
+ * down first, so a sync that fails half-way can still tell the operator's changes on the retry.
+ */
+export function keepInstalledBase(
+  ws: Workspace,
+  packName: string,
+  base: PackSnapshot | undefined,
+): void {
+  if (base && !existsSync(join(installedPackDir(ws, packName), 'pack.json')))
+    writeInstalledBase(ws, packName, base, base.pack.projects);
+}
+
 const replacingMarker = (ws: Workspace, name: string) =>
   join(installedRoot(ws), `.replacing-${name}`);
 
@@ -228,12 +246,24 @@ export function ignoredByPack(packDir: string, rels: readonly string[]): Set<str
   }
 }
 
-export function requiredFiles(projectJson: PackContent | undefined): string[] {
+/**
+ * The project-relative paths `requires.files` names, resolved as scaffolding resolves them. A path
+ * through a linked directory is also given as the place it really is.
+ */
+export function requiredFiles(projectJson: PackContent | undefined, projectDir: string): string[] {
   if (!Buffer.isBuffer(projectJson)) return [];
   const { requires } = parseProjectRequires(
     (JSON.parse(projectJson.toString('utf-8')) as { requires?: unknown }).requires,
   );
-  return (requires?.files ?? []).map((file) => posix.normalize(file.path));
+  return (requires?.files ?? []).flatMap((file) => {
+    const target = expandRequiresPath(file.path, homedir(), projectDir);
+    const rels = [relative(projectDir, target)];
+    if (existsSync(dirname(target)) && existsSync(projectDir)) {
+      const real = join(realpathSync.native(dirname(target)), basename(target));
+      rels.push(relative(realpathSync.native(projectDir), real));
+    }
+    return rels.filter((rel) => rel && rel !== '..' && !rel.startsWith('../'));
+  });
 }
 
 /** Which local changes the pack may replace. */
@@ -277,17 +307,19 @@ function resolveProjectJson(
   base: PackContent | undefined,
   local: PackContent | undefined,
   upstream: Buffer,
-  overwrite: { file: boolean; settings: boolean },
+  policy: { file: boolean; settings: boolean; rebuild: boolean },
 ): Pick<ProjectResolution, 'projectJson' | 'customized' | 'keptKeys'> & { file?: ComparedFile } {
   const asShipped = { projectJson: upstream, customized: false, keptKeys: [] };
   const rel = 'project.json';
-  if (local === undefined) return { ...asShipped, file: { rel, change: 'add' } };
+  // Without its project.json a project is broken, but the files beside it are still the operator's.
+  if (local === undefined)
+    return { ...asShipped, file: { rel, change: policy.rebuild ? 'add' : 'conflict' } };
   const theirs = JSON.parse(upstream.toString('utf-8')) as Record<string, unknown>;
   const mine = parseLocalJson(local);
   if (!mine) return { ...asShipped, file: { rel, change: 'conflict' } };
   const merge = mergeProjectJson(parseLocalJson(base), mine, theirs, {
-    overwrite: overwrite.file,
-    overwriteSettings: overwrite.settings,
+    overwrite: policy.file,
+    overwriteSettings: policy.settings,
   });
   const customized = !isDeepStrictEqual(merge.value, theirs);
   const keys = [...new Set([...merge.conflicts, ...merge.kept])];
@@ -327,17 +359,16 @@ export function resolveProject(
     throw new AddError(`pack ${upstream.pack.name} ships ${proj.dir}/project.json as a link`);
   const known = base && subtree(base.tree, proj.dir);
   const dest = join(ws.projectsDir, name);
-  const required = new Set(requiredFiles(shippedJson));
+  const required = new Set(requiredFiles(shippedJson, dest));
   const installed = listTree(dest, (rel) => FARM_DIRS.includes(rel));
   const present = installed.filter((rel) => !required.has(rel));
+  const deletions = interruptedDeletions(ws, name);
+  const installedBase = known?.has('project.json') ? known : undefined;
   // With nothing installed there is nothing to keep, and no deletion to respect: a missing
-  // directory is built again, not taken as every file deleted.
-  const was =
-    installed.length === 0
-      ? new Map<string, PackContent>()
-      : known?.has('project.json')
-        ? known
-        : undefined;
+  // directory is built again, not taken as every file deleted. An interrupted replace also leaves
+  // an empty directory, but it recorded what the operator had deleted.
+  const rebuild = installed.length === 0 && !(deletions && installedBase);
+  const was = rebuild ? new Map<string, PackContent>() : installedBase;
   const extras = present.filter((rel) => !theirs.has(rel) && !was?.has(rel));
   const ignoredPaths = ignoredByPack(
     packDir,
@@ -352,14 +383,16 @@ export function resolveProject(
     dest,
     present.filter((rel) => !ignored.has(rel)),
   );
-  const deletions = interruptedDeletions(ws, name);
-  if (deletions && was)
-    for (const [rel, content] of was)
-      if (!mine.has(rel) && !deletions.has(rel)) mine.set(rel, content);
+  if (deletions && was) {
+    for (const [rel, content] of was) if (!mine.has(rel)) mine.set(rel, content);
+    // The interrupted copy may have put these back.
+    for (const rel of deletions) mine.delete(rel);
+  }
   const trees = compareTrees(was, mine, theirs, (rel) => overwrite.file(name, rel));
   const json = resolveProjectJson(was?.get('project.json'), mine.get('project.json'), shippedJson, {
     file: overwrite.file(name, 'project.json'),
     settings: overwrite.settings,
+    rebuild,
   });
   return {
     files: [...(json.file ? [json.file] : []), ...trees.files],
@@ -394,33 +427,40 @@ export function resolveAccepted(
       'LOCAL_CONFLICT',
       `${refused.map(({ rel }) => `projects/${name}/${rel}`).join(', ')} changed while the pack was being installed; review again`,
     );
+  assertNoUrlCredentials(upstream.pack.name, name, resolution.projectJson);
   return resolution;
 }
 
+/** A product URL is written to project.json, the pool's clones and their Git config. */
+export function assertNoUrlCredentials(pack: string, project: string, json?: PackContent): void {
+  const url = parseLocalJson(json)?.repo_url;
+  if (typeof url === 'string' && withoutUrlCredentials(url) !== url)
+    throw new PackOperationError(
+      'SOURCE_REFUSED',
+      `pack ${pack}: the repo_url of ${project} carries a username, password or token; keep credentials in your Git credential helper or SSH agent`,
+    );
+}
+
 /**
- * Refuse content that would mean something else once installed. A project is copied out of the pack,
- * so a link that leaves the pack's projects would point into the Farmslot checkout; and a product
- * URL is written to project.json, the pool's clones and their Git config.
+ * Refuse content that would mean something else once installed. Only `projects` are copied out of
+ * the pack, so a link that leaves them would open the Farmslot checkout, or an older copy of
+ * another project, instead of the file the plan showed.
  */
-export function assertInstallable({ pack, tree }: PackSnapshot): void {
-  const projects = pack.projects.map((proj) => `${proj.dir}/`);
+export function assertInstallable(
+  { pack, tree }: PackSnapshot,
+  projects: readonly PackProject[],
+): void {
+  const dirs = projects.map((proj) => `${proj.dir}/`);
   for (const [rel, content] of tree) {
-    if (typeof content !== 'string' || !projects.some((dir) => rel.startsWith(dir))) continue;
+    if (typeof content !== 'string' || !dirs.some((dir) => rel.startsWith(dir))) continue;
     const target = content.slice(SYMLINK.length);
     const resolved = posix.join(posix.dirname(rel), target);
-    if (posix.isAbsolute(target) || !projects.some((dir) => `${resolved}/`.startsWith(dir)))
+    if (posix.isAbsolute(target) || !dirs.some((dir) => `${resolved}/`.startsWith(dir)))
       throw new PackOperationError(
         'PACK_INVALID',
-        `pack ${pack.name}: link ${rel} points outside the pack's projects, and would point somewhere else once installed`,
+        `pack ${pack.name}: link ${rel} points outside ${projects.map(projectName).join(', ')}, and would open something else once installed`,
       );
   }
-  for (const proj of pack.projects) {
-    const json = tree.get(`${proj.dir}/project.json`);
-    const url = Buffer.isBuffer(json) && parseLocalJson(json)?.repo_url;
-    if (typeof url === 'string' && withoutUrlCredentials(url) !== url)
-      throw new PackOperationError(
-        'SOURCE_REFUSED',
-        `pack ${pack.name}: the repo_url of ${projectName(proj)} carries a username, password or token; keep credentials in your Git credential helper or SSH agent`,
-      );
-  }
+  for (const proj of projects)
+    assertNoUrlCredentials(pack.name, projectName(proj), tree.get(`${proj.dir}/project.json`));
 }
