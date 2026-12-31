@@ -9,8 +9,9 @@
 # name), a logged-in profile on the same scheme, port and path whose host answers /health with
 # the same gateway instance id is used instead, by its URL (lib/gateway-alias.cjs); the cancel
 # reuses it. When DRAIN_GATEWAY_URL stands in for a remote node's loopback NODE_GATEWAY_URL and
-# does not answer from here (no LAN bind), that id is read on the node's own loopback through
-# deploy-node's run, and a logged-in profile on any port may match it.
+# does not answer from here (no LAN bind) or is another gateway, that id is read on the node's own
+# loopback through deploy-node's run, and a logged-in profile on any port may match it. Another
+# gateway's address is never drained: without a match the deploy stops.
 #
 # drain_node_before_restart <timeout sec>
 #   Waits until nothing runs on the node. A failure or timeout exits the deploy (the CLI
@@ -30,13 +31,17 @@ DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
 drain_cli() { node "$DRAIN_CLI_ENTRY" "${DRAIN_TARGET[@]}" "$@"; }
 
 # What the gateway a remote node dials on its own loopback answers to /health there; empty when
-# the node does not dial loopback, or nothing answers. curl exits 0 on a redirect without following
-# it, and gateway-alias.cjs takes only a gateway's answer.
+# the node does not dial loopback, or nothing answers 200 itself: a redirect would name the gateway
+# it leads to. -q (first) keeps the node's ~/.curlrc from following one.
 node_loopback_health() {
-  local dialed="${NODE_GATEWAY_URL:-$DRAIN_GATEWAY_URL}"
+  local dialed="${NODE_GATEWAY_URL:-$DRAIN_GATEWAY_URL}" answer
   [[ "$dialed" != "$DRAIN_GATEWAY_URL" && "$dialed" =~ ^ws(s?)://([^/?#]+) ]] || return 0
-  run "curl -gfsS --noproxy '*' --max-time 5 $(printf '%q' "http${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/health")" \
-    < /dev/null 2> /dev/null || true
+  answer="$(
+    run "curl -q -gsS --noproxy '*' --max-time 5 -w '%{http_code}' $(printf '%q' "http${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/health")" \
+      < /dev/null 2> /dev/null
+  )" || return 0
+  [[ "$answer" == *200 ]] || return 0
+  printf '%s' "${answer%200}"
 }
 
 resolve_drain_target() {
@@ -45,6 +50,10 @@ resolve_drain_target() {
   DRAIN_TARGET=(--url "$DRAIN_GATEWAY_URL")
   while IFS=$'\t' read -r kind name host identity url; do
     [[ "$kind" == exact ]] && return 0
+    if [[ "$kind" == conflict ]]; then
+      echo "[deploy] ERROR: not draining through $DRAIN_GATEWAY_URL: it is not the gateway $NODE_MACHINE_NAME registers with" >&2
+      return 1
+    fi
     if [[ "$kind" == alias && "$identity" == same ]]; then
       echo "[deploy] no usable profile names $DRAIN_GATEWAY_URL; using profile '$name' at $host, the same gateway (matching /health instance)"
       # The verified URL itself, not the profile name: the CLI takes the credential stored for

@@ -17,31 +17,39 @@ const warnBehindNodes = /^warn_behind_nodes\(\) \{\n[\s\S]*?^\}$/m.exec(
   readFileSync(path.join(scripts, 'deploy-node.sh'), 'utf8'),
 )[0];
 
-/** A gateway's /health. `host` 127.0.0.1 leaves `[::1]` on the same port refusing connections. */
-async function gateway(t, instance, host = '127.0.0.1') {
+/**
+ * A gateway's /health. `host` 127.0.0.1 leaves `[::1]` on the same port refusing connections.
+ * `redirect` answers 302 to that URL, with the same body.
+ */
+async function gateway(t, instance, { host = '127.0.0.1', port = 0, redirect } = {}) {
   const server = http.createServer((req, res) => {
     if (req.url !== '/health') return void res.writeHead(404).end();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(redirect ? 302 : 200, {
+      'Content-Type': 'application/json',
+      ...(redirect && { Location: redirect }),
+    });
     res.end(JSON.stringify({ status: 'ok', instance }));
   });
-  server.listen({ port: 0, host });
+  server.listen({ port, host });
   await once(server, 'listening');
   t.after(() => server.close());
   return server.address().port;
 }
 
 /** Drains the way deploy-node does and returns the gateway URL of each CLI call, by its purpose. */
-async function deploy(t, { nodeUrl, targetIsLocal = false, profiles }) {
+async function deploy(t, { nodeUrl, targetIsLocal = false, profiles, refused = false }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'deploy-drain-loopback-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'calls.jsonl');
   const ssh = path.join(dir, 'ssh.log');
+  // An operator's curl default on the node: the probe must not follow a redirect because of it.
+  writeFileSync(path.join(dir, '.curlrc'), 'location\n');
   const cli = path.join(dir, 'farmslot.mjs');
   writeFileSync(
     cli,
     `import fs from 'node:fs';
 const argv = process.argv.slice(2);
-if (argv.join(' ') === '--json gateway list') console.log(${JSON.stringify(JSON.stringify({ gateways: profiles }))});
+if (argv.join(' ') === '--json gateway list') console.log(${JSON.stringify(profiles ? JSON.stringify({ gateways: profiles }) : 'unreadable')});
 else fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + '\\n');
 if (argv.includes('status')) console.log(JSON.stringify({ nodes: [{ machine: 'other', freshness: 'behind' }] }));
 `,
@@ -62,7 +70,7 @@ drain_node_before_restart 45
 warn_behind_nodes
 false`,
     ],
-    { timeout: 20_000 },
+    { env: { ...process.env, CURL_HOME: dir }, timeout: 20_000 },
   );
   let stdout = '';
   let stderr = '';
@@ -70,6 +78,10 @@ false`,
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const [status] = await once(child, 'close');
   assert.equal(status, 1, stderr);
+  if (refused) {
+    assert.equal(existsSync(log), false, 'no gateway was asked to drain');
+    return { stderr };
+  }
   assert.match(stdout, /also behind the gateway build: other/);
   const urls = Object.fromEntries(
     readFileSync(log, 'utf8')
@@ -157,9 +169,36 @@ test('a node loopback that answers nothing proves no profile', async (t) => {
   assert.deepEqual(urls, everyCall(`ws://[::1]:${port}`));
 });
 
+test('a redirect on the node loopback proves no profile', async (t) => {
+  const prod = await gateway(t, 'prod-instance');
+  const port = await gateway(t, 'prod-instance', { redirect: `http://127.0.0.1:${prod}/health` });
+  const { urls } = await deploy(t, {
+    nodeUrl: `ws://127.0.0.1:${port}`,
+    profiles: [{ name: 'prod', url: `ws://localhost:${prod}`, loggedIn: true, active: true }],
+  });
+  assert.deepEqual(urls, everyCall(`ws://[::1]:${port}`));
+});
+
+test('a host name that answers as another gateway is never drained', async (t) => {
+  const port = await gateway(t, 'dev-instance');
+  await gateway(t, 'prod-instance', { host: '::1', port });
+  const lan = { name: 'lan', url: `ws://[::1]:${port}`, loggedIn: true, active: true };
+  const nodeUrl = `ws://127.0.0.1:${port}`;
+  // `undefined`: the CLI's profile list is unreadable.
+  for (const profiles of [[lan], [], undefined]) {
+    const { stderr } = await deploy(t, { nodeUrl, profiles, refused: true });
+    assert.match(stderr, /it is not the gateway box1 registers with/);
+  }
+  const { urls } = await deploy(t, {
+    nodeUrl,
+    profiles: [lan, { name: 'tailnet', url: nodeUrl, loggedIn: true }],
+  });
+  assert.deepEqual(urls, everyCall(nodeUrl));
+});
+
 test('a host name that answers keeps its stored profile', async (t) => {
   // Bound to every address, so `[::1]` answers too.
-  const port = await gateway(t, 'dev-instance', '::');
+  const port = await gateway(t, 'dev-instance', { host: '::' });
   const { urls } = await deploy(t, {
     nodeUrl: `ws://127.0.0.1:${port}`,
     profiles: [

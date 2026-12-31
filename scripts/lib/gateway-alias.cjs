@@ -12,10 +12,12 @@
 // crossed, so a dev gateway URL never resolves to the prod one.
 //
 // The second argument is what that gateway answered on its own host's loopback, read over SSH. It
-// counts only when <gateway-url> itself does not answer /health (a gateway bound to loopback and a
-// tailnet address, not the LAN). The instance id it names is then the only link to a profile, so
-// a profile on another scheme or port (a Tailscale Serve URL) is listed too, and a profile storing
-// <gateway-url> is not `exact`: that address does not answer.
+// counts when <gateway-url> does not answer /health with the same instance: it does not answer (a
+// gateway bound to loopback and a tailnet address, not the LAN), or another gateway does. The
+// instance id is then the only link to a profile, so a profile on another scheme or port (a
+// Tailscale Serve URL) is listed too, and a profile storing <gateway-url> is not `exact`. When
+// another gateway answers and no profile is `same`, it prints only `conflict`: <gateway-url> must
+// not be used.
 'use strict';
 
 const defaultPort = (u) => u.port || (u.protocol === 'wss:' ? '443' : '80');
@@ -58,7 +60,8 @@ async function classify(input, gatewayUrl, loopbackHealth) {
   try {
     parsed = JSON.parse(input);
   } catch {
-    return [];
+    // No readable profile list is no profile; another gateway at <gateway-url> is still refused.
+    parsed = {};
   }
   const target = new URL(gatewayUrl);
   // The shell reads tab-separated lines and invokes the printed URL verbatim: a name or URL with
@@ -74,7 +77,7 @@ async function classify(input, gatewayUrl, loopbackHealth) {
     .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
   const loopback = instanceIn(loopbackHealth);
   const direct = loopback && (await instanceAt(target));
-  const viaLoopback = loopback !== undefined && direct === undefined;
+  const viaLoopback = loopback !== undefined && direct !== loopback;
   const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
   if (exact && !viaLoopback) return [`exact\t${exact.name}`];
   // The CLI takes the first profile per exact URL (active first); a logged-out one shadows the rest.
@@ -97,10 +100,12 @@ async function classify(input, gatewayUrl, loopbackHealth) {
     viaLoopback ? loopback : (direct ?? (aliases.length ? instanceAt(target) : undefined)),
     ...aliases.map((p) => instanceAt(new URL(p.url))),
   ]);
-  if (viaLoopback && !theirs.includes(own))
+  if (viaLoopback && !theirs.includes(own)) {
     console.error(
-      `[deploy] ${gatewayUrl} does not answer from here and no logged-in profile reaches the gateway the node dials on its own loopback; log in to one of its reachable URLs`,
+      `[deploy] ${gatewayUrl} ${direct ? 'is another gateway' : 'does not answer from here'} and no logged-in profile reaches the gateway the node dials on its own loopback; log in to one of its reachable URLs`,
     );
+    if (direct) return ['conflict'];
+  }
   const rank = { same: 0, unknown: 1, different: 2 };
   return aliases
     .map((p, i) => ({
