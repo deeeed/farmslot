@@ -1,6 +1,7 @@
 // Real-runtime canary for the slot's agent-device teardown: real daemons on one idle simulator,
 // freed through the gateway's own releaseSlotDeviceClaims. It refuses a simulator that is booted or
-// claimed, touches no other one, and leaves it shut down. The sibling-device guard is proven with
+// claimed, touches no other one, and leaves it shut down. The daemons hand their XCTest runner off
+// when they stop, so it also proves that no xcodebuild outlives the teardown. The sibling-device guard is proven with
 // real processes in packages/agent-runtime/test/agent-device-claims.test.mjs.
 //
 //   AGENT_DEVICE_CANARY_UDID=<idle simulator> \
@@ -8,7 +9,7 @@
 //     node --import tsx scripts/runner-validation/agent-device-teardown.live.mts
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -61,6 +62,7 @@ const { releaseSlotDeviceClaims } =
 
 const simctl = async (...args: string[]) => (await run('xcrun', ['simctl', ...args])).stdout.trim();
 const daemons = new Set<number>();
+const runners = new Set<number>();
 const startedAt = Date.now();
 const log = (line: string) =>
   console.log(`[${((Date.now() - startedAt) / 1000).toFixed(1)}s] ${line}`);
@@ -80,6 +82,17 @@ async function claim(): Promise<DeviceClaim | undefined> {
   return claims.find((entry) => entry?.deviceId === udid);
 }
 
+/** The live xcodebuild that `ownerPid` recorded for the simulator. */
+async function runnerOf(ownerPid: number): Promise<number> {
+  const file = path.join(os.homedir(), '.agent-device/apple-runner/leases', `${udid}.json`);
+  const lease = JSON.parse(await readFile(file, 'utf8')) as { ownerPid: number; runnerPid: number };
+  assert.equal(lease.ownerPid, ownerPid, 'the canary daemon owns the runner lease');
+  const { stdout } = await run('ps', ['-ww', '-p', String(lease.runnerPid), '-o', 'command=']);
+  assert.match(stdout, /xcodebuild test-without-building/, 'the runner is xcodebuild');
+  runners.add(lease.runnerPid);
+  return lease.runnerPid;
+}
+
 /** Open Settings from its own state directory, and return the daemon's claim. */
 async function open(stateDir: string) {
   const target = ['--platform', 'ios', '--udid', udid!, '--session', 'teardown-canary'];
@@ -91,7 +104,13 @@ async function open(stateDir: string) {
   const taken = await claim();
   assert.equal(taken?.stateDir, stateDir, 'the canary daemon claimed the simulator');
   daemons.add(taken.pid);
-  return taken;
+  // Reading the screen starts the XCTest runner.
+  await run(process.execPath, [cli, 'snapshot', ...target, '--state-dir', stateDir, '--json'], {
+    timeout: 300_000,
+    cwd: home,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return { ...taken, runnerPid: await runnerOf(taken.pid) };
 }
 
 function alive(pid: number) {
@@ -112,17 +131,19 @@ try {
   log(`daemon ${live.pid} holds a live claim`);
   assert.equal(await releaseSlotDeviceClaims(SLOT, null), null);
   assert(!alive(live.pid), 'the live owner was stopped');
+  assert(!alive(live.runnerPid), 'its detached xcodebuild was stopped');
   assert.equal(await claim(), undefined);
   assert.equal(await state(), 'Booted', 'the teardown leaves the simulator running');
   log('live-owner claim cleared');
 
-  await open(path.join(home, 'gone'));
+  const gone = await open(path.join(home, 'gone'));
   await rm(path.join(home, 'gone'), { recursive: true });
   const orphan = await claim();
   assert.equal(orphan?.classification, 'owner-state-dir-gone');
   log(`daemon ${orphan.pid} outlived its state directory`);
   assert.equal(await releaseSlotDeviceClaims(SLOT, null), null);
   assert(!alive(orphan.pid), 'the orphaned owner was stopped');
+  assert(!alive(gone.runnerPid), 'its detached xcodebuild was stopped');
   assert.equal(await claim(), undefined);
   log('PASS: deleted-state-dir claim cleared');
 } finally {
@@ -141,8 +162,9 @@ try {
     if (refusal) log(`left running: ${refusal}`);
     else await stopDaemon(left.pid);
   }
+  for (const pid of runners) if (alive(pid)) await stopDaemon(pid);
   if ((await state()) !== 'Shutdown') await simctl('shutdown', udid);
-  assert.deepEqual([...daemons].filter(alive), [], 'no canary daemon is left');
+  assert.deepEqual([...daemons, ...runners].filter(alive), [], 'no canary process is left');
   assert.equal(await state(), 'Shutdown');
   await rm(home, { recursive: true, force: true });
   log('cleaned up: simulator shut down, no canary daemon left');

@@ -1,0 +1,1 @@
+- Freeing a slot's simulator also stops the `xcodebuild` test runner that an agent-device daemon detaches when it exits, including one whose daemon is already gone. The simulator is reported held, not free, when that runner survives SIGTERM or cannot be verified.
