@@ -109,6 +109,8 @@ test('Pods, Gradle and EAS run the installer; yarn install does not', () => {
     'modules/t3-terminal/T3TerminalNative.podspec',
     'modules/t3-terminal/android/build.gradle',
     'scripts/eas-build-pre-install.sh',
+    // Reused Pods never evaluate the podspec again.
+    'scripts/agentic/run-ios.sh',
   ])
     assert.match(read(name), /install-ghostty-prebuilts\.mjs/, name);
   for (const name of ['package.json', 'modules/t3-terminal/package.json']) {

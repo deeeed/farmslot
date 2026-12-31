@@ -133,6 +133,8 @@ function nativeFixture(t) {
   const helper = path.join(appDir, 'scripts/install-sherpa-prebuilts.mjs');
   if (fs.existsSync(helper))
     fs.copyFileSync(helper, path.join(root, 'scripts/install-sherpa-prebuilts.mjs'));
+  // ghostty-prebuilts.test.mjs covers this one.
+  fs.writeFileSync(path.join(root, 'scripts/install-ghostty-prebuilts.mjs'), '');
   for (const file of ['run-ios.sh', 'run-android.sh'])
     fs.copyFileSync(
       path.join(appDir, 'scripts/agentic', file),

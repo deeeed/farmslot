@@ -34,6 +34,11 @@ android {
     }
   }
 
+  // Nothing checked the libraries of an x86 build, so it packages none.
+  if (!terminalAbis) {
+    sourceSets.main.jniLibs.srcDirs = []
+  }
+
   if (terminalAbis) {
     externalNativeBuild {
       cmake {

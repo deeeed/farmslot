@@ -41,6 +41,8 @@ internal object GhosttyBridge {
 
   @JvmStatic external fun nativeScroll(handle: Long, rows: Int): Boolean
 
+  @JvmStatic external fun nativeBracketedPaste(handle: Long): Boolean
+
   @JvmStatic
   external fun nativeSetTheme(
     handle: Long,

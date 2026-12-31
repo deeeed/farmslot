@@ -265,6 +265,21 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass, jlong h
   return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_expo_modules_t3terminal_GhosttyBridge_nativeBracketedPaste(JNIEnv*, jclass,
+                                                                 jlong handle) {
+  auto* session = FromHandle(handle);
+  if (session == nullptr) return JNI_FALSE;
+  std::lock_guard<std::mutex> lock(session->mutex);
+  GhosttyTerminalModeConfig config{};
+  config.mode = ghostty_mode_new(2004, false);
+  return ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_MODE, &config) ==
+                     GHOSTTY_SUCCESS &&
+                 config.value
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeSetTheme(
     JNIEnv* env, jclass, jlong handle, jint foreground, jint background, jint cursor,

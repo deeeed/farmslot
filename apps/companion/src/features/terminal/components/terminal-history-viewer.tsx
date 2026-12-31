@@ -131,6 +131,7 @@ export const TerminalViewSurface = forwardRef<
     directInput?: boolean;
     initialText: string;
     mode: TerminalViewMode;
+    onEngineChange?: () => void;
     onInput: (data: string) => void;
     onRemoteScroll?: (event: TerminalRemoteScrollEvent) => void;
     onResize: (size: TerminalSize) => void;
@@ -142,6 +143,7 @@ export const TerminalViewSurface = forwardRef<
     directInput,
     initialText,
     mode,
+    onEngineChange,
     onInput,
     onRemoteScroll,
     onResize,
@@ -156,6 +158,7 @@ export const TerminalViewSurface = forwardRef<
       ref={ref}
       directInput={directInput}
       initialText={initialText}
+      onEngineChange={onEngineChange}
       onInput={onInput}
       onRemoteScroll={onRemoteScroll}
       onResize={onResize}

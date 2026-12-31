@@ -35,11 +35,15 @@ a failed download stops the native build. `yarn install` never fetches them.
    the terminal itself had it, not the screen's input line.
 4. **Accessibility.** The terminal is one element named "Terminal" that reads the visible text. Upstream
    Android used the terminal key as its label.
-5. **`readText()`** returns the visible text. On Android, blank cells now read as spaces. On iOS, reading
+5. **`readText()`** returns the visible text. Text a program conceals (SGR 8) is left out, here and for
+   accessibility and iOS text selection. On Android, blank cells now read as spaces. On iOS, reading
    during a synchronized-output hold no longer refreshes the held frame.
-6. **`onPaste` (iOS)** also says whether the program asked for bracketed paste.
+6. **Paste.** `onPaste` also says whether the program asked for bracketed paste. Upstream Android has no
+   paste event. Now inserted text that holds a line break or another control character is reported as
+   one, and a lone line feed is sent as Enter (CR).
 7. **`contractVersion` and `supported` constants.** `index.ts`, which is Farmslot's own, uses the module only
    when both match. On an ABI without the library, Android reports `supported: false` instead of crashing.
+8. **`onSurfaceFailure`** fires when libghostty cannot create the terminal. Upstream stays blank.
 
 Outside the module, `src/components/NativeTerminalView.tsx` turns `\n` into `\r\n` on reset. It clears with
 escape sequences instead of recreating the terminal, because tmux does not repeat the modes it already set.

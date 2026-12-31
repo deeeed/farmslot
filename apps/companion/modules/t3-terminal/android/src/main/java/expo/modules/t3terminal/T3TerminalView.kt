@@ -40,6 +40,8 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   private val onResize by EventDispatcher()
   private val onCapture by EventDispatcher()
   private val onRemoteScroll by EventDispatcher()
+  private val onPaste by EventDispatcher()
+  private val onSurfaceFailure by EventDispatcher()
   var captureRequest: Double = 0.0
     set(value) {
       if (field == value || value <= 0) return
@@ -341,7 +343,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
           if (start < end) {
             val insertedText = s.subSequence(start, end).toString()
             sentText.append(insertedText)
-            onInput(mapOf("data" to insertedText))
+            emitInserted(insertedText)
           }
         }
 
@@ -415,6 +417,10 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       cursorColorValue,
       paletteColors,
     )
+    if (terminalHandle == 0L) {
+      onSurfaceFailure(emptyMap<String, Any>())
+      return
+    }
     fedBuffer = ""
     streamedOutput?.let { output -> feedOutput(output.data) }
   }
@@ -489,6 +495,19 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     TerminalFrame.decode(
       GhosttyBridge.nativeSnapshot(terminalHandle)
     )?.let(terminalCanvas::setFrame)
+  }
+
+  // Farmslot: a keyboard inserts its clipboard as ordinary text. Typing never holds a control
+  // character next to other text, so that is a paste; a lone line feed is Enter.
+  private fun emitInserted(text: String) {
+    if (text == "\n") {
+      onInput(mapOf("data" to "\r"))
+    } else if (text.any { it.isISOControl() }) {
+      val bracketed = terminalHandle != 0L && GhosttyBridge.nativeBracketedPaste(terminalHandle)
+      onPaste(mapOf("text" to text, "bracketed" to bracketed))
+    } else {
+      onInput(mapOf("data" to text))
+    }
   }
 
   fun readViewportText(): String {

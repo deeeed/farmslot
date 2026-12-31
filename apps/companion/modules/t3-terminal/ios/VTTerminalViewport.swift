@@ -220,7 +220,8 @@ final class VTTerminalViewport: UIView {
     guard visitRows(refresh: syncTimeout == nil, { row, cells in
       if row > 0 && !wrapped { text.append("\n") }
       while ghostty_render_state_row_cells_next(cells) {
-        let grapheme = self.readGrapheme(cells)
+        // Farmslot: text the program conceals is not drawn, so it is not read out either.
+        let grapheme = self.isConcealed(cells) ? "" : self.readGrapheme(cells)
         if grapheme.isEmpty {
           if !self.isWideSpacer(cells) { text.append(" ") }
         } else {
@@ -233,6 +234,12 @@ final class VTTerminalViewport: UIView {
       }
     }) else { return nil }
     return text
+  }
+
+  private func isConcealed(_ cells: GhosttyRenderStateRowCells) -> Bool {
+    var style = GhosttyStyle()
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+    return StyleFlags(rawValue: style.flags).contains(.invisible)
   }
 
   private func currentRowWraps() -> Bool {

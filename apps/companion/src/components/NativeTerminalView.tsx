@@ -142,6 +142,7 @@ export const NativeTerminalView = forwardRef<XtermTerminalViewHandle, NativeTerm
             const event = readOnlyReason ? null : remoteScrollEvent(nativeEvent.rows);
             if (event) onRemoteScroll?.(event);
           }}
+          onSurfaceFailure={() => onFailure(new Error('The native terminal could not start'))}
           onResize={({ nativeEvent }) => handleResize(nativeEvent)}
         />
         {label ? (

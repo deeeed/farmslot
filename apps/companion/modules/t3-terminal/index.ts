@@ -25,10 +25,12 @@ export interface TerminalSurfaceProps extends ViewProps {
   /** Ghostty config lines: `cursor-color = #rrggbb`, `palette = 0=#rrggbb`. */
   themeConfig: string;
   onInput: (event: NativeSyntheticEvent<{ data: string }>) => void;
-  /** iOS only: Android pastes arrive as input. */
+  /** On Android, a clipboard text without line breaks or other controls arrives as input. */
   onPaste: (event: NativeSyntheticEvent<{ text: string; bracketed: boolean }>) => void;
   /** A swipe the local history cannot serve. Negative rows are older output. */
   onRemoteScroll: (event: NativeSyntheticEvent<{ rows: number }>) => void;
+  /** The terminal could not be created; nothing will be drawn. */
+  onSurfaceFailure: () => void;
   onResize: (event: NativeSyntheticEvent<{ cols: number; rows: number }>) => void;
 }
 

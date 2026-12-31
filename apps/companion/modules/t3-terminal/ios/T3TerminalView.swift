@@ -205,6 +205,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   let onCapture = EventDispatcher()
   let onPaste = EventDispatcher()
   let onRemoteScroll = EventDispatcher()
+  let onSurfaceFailure = EventDispatcher()
   var captureRequest: Double = 0 {
     didSet {
       guard captureRequest > 0, captureRequest != oldValue else { return }
@@ -627,6 +628,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     else { return }
     guard terminalViewport.start() else {
       surfaceCreationFailed = true
+      onSurfaceFailure([:])
       return
     }
     updateVTTheme()

@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 
 import { createTerminalRemoteScrollQueue, sendTerminalScrollRequest } from '../lib/terminal-scroll';
 
+import type { LiveTerminalViewProps } from './LiveTerminalView';
 import { installMinimalDom } from './minimal-dom.fixtures';
 import type { XtermTerminalViewHandle, XtermTerminalViewProps } from './XtermTerminalView';
 
@@ -21,8 +22,16 @@ mock.module('react-native', {
     View: Primitive,
   },
 });
+let web: { onMessage: (event: { nativeEvent: { data: string } }) => void } | null = null;
+const injected: string[] = [];
 mock.module('react-native-webview', {
-  defaultExport: () => React.createElement('div', {}, 'web terminal'),
+  defaultExport: function WebView(
+    props: NonNullable<typeof web> & { ref?: Ref<{ injectJavaScript(code: string): void }> },
+  ) {
+    web = props;
+    useImperativeHandle(props.ref, () => ({ injectJavaScript: (code) => injected.push(code) }));
+    return React.createElement('div', {}, 'web terminal');
+  },
 });
 const prefs = { nativeTerminal: false };
 mock.module('../store/terminal-prefs', {
@@ -68,7 +77,7 @@ function emit<Name extends 'onInput' | 'onPaste' | 'onRemoteScroll' | 'onResize'
   });
 }
 
-async function mountTerminal(t: test.TestContext, overrides: Partial<XtermTerminalViewProps> = {}) {
+async function mountTerminal(t: test.TestContext, overrides: Partial<LiveTerminalViewProps> = {}) {
   const { LiveTerminalView } = await import('./LiveTerminalView');
   const { container, restore } = installMinimalDom();
   const root = createRoot(container);
@@ -175,12 +184,34 @@ test('a swipe the terminal cannot serve calls the tmux scroll RPC and sends no i
   assert.equal(requests.length, 2, 'read-only does not scroll');
 });
 
-test('a native surface that rejects output is replaced by the web terminal', async (t) => {
+test('when the native surface fails mid-stream, the web terminal gets the current screen', async (t) => {
   prefs.nativeTerminal = true;
-  build.rejectWrites = true;
   const logged = t.mock.method(console, 'error', () => undefined);
-  const terminal = await mountTerminal(t);
+  let snapshots = 0;
+  const terminal = await mountTerminal(t, {
+    onEngineChange: () => {
+      snapshots++;
+      terminal.ref.current?.reset('current screen');
+    },
+  });
   await emit('onResize', { cols: 80, rows: 24 });
+  assert.equal(snapshots, 0, 'the first engine needs no new snapshot');
+  build.rejectWrites = true;
+  await act(async () => {
+    terminal.ref.current?.write('lost');
+    await setImmediate();
+  });
   assert.equal(terminal.text(), 'web terminal');
+  assert.equal(snapshots, 1);
+  web?.onMessage({ nativeEvent: { data: '{"type":"ready"}' } });
+  assert.match(injected.at(-1) ?? '', /"type":"reset","payload":"current screen"/);
   assert.equal(logged.mock.callCount(), 1);
+});
+
+test('a native surface that cannot start is replaced by the web terminal', async (t) => {
+  prefs.nativeTerminal = true;
+  t.mock.method(console, 'error', () => undefined);
+  const terminal = await mountTerminal(t);
+  await act(async () => surface?.onSurfaceFailure());
+  assert.equal(terminal.text(), 'web terminal');
 });

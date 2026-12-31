@@ -1033,6 +1033,7 @@ export function TerminalPane({
             directInput={terminalDirectInput}
             initialText={lines.join('\r\n')}
             mode={terminalViewMode}
+            onEngineChange={loadSnapshot}
             onInput={sendInput}
             onRemoteScroll={handleRemoteScroll}
             onResize={resize}

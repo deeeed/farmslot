@@ -23,7 +23,9 @@ internal data class TerminalFrame(
     (0 until rows).joinToString("\n") { row ->
       (0 until cols).joinToString("") { col ->
         // A blank cell has no text; without the space, words would run together.
-        cellText[row * cols + col].ifEmpty { " " }
+        val index = row * cols + col
+        val concealed = cellFlags[index] and TerminalCanvasView.FLAG_INVISIBLE != 0
+        if (concealed) " " else cellText[index].ifEmpty { " " }
       }.trimEnd()
     }
 
