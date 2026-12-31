@@ -8,6 +8,7 @@ import {
   canonicalRecipeJson,
   isRecord,
   normalizeRecipeClaimId,
+  normalizeRecipeRef,
   RECIPE_ASSERTION_ACTIONS,
 } from '@farmslot/protocol';
 import { isTestCommand } from '@farmslot/recipe-runner/evidence';
@@ -45,11 +46,22 @@ function changedFields(before: Record<string, unknown>, after: Record<string, un
     .sort();
 }
 
-function claimTargets({ recipe }: CheckAttempt): string[] {
+/** The claims a recipe declares, and those of the recipes it calls that it does not bind. */
+function claimTargets({ recipe, nodes }: CheckAttempt): string[] {
   const targets = isRecord(recipe) && Array.isArray(recipe.proofTargets) ? recipe.proofTargets : [];
-  return targets.flatMap((target) =>
+  const own = targets.flatMap((target) =>
     isRecord(target) && typeof target.id === 'string' ? [normalizeRecipeClaimId(target.id)] : [],
   );
+  const called = [...nodes].flatMap(([id, { proves }]) => {
+    // Unrelated recipes can name a claim alike, so the recipe that declares it counts too.
+    const ref = nodes.get(id.slice(0, Math.max(0, id.lastIndexOf('/'))))?.ref;
+    return Array.isArray(proves) && typeof ref === 'string'
+      ? proves
+          .filter((claim) => String(claim).includes('/'))
+          .map((claim) => `${normalizeRecipeRef(ref)} ${claim}`)
+      : [];
+  });
+  return [...own, ...called];
 }
 
 /** A task can hold several recipes: only versions of one, or recipes for one claim, compare. */

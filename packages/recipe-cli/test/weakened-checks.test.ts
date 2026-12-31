@@ -441,3 +441,18 @@ test('a removed test command is flagged when its trace predates the test marker'
   const build = ran('1', { unit: { action: 'command', cmd: 'yarn build' } }, 'unit');
   assert.deepEqual(changes(ran('2', {}), build), []);
 });
+
+test("untitled recipes compare by a called recipe's own claim, not by its name alone", () => {
+  const calling = (ref: string, text: string): [Nodes, Partial<CheckAttempt>] => [
+    { home: { action: 'call', ref }, 'home/row': wait(text, { proves: ['home/row'] }) },
+    { recipe: {} },
+  ];
+  const [before, untitled] = calling('home', '1 BADNEG');
+  const failed = ran('1', before, 'home/row', untitled);
+  const after = (ref: string) => {
+    const [workflowNodes, extra] = calling(ref, 'BADNEG');
+    return ran('2', workflowNodes, undefined, extra);
+  };
+  assert.deepEqual(changes(after('home'), failed), [['home/row', 'changed', 'text']]);
+  assert.deepEqual(changes(after('unrelated'), failed), []);
+});
