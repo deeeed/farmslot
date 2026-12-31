@@ -2,6 +2,7 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import '../chat/voice/local-voice-model.js';
+import './microphone-test.js';
 
 import { gateway } from '../../gateway-client.js';
 import {
@@ -245,7 +246,9 @@ export class VoiceDictationSettings extends LitElement {
         </div>
       </div>
       ${local ? html`<local-voice-model button-class="cp-btn-sm"></local-voice-model>` : nothing}
-      ${this.renderMicrophones()} ${this.renderShortcut()}`;
+      ${this.renderMicrophones()}
+      <microphone-test .microphone=${readMicrophoneChoice()}></microphone-test>
+      ${this.renderShortcut()}`;
   }
 }
 

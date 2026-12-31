@@ -74,6 +74,7 @@ function createFakeRecorderHarness(supportedTypes: string[] = ['audio/webm;codec
   const stream: MediaStreamLike = {
     getTracks: () => [
       {
+        label: 'BlackHole 2ch (Virtual)',
         stop() {
           stoppedTracks += 1;
         },
@@ -156,6 +157,7 @@ test('a stopped recording is handed over at once, and the composer is free', asy
   assert.equal(controller.phase, 'idle');
   assert.equal(kept.length, 1);
   assert.equal(kept[0]?.durationMs, 2_400);
+  assert.equal(kept[0]?.microphone, 'BlackHole 2ch (Virtual)');
   assert.equal(kept[0]?.audio.type, 'audio/webm;codecs=opus');
   assert.equal(await kept[0]?.audio.text(), 'fake-opus-audio');
   assert.equal(kept[0]?.transcribe, transcribe);

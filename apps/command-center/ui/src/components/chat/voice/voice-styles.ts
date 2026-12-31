@@ -105,7 +105,8 @@ export const voiceStyles = css`
   .voice-clip-time {
     font-family: ${unsafeCSS(fonts.mono)};
   }
-  .voice-clip-partial {
+  .voice-clip-partial,
+  .voice-clip-microphone {
     margin: 0;
     color: ${unsafeCSS(colors.textSecondary)};
     overflow-wrap: anywhere;

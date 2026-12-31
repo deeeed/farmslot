@@ -25,6 +25,8 @@ export interface VoiceClipRecord extends VoiceClipOwner {
   id: string;
   audio: Blob;
   durationMs: number;
+  /** The device it was recorded with, when the browser named it. */
+  microphone?: string;
   createdAt: number;
   context: VoiceTranscriptionContext;
   transcript: string | null;
