@@ -135,8 +135,8 @@ function runCensus(): void {
   const expire = () => {
     child.kill('SIGKILL');
     // One that outlives its kill holds up whoever is waiting now, not only its own owners.
-    if (expired) missed('ps has not exited after SIGKILL');
-    else if (owned()) missed(`ps exceeded ${observerCensusDeadlineMs} ms`);
+    if (expired && observers.size) missed('ps has not exited after SIGKILL');
+    else if (!expired && owned()) missed(`ps exceeded ${observerCensusDeadlineMs} ms`);
     expired = true;
     deadline = setTimeout(expire, observerCensusDeadlineMs);
     deadline.unref();

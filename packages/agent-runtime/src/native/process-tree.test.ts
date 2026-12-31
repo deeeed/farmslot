@@ -149,7 +149,8 @@ test('a slow answer warns and backs off, and a retired scan does not slow the ne
   t.mock.method(childProcess, 'execFile', (...args: Parameters<ExecFile>) => {
     scans++;
     complete = args.at(-1) as typeof complete;
-    return new childProcess.ChildProcess();
+    // Never a bare ChildProcess: killing one without a process signals this whole process group.
+    return { kill: (_signal: string) => true } as ReturnType<ExecFile>;
   });
   syncBuiltinESMExports();
   let now = 0;
@@ -189,8 +190,16 @@ test('a slow answer warns and backs off, and a retired scan does not slow the ne
   complete(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
   t.mock.timers.tick(1000);
   assert.equal(scans, 4, 'the next owner waited out the retired scan');
+  // Nor is one that nobody waits for, however long it takes to close after its kill.
+  stop();
+  t.mock.timers.tick(30_000);
+  t.mock.timers.tick(30_000);
+  complete(null, '', '');
+  stop = tree.observe(fail);
+  t.mock.timers.tick(1000);
+  assert.equal(scans, 5);
   answer(200);
-  assert.equal(warnings.length, 2);
+  assert.equal(warnings.length, 2, warnings.at(-1));
 });
 
 test('periodic scans are shared and an in-flight failure does not reach replaced subscribers', async (t) => {
