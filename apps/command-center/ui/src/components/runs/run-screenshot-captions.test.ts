@@ -31,17 +31,12 @@ test('a frozen package that names files by the full run path keeps its facts', (
   assert.equal(captions?.screenshotCaption('artifacts/recipe-runs/a1/shot.png')?.title, 'Recorded');
 });
 
-test("the recipe tab reads an attempt's files from that attempt's folder", () => {
-  const captions = runScreenshotCaptions(packageWith('artifacts/shot.png'), recorded);
-  const at = (id: string) => ({ artifactRoot: `/task/artifacts/recipe-runs/${id}` });
-  const own = attemptScreenshotCaptions(captions, at('a1'));
-  assert.equal(own?.screenshotCaption('shot.png')?.title, 'Recorded');
-  assert.equal(own?.screenshotCaption('artifacts/shot.png')?.title, 'Recorded');
-  assert.equal(attemptScreenshotCaptions(captions, at('a2'))?.screenshotCaption('shot.png'), null);
-  const relative = { artifactRoot: 'artifacts/recipe-runs/a1/' };
-  assert.equal(
-    attemptScreenshotCaptions(captions, relative)?.screenshotCaption('shot.png')?.title,
-    'Recorded',
-  );
-  assert.equal(attemptScreenshotCaptions(captions, null), null);
+test("the recipe panel titles each attempt's files from that attempt's own manifest", () => {
+  const hud = { traceIndex: 1, stepIndex: 2, stepTotal: 3, nodeId: 'pay', ok: true, durationMs: 9 };
+  const shots = [{ path: 'shot.png', type: 'screenshot', hud: { ...hud, intent: 'Pay' } }];
+  const own = attemptScreenshotCaptions(JSON.stringify({ artifacts: shots }));
+  assert.equal(own?.screenshotCaption('artifacts/shot.png')?.title, 'Pay');
+  assert.equal(own?.screenshotCaption('artifacts/other.png'), null);
+  assert.equal(attemptScreenshotCaptions('{'), null);
+  assert.equal(attemptScreenshotCaptions(''), null);
 });

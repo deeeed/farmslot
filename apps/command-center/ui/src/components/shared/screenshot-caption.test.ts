@@ -4,6 +4,7 @@ import test from 'node:test';
 import { litText } from '../../testing/lit-text.js';
 import { dedupeWorkspaceEvidenceArtifacts } from '../workspace/workspace-evidence-preview.js';
 
+import { artifactLightboxItem } from './artifact-lightbox-model.js';
 import { renderReviewerStill } from './evidence-reviewer-stills.js';
 import {
   lightboxScreenshotCaption,
@@ -48,6 +49,17 @@ test('the strip hides an agent copy of a listed screenshot unless it is the open
     dedupeWorkspaceEvidenceArtifacts(items).map(({ path }) => path),
     ['s/a.png', 's/agent-previews/alone.webp'],
   );
+});
+
+test('the viewer keeps an agent copy whose screenshot is lost or belongs to another run', () => {
+  const copy = item('s/agent-previews/a.webp', { runId: 'b' });
+  const strip = (original: LightboxItem) =>
+    lightboxShownIndices([original, copy, item('s/z.png')], 2);
+  assert.deepEqual(strip(item('s/a.png', { runId: 'b' })), [0, 2]);
+  assert.deepEqual(strip(item('s/a.png', { runId: 'b', missing: true })), [0, 1, 2]);
+  assert.deepEqual(strip(item('s/a.png', { runId: 'a' })), [0, 1, 2]);
+  const pruned = { path: 's/a.png', purpose: 'screenshot', availability: 'pruned' as const };
+  assert.equal(artifactLightboxItem(pruned, ({ path }) => path).missing, true);
 });
 
 test('an agent copy stays listed when the run no longer has its screenshot', () => {

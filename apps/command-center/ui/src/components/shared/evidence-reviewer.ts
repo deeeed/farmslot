@@ -9,6 +9,7 @@ import {
   evidenceReviewToc,
   type EvidenceReviewTocEntry,
   formatEvidenceReviewVideoTime,
+  withoutAgentPreviews,
 } from '@farmslot/adapter-sdk/evidence';
 import { acceptanceClaimLabel, type AcceptanceClaimRow } from '@farmslot/review-dispatch';
 
@@ -501,12 +502,15 @@ export class EvidenceReviewer extends LitElement {
   private stills(claim: EvidenceReviewClaim): LightboxItem[] {
     const resolve = this.selection?.resolveUrl;
     if (!resolve) return [];
-    return (this.model?.claimMedia(claim.id).screenshots ?? []).map(({ artifact, inspection }) => ({
-      url: resolve(artifact.artifactPath),
-      path: artifact.artifactPath,
-      purpose: 'screenshot',
-      ...(inspection ? { caption: INSPECTION_CONTEXT_CAPTION } : {}),
-    }));
+    const media = this.model?.claimMedia(claim.id).screenshots ?? [];
+    return withoutAgentPreviews(media, (still) => still.artifact.artifactPath).map(
+      ({ artifact, inspection }) => ({
+        url: resolve(artifact.artifactPath),
+        path: artifact.artifactPath,
+        purpose: 'screenshot',
+        ...(inspection ? { caption: INSPECTION_CONTEXT_CAPTION } : {}),
+      }),
+    );
   }
 
   /** Where the criterion's first recorded step starts, or null when none is in the recording. */

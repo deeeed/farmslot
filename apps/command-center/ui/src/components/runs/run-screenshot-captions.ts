@@ -2,8 +2,9 @@ import {
   type EvidenceReviewModel,
   type ScreenshotCaption,
   screenshotCaption,
+  screenshotCaptionReader,
 } from '@farmslot/adapter-sdk/evidence';
-import type { RecipeRunArtifactGroup, RunRecordedEvidenceReview } from '@farmslot/protocol';
+import type { RunRecordedEvidenceReview } from '@farmslot/protocol';
 
 import type { CaptionSource } from '../shared/screenshot-caption.js';
 
@@ -34,18 +35,15 @@ export function runScreenshotCaptions(
   return reader;
 }
 
-/** The same captions for an attempt's files, which its own list names from the attempt's root. */
-export function attemptScreenshotCaptions(
-  captions: CaptionSource | null,
-  attempt: Pick<RecipeRunArtifactGroup, 'artifactRoot'> | null,
-): CaptionSource | null {
-  // The root is absolute, or relative to the task.
-  const root = `/${attempt?.artifactRoot?.replaceAll('\\', '/').replace(/\/+$/, '') ?? ''}/`;
-  const at = root.lastIndexOf('/artifacts/');
-  if (!captions || at < 0) return null;
-  const prefix = root.slice(at + 1);
-  return {
-    screenshotCaption: (path) =>
-      captions.screenshotCaption(`${prefix}${path.replace(/^artifacts\//, '')}`),
-  };
+/** Captions from one attempt's own manifest, by the paths its file list uses. */
+export function attemptScreenshotCaptions(manifestText: string): CaptionSource | null {
+  if (!manifestText) return null;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch {
+    // A damaged manifest costs the titles only: generated filenames still give theirs.
+    return null;
+  }
+  return { screenshotCaption: screenshotCaptionReader({ manifest }, 'artifacts/') };
 }

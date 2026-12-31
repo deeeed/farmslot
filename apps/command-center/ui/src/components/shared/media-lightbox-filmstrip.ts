@@ -15,10 +15,11 @@ export function lightboxScreenshotCaption(
   return captionFor(item.path, item.evidenceModel ?? captions);
 }
 
-/** Every item but the agent copies of screenshots listed here; the open one always shows. */
+/** Every item but the agent copies of screenshots still kept here; the open one always shows. */
 export function lightboxShownIndices(items: readonly LightboxItem[], selected: number): number[] {
-  const shown = new Set(withoutAgentPreviews(items, (item) => item.path));
-  return items.flatMap((item, i) => (i === selected || shown.has(item) ? [i] : []));
+  const kept = items.filter((item) => !item.missing);
+  const shown = new Set(withoutAgentPreviews(kept, ({ runId, path }) => `${runId ?? ''}/${path}`));
+  return items.flatMap((item, i) => (i === selected || item.missing || shown.has(item) ? [i] : []));
 }
 
 /** Both sides of an image comparison, below it. */

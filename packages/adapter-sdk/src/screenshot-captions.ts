@@ -67,13 +67,15 @@ export function withoutAgentPreviews<T>(items: readonly T[], pathOf: (item: T) =
   });
 }
 
+type CaptionedPackage = Pick<RecordedEvidencePackageInput, 'manifest' | 'comparisonDependencies'>;
+
 /** Captions for a package's screenshots, by transport path, retained comparison runs included. */
 export function screenshotCaptionReader(
-  pkg: RecordedEvidencePackageInput | undefined,
+  pkg: CaptionedPackage | undefined,
   prefix = '',
 ): (artifactPath: string) => ScreenshotCaption | null {
   const recorded = new Map<string, RecipeScreenshotHud>();
-  const visit = (source: RecordedEvidencePackageInput, root: string, depth: number) => {
+  const visit = (source: CaptionedPackage, root: string, depth: number) => {
     if (depth > 16) return; // Canonical validation refuses deeper or cyclic declarations.
     const entries = isRecord(source.manifest) ? source.manifest.artifacts : undefined;
     for (const entry of Array.isArray(entries) ? entries : []) {

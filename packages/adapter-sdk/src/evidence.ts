@@ -102,6 +102,7 @@ export type { ScreenshotCaption } from './screenshot-captions.js';
 export {
   screenshotCaption,
   screenshotCaptionDetail,
+  screenshotCaptionReader,
   withoutAgentPreviews,
 } from './screenshot-captions.js';
 export type { RecipeValidationResult, RecordedEvidencePackageInput } from '@farmslot/protocol';

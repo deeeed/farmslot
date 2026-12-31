@@ -63,6 +63,7 @@ export function familyLightboxItem(
 ): LightboxItem {
   return {
     ...artifactLightboxItem(artifact, familyArtifactUrl),
+    runId: artifact.runId,
     viewUrl: `#run/${artifact.runId}?artifactRun=${encodeURIComponent(artifact.runId)}&artifact=${encodeURIComponent(artifact.path)}`,
     caption: familyArtifactCaption(artifact),
     provenance: familyArtifactProvenance(artifact, run),
