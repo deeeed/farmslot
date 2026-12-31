@@ -15,6 +15,7 @@ const recording = () => ({
   ...OWNER,
   audio: new Blob(['spoken words'], { type: 'audio/webm' }),
   durationMs: 3_000,
+  microphone: 'BlackHole 2ch (Virtual)',
   context: { keywords: ['macwork'] },
   engine: 'gateway' as const,
 });
@@ -70,6 +71,7 @@ test('an upload that fails to connect loses nothing: playable, retryable, transc
   assert.equal(store.get(id)?.error, 'Voice upload failed: Failed to connect');
   assert.equal(await store.get(id)?.audio.text(), 'spoken words');
   assert.equal(await disk.get(id)?.audio.text(), 'spoken words', 'also after a reload');
+  assert.equal(disk.get(id)?.microphone, 'BlackHole 2ch (Virtual)');
 
   store.retryGateway(id);
   await until('retrying');

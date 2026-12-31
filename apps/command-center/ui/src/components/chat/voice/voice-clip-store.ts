@@ -35,6 +35,7 @@ export interface VoiceClipStoreDeps {
 export interface NewVoiceClip extends VoiceClipOwner {
   audio: Blob;
   durationMs: number;
+  microphone?: string;
   context: VoiceClip['context'];
   engine: VoiceEngineId;
   /** The engine as it was made ready before the recording, for the first attempt. */
@@ -302,9 +303,10 @@ export class VoiceClipStore {
       await this.write(async () => {
         const clip = this.get(id);
         if (!clip) return;
-        const { audio, scope, account, durationMs, createdAt, context, transcript, error } = clip;
+        const { audio, scope, account, durationMs, createdAt, microphone } = clip;
+        const { context, transcript, error } = clip;
         const record: VoiceClipRecord = {
-          ...{ id, scope, account, audio, durationMs, createdAt },
+          ...{ id, scope, account, audio, durationMs, createdAt, microphone },
           ...{ context, transcript, error },
         };
         await this.deps.records.save(record);

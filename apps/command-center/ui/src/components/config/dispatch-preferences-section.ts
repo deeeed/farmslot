@@ -185,7 +185,7 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
-          <voice-dictation-settings></voice-dictation-settings>
+          <voice-dictation-settings ?testable=${!this.composerOnly}></voice-dictation-settings>
           ${this.composerOnly ? nothing : this._renderQuotaResumePreference()}
           ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
