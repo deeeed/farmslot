@@ -18,7 +18,6 @@ import {
   type FarmStatusSlotRow,
   type FarmStatusSlotUpdate,
   slotRowField,
-  slotRowRunIds,
 } from './slot-status-row.js';
 
 export { sameSlotField } from './same-slot-field.js';
@@ -519,7 +518,7 @@ export function slotOwnershipReleaseFields(): FarmStatusSlotUpdate {
  * a torn view (e.g. stale owner + fresh phase).
  */
 export async function readSlotRow(slotId: string): Promise<Readonly<FarmStatusSlotRow> | null> {
-  return (await readSlotRows())?.get(slotId) ?? null;
+  return (await readSlotRows())?.bySlot.get(slotId) ?? null;
 }
 
 /**
@@ -527,8 +526,7 @@ export async function readSlotRow(slotId: string): Promise<Readonly<FarmStatusSl
  * its slot: a claim commits the row before the run records it. Undefined without a status file.
  */
 export async function readSlotRunIds(): Promise<ReadonlySet<string> | undefined> {
-  const rows = await readSlotRows();
-  return rows && new Set([...rows.values()].flatMap(slotRowRunIds));
+  return (await readSlotRows())?.runIds;
 }
 
 async function readSlotRows(): Promise<SlotRows | undefined> {

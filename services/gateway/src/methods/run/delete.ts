@@ -39,11 +39,11 @@ async function deleteRunEvict(runId: string): Promise<boolean> {
     await cleanupReviewWorkspaceBeforeEviction(runId);
   const deleted = await storeDeleteRun(runId);
   // The run is gone either way; without the note its archive is only kept longer.
-  if (deleted)
+  if (deleted && current)
     await markArchivedRunDeleted(
       runArchiveRoot(),
       runId,
-      current && resolveFamilyIdentity(current).familyId,
+      resolveFamilyIdentity(current).familyId,
     ).catch((error: Error) =>
       console.warn(`[run] archive of deleted run ${runId} not marked: ${error.message}`),
     );

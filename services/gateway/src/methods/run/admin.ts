@@ -337,11 +337,15 @@ async function slotStillHeldError(runId: string, slotId: string): Promise<Error>
 export async function runCleanup(
   params: RunCleanupParams,
   slot: ArchiveSlotRelease = ARCHIVE_SLOT_RELEASE,
+  purge: typeof purgeRunArchives = purgeRunArchives,
 ): Promise<RunCleanupResult> {
   const dryRun = params.dryRun ?? true;
   const previewDays = params.archiveRetentionDays;
   if (previewDays !== undefined && !(dryRun && Number.isFinite(previewDays) && previewDays > 0))
     throw new Error('archiveRetentionDays is a positive number of days, for a dry run only');
+  // First, so it judges the runs a dry run judged: archiving a failed run below ends its hold on
+  // the storage it inherited.
+  const archivePurge = await purge({ dryRun, previewDays });
   // A week-old cancelled run is archived the way run.archive does it, releasing
   // the slot its cancel kept (ADR-054, 2026-10-19), so cleanup never orphans it.
   // Cleanup reports only its result, not release progress.
@@ -355,7 +359,6 @@ export async function runCleanup(
     ),
   );
   const cacheDirsRemoved = await cleanGatewayReviewCaches(dryRun);
-  const archivePurge = await purgeRunArchives({ dryRun, previewDays });
   return { ...result, cacheDirsRemoved, archivePurge };
 }
 

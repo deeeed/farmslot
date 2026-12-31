@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { readlinkSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -62,4 +62,38 @@ export function isHeldThroughAlias(
 ): boolean {
   const real = realPaths.get(path.resolve(dir));
   return typeof real === 'string' && held.has(real);
+}
+
+const errorCode = (error: unknown) => (hasPathErrorCode(error) ? error.code : undefined);
+
+/** Where `file` points, or undefined when it is not a link or nothing is there. */
+function linkTarget(file: string): string | undefined {
+  try {
+    return path.resolve(path.dirname(file), readlinkSync(file));
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR', 'EINVAL'].includes(errorCode(error) ?? '')) throw error;
+    return undefined;
+  }
+}
+
+/**
+ * The real path `file` has, or had before it was moved away: links on the way to a missing
+ * directory are still followed. A path behind a link loop or an unreadable directory is returned as
+ * written, since no run of this gateway reads storage through it. Other errors throw.
+ */
+export function realStoragePath(file: string): string {
+  const resolved = path.resolve(file);
+  try {
+    return realpathSync.native(resolved);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === 'ELOOP' || code === 'EACCES' || code === 'EPERM') return resolved;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+  }
+  const target = linkTarget(resolved);
+  if (target) return realStoragePath(target);
+  const parent = path.dirname(resolved);
+  return parent === resolved
+    ? resolved
+    : path.join(realStoragePath(parent), path.basename(resolved));
 }

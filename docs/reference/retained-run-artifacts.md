@@ -325,7 +325,8 @@ farmslot rpc run.cleanup '{"dryRun":true,"archiveRetentionDays":30}'
 ```
 
 Without `archiveRetentionDays` the dry run uses the configured value. A real cleanup refuses
-the parameter.
+the parameter. There is no preview while a bundle store on its own volume is offline, because
+opening it then could create the local spool.
 
 The deletion is permanent. An expired archive MUST stay while:
 
@@ -334,7 +335,7 @@ The deletion is permanent. An expired archive MUST stay while:
   unfinished teardown, whichever slot the run records. This is decided under the
   admission locks, in one step with taking the storage out of the archive, and slot rows
   are read once more afterwards: a run that took a slot meanwhile gets its storage back;
-- another run held by those rules references the same storage;
+- another run held by those rules references the same storage, directly or through a link;
 - slot ownership cannot be read. If that happens after the storage was taken out, it MUST go
   back at once; or
 - the run store has no record of its run, unless `run.delete` removed that run and left

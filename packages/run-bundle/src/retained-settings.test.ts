@@ -113,6 +113,19 @@ test('invalid and unreadable settings never fall back to a previously cached pol
   assert.equal(runBundleRetentionSettings(home).policy.maxStoreBytes, 456);
 });
 
+test('archive expiry is read from the file, and anything but a number of days is refused', (t) => {
+  const { home, file } = fixture(t);
+  const read = (archiveRetentionDays: unknown) => {
+    writeFileSync(file, JSON.stringify({ runBundleRetention: { archiveRetentionDays } }));
+    return runBundleRetentionSettings(home).archiveRetentionDays;
+  };
+  assert.equal(read(30), 30);
+  assert.equal(read(0), 0);
+  assert.equal(read(undefined), 0);
+  for (const invalid of [-1, '30', null, true])
+    assert.throws(() => read(invalid), /Invalid runBundleRetention.archiveRetentionDays/);
+});
+
 test('retention settings keep distinct homes and migrated layouts separate', (t) => {
   const first = fixture(t);
   const second = fixture(t);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -12,26 +12,41 @@ import {
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 
 import type { Run, RunArtifactBundleRef } from '@farmslot/protocol';
 
-import {
-  claimSlotStatusIf,
-  type FarmStatusSlotRow,
-  rewriteStatusFile,
-  statusFile,
-  updateSlotStatus,
-} from '../../core/state.js';
-import { useReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
-import { DAY_MS, type RunRetentionRoots } from '../../runs/retention.js';
-import {
-  finishStorageArchive,
-  stageStoragePaths,
-  storageArchiveManifest,
-} from '../../runs/storage-archive.js';
-import { markArchivedRunDeleted, readRunDeletion } from '../../runs/storage-archive-purge.js';
-import {
+import type { FarmStatusSlotRow } from '../../core/state.js';
+import type { RunRetentionRoots } from '../../runs/retention.js';
+
+import type { ArchivePurgeDeps } from './archive-purge.js';
+
+// A farm of this file's own: the purge deletes, and runs, sessions and slots all resolve from here.
+const farm = mkdtempSync(path.join(os.tmpdir(), 'archive-purge-farm-'));
+process.env.NODE_TEST_CONTEXT = '1';
+process.env.FARMSLOT_ROOT = farm;
+process.env.FARMSLOT_HOME = path.join(farm, 'home');
+process.env.FARMSLOT_RUNS_DIR = path.join(farm, 'runs');
+process.env.FARMSLOT_PROJECTS_DIR = path.join(farm, 'projects');
+process.env.FARMSLOT_POOL_DIR = path.join(farm, 'pool');
+process.env.FARMSLOT_TEST_STATUS_FILE = path.join(farm, 'status.json');
+for (const directory of ['home', 'runs', 'projects', 'pool', 'scripts', 'services/gateway'])
+  mkdirSync(path.join(farm, directory), { recursive: true });
+// What makes a directory a farm root.
+for (const marker of ['CLAUDE.md', 'scripts/dev.sh', 'services/gateway/package.json'])
+  writeFileSync(path.join(farm, marker), '{}');
+after(() => rmSync(farm, { recursive: true, force: true }));
+
+const { claimSlotStatusIf, rewriteStatusFile, statusFile, updateSlotStatus } =
+  await import('../../core/state.js');
+const { useReviewWorkspaceStorage } = await import('../../review-workspaces/storage-use.js');
+const { runBundleHome } = await import('../../run-completion/retained-artifacts.js');
+const { DAY_MS } = await import('../../runs/retention.js');
+const { finishStorageArchive, stageStoragePaths, storageArchiveManifest } =
+  await import('../../runs/storage-archive.js');
+const { markArchivedRunDeleted, readRunDeletion } =
+  await import('../../runs/storage-archive-purge.js');
+const {
   archiveRun,
   createRun,
   deleteArchivedRun,
@@ -41,11 +56,14 @@ import {
   runsDirectory,
   runSessionArchiveDir,
   updateRun,
-} from '../../runs/store.js';
+} = await import('../../runs/store.js');
+const { runCleanup } = await import('./admin.js');
+const { ARCHIVE_PURGE_DEPS, archivePurgeRoots, purgeRunArchives } =
+  await import('./archive-purge.js');
+const { RUN_RETENTION_DEPS, runRetentionPass } = await import('./retention.js');
 
-import { runCleanup } from './admin.js';
-import { ARCHIVE_PURGE_DEPS, type ArchivePurgeDeps, purgeRunArchives } from './archive-purge.js';
-import { RUN_RETENTION_DEPS, runRetentionPass } from './retention.js';
+for (const directory of [runsDirectory(), runSessionArchiveDir('run'), runBundleHome(), statusFile])
+  assert.ok(directory.startsWith(farm), `${directory} is private to this test`);
 
 const KEEP_DAYS = 30;
 /** Far enough ahead that everything archived during the test has expired. */
@@ -309,6 +327,91 @@ test('a slot that only reserves or still cleans up a run keeps its archive too',
   assert.deepEqual(held.held, { 'holds its slot': pending.length });
 });
 
+test('a duplicate or unnamed slot row still holds the run it names', async (t) => {
+  const f = await fixture(t);
+  const [duplicate, unnamed] = [await f.run(), await f.run()];
+  for (const run of [duplicate, unnamed]) await f.archiveTask(run);
+  t.after(() => rm(statusFile, { force: true }));
+  // Written past the gateway, which refuses to commit such rows itself.
+  const slots = [
+    { slot: 'slot-b' },
+    { slot: 'slot-b', current_run_id: duplicate.id },
+    { current_run_id: unnamed.id },
+  ];
+  await writeFile(statusFile, JSON.stringify({ slots }));
+  const held = await f.purge(false, { slotRunIds: ARCHIVE_PURGE_DEPS.slotRunIds });
+  assert.deepEqual(held.purged, []);
+  assert.deepEqual(held.held, { 'holds its slot': 2 });
+});
+
+test('a held reader that names the storage through a link keeps it', async (t) => {
+  const f = await fixture(t);
+  const owner = await f.run({ familyId: 'owner' });
+  const tasks = path.dirname(path.dirname(owner.taskFile!));
+  const alias = path.join(path.dirname(tasks), 'alias');
+  await symlink(tasks, alias);
+  // Links to the directory itself dangle once it is archived; both spellings must still match.
+  const direct = path.join(path.dirname(tasks), 'direct');
+  await symlink(path.join(tasks, owner.id), direct);
+  await f.archiveTask(owner);
+  for (const directory of [path.join(alias, owner.id), direct]) {
+    const reader = await f.run({
+      familyId: 'reader',
+      status: 'monitoring',
+      completedAt: undefined,
+      taskFile: path.join(directory, 'TASK.md'),
+    });
+    const result = await f.purge(false);
+    assert.deepEqual(result.purged, [], directory);
+    assert.deepEqual(result.held, { 'referenced by another run': 1 });
+    updateRun(reader.id, { status: 'done', completedAt: new Date().toISOString() });
+  }
+  assert.equal((await f.purge(false)).purged.length, 1);
+});
+
+test('a cleanup removes only what its dry run named, though it archives failed runs too', async (t) => {
+  const f = await fixture(t);
+  const parent = await f.run({ familyId: 'family', completedAt: new Date(0).toISOString() });
+  await f.archiveTask(parent);
+  const child = await f.run({
+    familyId: 'family',
+    parentRunId: parent.id,
+    flowType: 'pr-complete',
+    status: 'failed',
+  });
+  // Eight days old: cleanup archives it, while a 14-day retention still lets it be replayed.
+  const ended = new Date(Date.now() - 8 * DAY_MS).toISOString();
+  Object.assign(getRun(child.id)!, { completedAt: ended, updatedAt: ended });
+  t.after(() => deleteArchivedRun(child.id));
+  const cleanup = (dryRun: boolean) =>
+    runCleanup({ dryRun }, undefined, (options) =>
+      purgeRunArchives(
+        { ...options, roots: f.roots },
+        deps({ archiveRetentionDays: () => 1e-9, retentionDays: () => 14 }),
+      ),
+    );
+  const preview = await cleanup(true);
+  const applied = await cleanup(false);
+  assert.deepEqual(preview.runsArchived, [child.id]);
+  assert.deepEqual(applied.runsArchived, [child.id]);
+  assert.deepEqual(preview.archivePurge?.held, { 'inherited by an unsettled follow-up': 1 });
+  assert.deepEqual(applied.archivePurge, preview.archivePurge);
+  assert.equal(await f.kept(parent.id), true);
+});
+
+test('a preview creates nothing while the bundle store volume is away', async (t) => {
+  const settings = path.join(runBundleHome(), 'run-bundle-retention.json');
+  const separate = path.join(runsDirectory(), 'bundle-store-volume.json');
+  t.after(() => Promise.all([settings, separate].map((file) => rm(file, { force: true }))));
+  const storeRoot = path.join(farm, 'unmounted', 'volume', 'bundles');
+  // Recorded while the volume was mounted, so its absence reads as offline.
+  await writeFile(separate, JSON.stringify({ root: storeRoot }));
+  await writeFile(settings, JSON.stringify({ runBundleRetention: { storeRoot } }));
+  const before = await readdir(farm, { recursive: true });
+  assert.match(String(await archivePurgeRoots(true)), /^Storage unavailable/);
+  assert.deepEqual(await readdir(farm, { recursive: true }), before);
+});
+
 test('unknown slot ownership keeps every archive', async (t) => {
   const f = await fixture(t);
   const run = await f.run();
@@ -457,7 +560,7 @@ test('a reference-only import, whose run id is not a uuid, expires like any run'
   await writeFile(path.join(source, 'bytes'), 'x');
   const id = 'ref-1a2b3c4d-0123456789ab';
   await f.archive(id, [{ source, store: 'task-dirs' }]);
-  await markArchivedRunDeleted(f.roots.archiveRoot, id);
+  await markArchivedRunDeleted(f.roots.archiveRoot, id, id);
   assert.deepEqual(
     (await f.purge(false)).purged.map((entry) => entry.key),
     [id],
@@ -474,19 +577,26 @@ test('the deletion note never writes through a link, and a link is not a note', 
   await writeFile(path.join(outside, 'file'), 'precious');
   const marker = path.join(archiveRoot, run.id, 'run-deleted');
   await symlink(path.join(outside, 'file'), marker);
-  await assert.rejects(markArchivedRunDeleted(archiveRoot, run.id), /EEXIST/);
+  await assert.rejects(markArchivedRunDeleted(archiveRoot, run.id, 'family'), /EEXIST/);
   assert.equal(await readFile(path.join(outside, 'file'), 'utf8'), 'precious');
   assert.equal(readRunDeletion(archiveRoot, run.id), undefined);
   const linked = '22222222-3333-4444-5555-666666666666';
   await symlink(outside, path.join(archiveRoot, linked));
-  await markArchivedRunDeleted(archiveRoot, linked);
+  await markArchivedRunDeleted(archiveRoot, linked, 'family');
   assert.deepEqual(await readdir(outside), ['file']);
   // Nor may the archive root itself be a link into another archive.
   const linkedRoot = path.join(path.dirname(archiveRoot), 'linked-root');
   await symlink(archiveRoot, linkedRoot);
   await rm(marker);
-  await markArchivedRunDeleted(linkedRoot, run.id);
+  for (const root of [linkedRoot, `${linkedRoot}/`])
+    await markArchivedRunDeleted(root, run.id, 'family');
   assert.equal(existsSync(marker), false);
+  for (const root of [linkedRoot, `${linkedRoot}/`]) {
+    const roots = { ...f.roots, archiveRoot: root };
+    const result = await purgeRunArchives({ dryRun: false, now: later(), roots }, deps());
+    assert.match(result.skipped ?? '', /No run archive/, root);
+  }
+  assert.equal(await f.kept(run.id), true);
 });
 
 test('an archive with no run record is purged only when the run was deleted here', async (t) => {
@@ -499,7 +609,7 @@ test('an archive with no run record is purged only when the run was deleted here
     await writeFile(path.join(source, 'bytes'), 'x');
     await f.archive(key, [{ source, store: 'task-dirs' }]);
   }
-  await markArchivedRunDeleted(f.roots.archiveRoot, deleted);
+  await markArchivedRunDeleted(f.roots.archiveRoot, deleted, deleted);
   const result = await f.purge(false);
   assert.deepEqual(
     result.purged.map((entry) => entry.key),
@@ -507,6 +617,14 @@ test('an archive with no run record is purged only when the run was deleted here
   );
   assert.deepEqual(result.held, { 'no run record in this store': 1 });
   assert.equal(await f.kept(unknown), true);
+  // A note that does not say when, and whose family, is no evidence of a deletion.
+  for (const note of ['{}', '{"deletedAt":"2026-01-01"}', '{"deletedAt":"soon","familyId":"f"}']) {
+    await writeFile(path.join(f.roots.archiveRoot, unknown, 'run-deleted'), note);
+    const invalid = await f.purge(false);
+    assert.deepEqual(invalid.purged, []);
+    assert.match(invalid.failed[0] ?? '', /not a run deletion note/);
+    assert.equal(await f.kept(unknown), true);
+  }
 });
 
 test('orphan slot scaffolding expires too; other tenants of the archive root are never touched', async (t) => {

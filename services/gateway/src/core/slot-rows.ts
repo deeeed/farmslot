@@ -1,6 +1,10 @@
-import type { FarmStatusSlotRow } from './slot-status-row.js';
+import { type FarmStatusSlotRow, slotRowRunIds } from './slot-status-row.js';
 
-export type SlotRows = Map<string, Readonly<FarmStatusSlotRow>>;
+export interface SlotRows {
+  bySlot: Map<string, Readonly<FarmStatusSlotRow>>;
+  /** Every run any row names, including a duplicate or unnamed row `bySlot` leaves out. */
+  runIds: ReadonlySet<string>;
+}
 
 /** Share the keyed rows for one immutable status snapshot across its readers. */
 const slotRowsBySnapshot = new WeakMap<readonly unknown[], SlotRows>();
@@ -14,11 +18,14 @@ export function keyedSlotRows(data: unknown, file: string): SlotRows {
   if (!Array.isArray(slots)) throw new TypeError(`${file} slots is not a list`);
   let keyed = slotRowsBySnapshot.get(slots);
   if (!keyed) {
-    keyed = new Map();
+    const bySlot: SlotRows['bySlot'] = new Map();
+    const runIds = new Set<string>();
     for (const row of slots) {
       if (!isStatusRecord(row)) throw new TypeError(`${file} has a slot row that is not an object`);
-      if (typeof row.slot === 'string' && !keyed.has(row.slot)) keyed.set(row.slot, row);
+      if (typeof row.slot === 'string' && !bySlot.has(row.slot)) bySlot.set(row.slot, row);
+      for (const id of slotRowRunIds(row)) runIds.add(id);
     }
+    keyed = { bySlot, runIds };
     slotRowsBySnapshot.set(slots, keyed);
   }
   return keyed;

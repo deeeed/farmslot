@@ -3,7 +3,10 @@ import { runBundleRetentionSettings } from '@farmslot/run-bundle';
 
 import { readSlotRunIds } from '../../core/index.js';
 import { reclaimReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
-import { runBundleHome } from '../../run-completion/retained-artifacts.js';
+import {
+  coldRunBundleStoreOffline,
+  runBundleHome,
+} from '../../run-completion/retained-artifacts.js';
 import {
   DAY_MS,
   type RunRetentionContext,
@@ -24,6 +27,7 @@ import {
   getCachedRunWithArchived,
   shouldUseIsolatedRunsDir,
 } from '../../runs/store.js';
+import { realStoragePath } from '../../runs/task-dir-paths.js';
 
 import {
   currentRetentionHold,
@@ -55,6 +59,12 @@ export const ARCHIVE_PURGE_DEPS: ArchivePurgeDeps = {
   },
 };
 
+/** This gateway's roots, or why a dry run cannot read them without writing. */
+export async function archivePurgeRoots(dryRun: boolean): Promise<RunRetentionRoots | string> {
+  // Opening the bundle store while its volume is away can create the local spool.
+  return (dryRun && coldRunBundleStoreOffline()) || gatewayRetentionRoots();
+}
+
 /**
  * Remove run storage archived longer than `archiveRetentionDays` ago (ADR-039 Amendment 13). The
  * rules that keep a run's storage in place keep its archive too: not ended, `keep` tag, open or
@@ -80,9 +90,17 @@ export async function purgeRunArchives(
     return { ...none, skipped: 'Isolated run stores do not purge the default archive' };
   const days = (options.dryRun && options.previewDays) || deps.archiveRetentionDays();
   if (days === 0) return { ...none, skipped: 'archiveRetentionDays is 0: archives are kept' };
-  const roots = options.roots ?? (await gatewayRetentionRoots());
+  const roots = options.roots ?? (await archivePurgeRoots(options.dryRun));
+  if (typeof roots === 'string') return { ...none, skipped: roots };
   // Read once, and only when something has expired: it lists every repository's open PRs.
   let pass: Promise<RunRetentionContext> | undefined;
+  // Each recorded path is resolved once a pass, however many archives ask.
+  const realPaths = new Map<string, string>();
+  const real = (file: string): string => {
+    const known = realPaths.get(file) ?? realStoragePath(file);
+    realPaths.set(file, known);
+    return known;
+  };
   let readers: { archived: readonly Run[]; byIdentity: ReaderIndex } | undefined;
   return purgeStorageArchives({
     archiveRoot: roots.archiveRoot,
@@ -111,11 +129,12 @@ export async function purgeRunArchives(
       const archived = await getArchivedRuns();
       // The store replaces this list on every archive write, so a run archived since is read too.
       if (readers?.archived !== archived)
-        readers = { archived, byIdentity: indexReaders(archived, roots) };
+        readers = { archived, byIdentity: indexReaders(archived, roots, real) };
       return archiveHolds(runId, entries, roots, {
         context,
         archived: readers.byIdentity,
         slotRunIds,
+        real,
       });
     },
   });
@@ -127,11 +146,12 @@ type ReaderIndex = Map<string, Set<string>>;
 function indexReaders(
   runs: readonly Run[],
   roots: RunRetentionRoots,
+  real: (file: string) => string,
   wanted?: ReadonlySet<string>,
 ): ReaderIndex {
   const readers: ReaderIndex = new Map();
   for (const run of runs)
-    for (const identity of runStorageIdentities(run, roots)) {
+    for (const identity of runStorageIdentities(run, roots, real)) {
       if (wanted && !wanted.has(identity)) continue;
       const ids = readers.get(identity) ?? new Set();
       readers.set(identity, ids.add(run.id));
@@ -151,15 +171,18 @@ function archiveHolds(
     context,
     archived,
     slotRunIds,
+    real,
   }: {
     context: RunRetentionContext;
     archived: ReaderIndex;
     slotRunIds: ReadonlySet<string>;
+    real: (file: string) => string;
   },
 ): () => ArchiveHolds {
-  const identityOf = (entry: ArchivedStorageEntry) => storageIdentity(entry.store, entry.source);
+  const identityOf = (entry: ArchivedStorageEntry) =>
+    storageIdentity(entry.store, entry.source, real);
   const wanted = new Set(entries.map(identityOf));
-  const live = indexReaders(getAllRuns(), roots, wanted);
+  const live = indexReaders(getAllRuns(), roots, real, wanted);
   // `live` stays in use below: one of these runs may be archived before the decision.
   const known = (identity: string) => [
     ...(archived.get(identity) ?? []),
@@ -183,12 +206,12 @@ function archiveHolds(
       // Its record is gone, but a run that still reads it names it or its family.
       return (
         sources.reviewPriors.get(id) ??
-        (deleted.familyId && sources.followUps.has(deleted.familyId)
+        (sources.followUps.has(deleted.familyId)
           ? 'inherited by an unsettled follow-up'
           : undefined)
       );
     };
-    const readersNow = indexReaders(liveNow, roots, wanted);
+    const readersNow = indexReaders(liveNow, roots, real, wanted);
     const isRead = (entry: ArchivedStorageEntry) => {
       const identity = identityOf(entry);
       return [...known(identity), ...(readersNow.get(identity) ?? [])].some(

@@ -30,14 +30,15 @@ const runDeletedMarker = (root: string, runId: string) =>
 
 /** The archive root or a run's directory in it must not lead somewhere else. */
 const isRealArchive = (root: string, runId: string): boolean =>
-  [root, path.join(root, runId)].every((directory) =>
+  // Resolved: with a trailing slash, lstat follows a link.
+  [path.resolve(root), path.join(root, runId)].every((directory) =>
     lstatSync(directory, { throwIfNoEntry: false })?.isDirectory(),
   );
 
 /** What a purge still needs to know about a run whose record is gone. */
 export interface RunDeletionNote {
   deletedAt: string;
-  familyId?: string;
+  familyId: string;
 }
 
 /**
@@ -47,19 +48,32 @@ export interface RunDeletionNote {
 export async function markArchivedRunDeleted(
   root: string,
   runId: string,
-  familyId?: string,
+  familyId: string,
 ): Promise<void> {
   if (!isRealArchive(root, runId) || readRunDeletion(root, runId)) return;
   const note: RunDeletionNote = { deletedAt: new Date().toISOString(), familyId };
   await writeFile(runDeletedMarker(root, runId), JSON.stringify(note), { flag: 'wx' });
 }
 
-/** The note `markArchivedRunDeleted` left, or undefined. An unreadable note throws. */
+function isRunDeletionNote(value: unknown): value is RunDeletionNote {
+  if (typeof value !== 'object' || value === null) return false;
+  const { deletedAt, familyId }: { deletedAt?: unknown; familyId?: unknown } = value;
+  return (
+    typeof deletedAt === 'string' &&
+    !Number.isNaN(Date.parse(deletedAt)) &&
+    typeof familyId === 'string' &&
+    familyId !== ''
+  );
+}
+
+/** The note `markArchivedRunDeleted` left, or undefined. One that is not a valid note throws. */
 export function readRunDeletion(root: string, runId: string): RunDeletionNote | undefined {
   const marker = runDeletedMarker(root, runId);
   if (!isRealArchive(root, runId) || !lstatSync(marker, { throwIfNoEntry: false })?.isFile())
     return undefined;
-  return JSON.parse(readFileSync(marker, 'utf8')) as RunDeletionNote;
+  const note: unknown = JSON.parse(readFileSync(marker, 'utf8'));
+  if (!isRunDeletionNote(note)) throw new Error(`${marker} is not a run deletion note`);
+  return note;
 }
 
 /** Why a run's archive stays as a whole, or which of its entries another run still needs. */
@@ -259,7 +273,8 @@ async function hasGenerations(root: string, key: string): Promise<boolean> {
  * with each purged entry marked, so a run's `Storage archive` link still says what happened. Other
  * tenants of the root (bundle media and records retained bundles still read) are never touched.
  */
-export async function purgeStorageArchives(options: ArchivePurgeOptions): Promise<RunArchivePurge> {
+export async function purgeStorageArchives(request: ArchivePurgeOptions): Promise<RunArchivePurge> {
+  const options = { ...request, archiveRoot: path.resolve(request.archiveRoot) };
   const now = options.now ?? Date.now();
   const result: RunArchivePurge = { purged: [], held: {}, failed: [] };
   if (!(await isDirectory(options.archiveRoot)))
