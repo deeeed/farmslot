@@ -325,7 +325,9 @@ for (const { signal, standalone } of [
     async (t) => {
       const root = callFixture(t, false);
       const ready = path.join(root, 'artifacts/child.json');
-      const childScript = `require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid:process.pid}));setInterval(()=>{},50)`;
+      const pending = `${ready}.tmp`;
+      // The poll below reads `ready` as soon as it exists, so publish it complete with a rename.
+      const childScript = `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(pending)}, JSON.stringify({pid:process.pid}));fs.renameSync(${JSON.stringify(pending)}, ${JSON.stringify(ready)});setInterval(()=>{},50)`;
       const cmd = `exec ${shellQuote(process.execPath)} -e ${shellQuote(childScript)}`;
       let command = publicCall(root, ['command', `cmd=${cmd}`]);
       if (standalone) {
