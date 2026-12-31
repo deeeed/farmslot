@@ -1,11 +1,12 @@
-import { html, nothing, type TemplateResult } from 'lit';
+import { html, type TemplateResult } from 'lit';
 
-import { Methods, type NativeChatAttachmentRef, type NativeSessionInfo } from '@farmslot/protocol';
+import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 import {
   canSteerAllQueuedFollowUps,
   type NativeOutboxItem,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import { createLazyViewRegistry } from '../../../utils/lazy-views.js';
 import {
   type NativeQueuedFollowUp,
   renderQueuedFollowUpsStrip,
@@ -26,19 +27,32 @@ import {
 } from './native-session-view-queued-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
-/** Loaded with the first queued file; until then, or if it cannot load, the count pill shows. */
+const attachmentsLazy = createLazyViewRegistry({
+  row: {
+    label: 'Queued attachments',
+    tagName: 'native-queued-attachments',
+    load: () => import('../native-queued-attachments.js'),
+  },
+});
+
+/**
+ * Loaded with the first queued file. Without it, or when an older host cannot give back a file
+ * this tab no longer holds, the row keeps the attachment count.
+ */
 function renderQueuedAttachments(
   host: NativeSessionViewState,
-  attachments: readonly NativeChatAttachmentRef[],
-  fallback: TemplateResult | typeof nothing,
-): TemplateResult {
-  void import('../native-queued-attachments.js');
+  { attachments = [], attachmentsReadable }: NativeQueuedFollowUp,
+): TemplateResult | undefined {
+  const held = attachments.every((each) => host.sentAttachmentPreviews.has(each.attachmentId));
+  if (!attachmentsReadable && !held) return undefined;
+  const { status } = attachmentsLazy.getState('row');
+  if (status === 'idle') void attachmentsLazy.ensure('row').then(() => host.requestUpdate());
+  if (status !== 'loaded') return undefined;
   return html`<native-queued-attachments
     data-testid="native-queued-attachment-list"
     .view=${host}
     .items=${attachments}
-    >${fallback}</native-queued-attachments
-  >`;
+  ></native-queued-attachments>`;
 }
 
 /** The follow-ups the host holds, then the messages still on their way to it. */
@@ -69,7 +83,6 @@ export function renderSessionQueue(
     onClearAll: (targets) => void clearAllQueuedFollowUps(host, targets),
     onRetry: (commandId) => void retryPendingCommand(host, commandId),
     onDismiss: (commandId) => dismissPendingCommand(host, commandId),
-    renderAttachments: (attachments, fallback) =>
-      renderQueuedAttachments(host, attachments, fallback),
+    renderAttachments: (item) => renderQueuedAttachments(host, item),
   });
 }

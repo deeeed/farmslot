@@ -121,9 +121,18 @@ export function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInpu
 
 export function decodeAttachmentPiece(entry: Record<string, unknown>): NativeAttachmentPiece {
   if (typeof entry.chunkIndex !== 'number') throw new Error('Invalid IPC attachment chunk');
+  const worker = entry.worker === undefined ? undefined : objectValue(entry.worker);
   return {
     attachmentId: nonemptyString(entry, 'attachmentId'),
     chunkIndex: entry.chunkIndex,
+    ...(worker
+      ? {
+          worker: {
+            leaseId: nonemptyString(worker, 'leaseId'),
+            generation: nonemptyString(worker, 'generation'),
+          },
+        }
+      : {}),
   };
 }
 

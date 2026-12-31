@@ -33,6 +33,8 @@ export interface NativeQueuedFollowUp {
   attachmentCount: number;
   /** What each attachment is; absent when an older host reports only how many there are. */
   attachments?: readonly NativeChatAttachmentRef[];
+  /** Whether the host described the attachments, and so can give their bytes back. */
+  attachmentsReadable?: boolean;
   deliveryLabel: string;
   cancelable: boolean;
   /** True only when canceling returns the queued message text back to the composer draft. */
@@ -164,7 +166,10 @@ export function canSteerAllQueuedFollowUps(
 function resolveQueuedItemText(
   receipt: NativeCommandReceipt,
   local: NativeLocalCommand | undefined,
-): Pick<NativeQueuedFollowUp, 'text' | 'textTruncated' | 'attachmentCount' | 'attachments'> {
+): Pick<
+  NativeQueuedFollowUp,
+  'text' | 'textTruncated' | 'attachmentCount' | 'attachments' | 'attachmentsReadable'
+> {
   const localText = local?.text;
   // Non-truncated host receipt text is authoritative so cross-client edits appear immediately.
   // For truncated (>4 KiB) receipts, keep the untruncated local text only while it still matches
@@ -188,7 +193,9 @@ function resolveQueuedItemText(
     text,
     textTruncated,
     attachmentCount,
-    ...(attachments?.length ? { attachments } : {}),
+    ...(attachments?.length
+      ? { attachments, attachmentsReadable: receipt.attachmentRefs !== undefined }
+      : {}),
   };
 }
 
@@ -200,10 +207,7 @@ function buildNativeQueuedFollowUp(
   isFirst: boolean,
 ): NativeQueuedFollowUp {
   const isLocal = local !== undefined;
-  const { text, textTruncated, attachmentCount, attachments } = resolveQueuedItemText(
-    receipt,
-    local,
-  );
+  const { text, textTruncated, ...files } = resolveQueuedItemText(receipt, local);
   // Worker-managed sessions can contain gateway-issued instructions that reject cancellation,
   // so only expose cancel for non-local queued receipts on standalone sessions.
   const cancelable =
@@ -228,8 +232,7 @@ function buildNativeQueuedFollowUp(
     commandId: receipt.commandId,
     ...(text !== undefined ? { text } : {}),
     textTruncated,
-    attachmentCount,
-    ...(attachments ? { attachments } : {}),
+    ...files,
     deliveryLabel: nativeDeliveryLabel(receipt),
     cancelable,
     editable,

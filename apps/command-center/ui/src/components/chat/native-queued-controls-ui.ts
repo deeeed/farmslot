@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 
-import type { NativeChatAttachmentRef, NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeSessionInfo } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
   formatNativeQueuedHeader,
@@ -39,11 +40,8 @@ export interface RenderQueuedFollowUpsStripOptions {
   onClearAll?: (items: readonly NativeQueuedFollowUp[]) => void;
   onRetry?: (commandId: string) => void;
   onDismiss?: (commandId: string) => void;
-  /** Draws the files of a message the host described; `fallback` shows until it can. */
-  renderAttachments?: (
-    attachments: readonly NativeChatAttachmentRef[],
-    fallback: TemplateResult | typeof nothing,
-  ) => TemplateResult;
+  /** Draws a message's files, or nothing when it cannot show them: their count stays instead. */
+  renderAttachments?: (item: NativeQueuedFollowUp) => TemplateResult | undefined;
 }
 
 const QUEUED_HEADER_STYLE =
@@ -193,14 +191,12 @@ function renderAttachmentPill(item: NativeQueuedFollowUp): TemplateResult | type
     : nothing;
 }
 
-/** The message's files, or undefined when an older host reported only their count. */
+/** The message's files, or undefined when only their count can be shown. */
 function renderAttachments(
   item: NativeQueuedFollowUp,
   { renderAttachments: render }: Pick<RenderQueuedFollowUpsStripOptions, 'renderAttachments'>,
 ): TemplateResult | undefined {
-  return item.attachments?.length
-    ? render?.(item.attachments, renderAttachmentPill(item))
-    : undefined;
+  return item.attachments?.length ? render?.(item) : undefined;
 }
 
 function renderInlineQueuedEditor(
@@ -358,13 +354,18 @@ ${item.text}</pre
   }
 
   return html`<div class="queued-item" data-testid="native-queued-item">
-    ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing} ${files}
-    <span
-      class="queued-preview"
-      title=${!item.isLocal && item.attachmentCount === 0 ? NATIVE_QUEUED_LEGACY_HINT : nothing}
-      >${preview}</span
-    >
-    ${renderQueuedRowStatus(item)}
+    <div style="flex:1;min-width:0;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing}
+        <span
+          class="queued-preview"
+          title=${!item.isLocal && item.attachmentCount === 0 ? NATIVE_QUEUED_LEGACY_HINT : nothing}
+          >${preview}</span
+        >
+        ${renderQueuedRowStatus(item)}
+      </div>
+      ${files}
+    </div>
     ${renderQueuedActionButtons(item, controlsDisabled, onCancel, onSteer, onEditStart)}
   </div>`;
 }
@@ -426,7 +427,12 @@ export function renderQueuedFollowUpsStrip(
     data-testid="native-queued-strip"
   >
     ${renderQueueHeaderBar(items, total, disabled, steeringAll, onSteerAll, onClearAll)}
-    ${items.map((item) => renderQueuedFollowUpItem(item, options))}
+    ${repeat(
+      items,
+      // A row keeps its elements, so the focus and an open preview's way back survive the one above.
+      (item) => item.commandId,
+      (item) => renderQueuedFollowUpItem(item, options),
+    )}
     ${outbox.map((item) => renderOutboxItem(item, options))}
   </div>`;
 }

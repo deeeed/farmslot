@@ -36,7 +36,8 @@ const STATE = `const view=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW');
     turn:view?.session?.state??'',composer:id('native-message')?.value??null,
     canSend:Boolean(id('native-send')&&!id('native-send').disabled),
     rows:ids('native-queued-item').map(row=>{const list=row.querySelector('native-queued-attachments');
-      return {text:text(row.querySelector('.queued-preview')),other:Boolean(row.querySelector('[data-testid=native-queued-origin]')),
+      return {fits:[...row.querySelectorAll('*'),...(list?.shadowRoot?.querySelectorAll('button')??[])].every(e=>e.getBoundingClientRect().right<=row.getBoundingClientRect().right),
+        text:text(row.querySelector('.queued-preview')),other:Boolean(row.querySelector('[data-testid=native-queued-origin]')),
         pill:text(row.querySelector('[data-testid=native-queued-attachments]:not(native-queued-attachments *)')),
         files:[...(list?.shadowRoot?.querySelectorAll('button')??[])].map(b=>({name:text(b.querySelector('.name')),kind:b.dataset.kind,
           thumb:b.querySelector('img')?.naturalWidth??0,focused:b===at}))};}),
@@ -234,8 +235,22 @@ async function prove(ctx) {
   log('refusals', JSON.stringify(refused));
 
   await resize(page, 390, 844, true);
-  await reach((s) => s.rows.length === 2, 'the queue on a phone');
+  // A file alone, under the long name a screenshot gets: its actions stay inside the row.
+  await sendFrom(client, session.id, '', [
+    {
+      filename: `Screenshot ${'9'.repeat(40)}.png`,
+      mimeType: 'image/png',
+      bytes: png([20, 120, 60], 0.5),
+    },
+  ]);
+  const phone = await reach((s) => s.rows[2]?.files[0]?.thumb === 240, 'the queue on a phone');
+  assert.deepEqual(
+    phone.rows.map((row) => row.fits),
+    [true, true, true],
+  );
   await shot('5-queued-phone');
+  await click("ids('native-queued-item')[2].querySelector('[data-testid=native-queued-cancel]')");
+  await reach((s) => s.rows.length === 2, 'the file alone cancelled');
   await previewed('phone.png', 'the preview on a phone');
   await shot('6-preview-phone');
 
@@ -245,7 +260,7 @@ async function prove(ctx) {
   release();
   await reach((s) => s.rows.length === 1 && s.preview?.image, 'the first message running');
   await keys.press('Escape');
-  await reach((s) => s.closed, 'closed');
+  await backTo('phone.png', 'Escape, once the row moved up,');
   await until(() => existsSync(path.join(cwd, '.turn-ready')), 'the second turn');
   release();
   const { sent } = await reach((s) => !s.rows.length && s.sent.length === 2, 'both sent');

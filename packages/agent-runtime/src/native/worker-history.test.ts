@@ -78,14 +78,28 @@ test('queued receipts remain visible only to their task lease before submission'
     accepted: false,
     queued: true,
     text: 'private queued prompt',
+    attachments: [{ attachmentId: 'file' }],
+    attachmentRefs: [
+      {
+        attachmentId: 'file',
+        filename: 'shot.png',
+        mimeType: 'image/png' as const,
+        kind: 'image' as const,
+        byteLength: 12,
+      },
+    ],
   };
   history.observe({ info, commands: [pending] });
   const before = history.read(info.workerLeaseId!, noWorkerEvents, []);
   assert.equal(before.commands[0]?.queued, true);
+  assert.deepEqual(before.commands[0]?.attachmentRefs, pending.attachmentRefs);
   assert.ok(!JSON.stringify(before.commands).includes('private queued prompt'));
   history.observe({ info: { ...info, workerLeaseId: 'next-lease' } });
   assert.equal(history.read('next-lease', noWorkerEvents, []).commands.length, 0);
-  assert.equal(history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.queued, true);
+  const [ended] = history.read(info.workerLeaseId!, noWorkerEvents, []).commands;
+  assert.equal(ended?.queued, true);
+  // The next task cannot read the file, so the ended window keeps only the count.
+  assert.deepEqual([ended?.attachmentCount, ended?.attachmentRefs], [1, undefined]);
 });
 
 test('resume settles the prior lease receipt without assigning it to its successor', () => {

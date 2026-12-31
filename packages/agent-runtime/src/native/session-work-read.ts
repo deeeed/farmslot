@@ -5,7 +5,8 @@ import type {
 } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol/rpc';
 
-import type { NativeSessionClient } from './client.js';
+import type { NativeAttachmentPiece } from './attachment-read.js';
+import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import { withCwdGit } from './cwd-git.js';
 import { eventSequence } from './ipc-decoders.js';
 import { nativeParamString, NativeSessionMethodError } from './method-error.js';
@@ -56,10 +57,18 @@ async function nativeAttachmentRead(
 ): Promise<NativeSessionAttachmentReadResult> {
   if (typeof params.chunkIndex !== 'number')
     throw new NativeSessionMethodError('INVALID_PARAMS', 'Attachment read requires chunkIndex');
-  return client.readAttachment(principal, nativeParamString(params, 'sessionId'), {
+  const sessionId = nativeParamString(params, 'sessionId');
+  const piece: NativeAttachmentPiece = {
     attachmentId: nativeParamString(params, 'attachmentId'),
     chunkIndex: params.chunkIndex,
-  });
+  };
+  // The gateway resolves these from the run's recorded binding; the host refuses another lease.
+  if (params.worker !== undefined)
+    piece.worker = {
+      leaseId: nativeParamString(params, 'leaseId'),
+      generation: nativeParamString(params, 'generation'),
+    };
+  return observeExistingNativeHost(() => client.readAttachment(principal, sessionId, piece));
 }
 
 /** Methods on one part of a session, each with its own module. */

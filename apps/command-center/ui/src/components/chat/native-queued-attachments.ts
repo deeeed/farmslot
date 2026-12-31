@@ -103,7 +103,8 @@ export class NativeQueuedAttachments extends LitElement {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      max-width: 220px;
+      box-sizing: border-box;
+      max-width: min(220px, 100%);
       min-height: 28px;
       padding: 2px 7px 2px 2px;
       border: 1px solid ${unsafeCSS(colors.bgCardHover)};

@@ -80,6 +80,41 @@ test('worker host rejects public input and accepts only leased commands and perm
         },
       },
     );
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    for (const attachmentId of ['queued-file', 'unsent-file'])
+      await client.uploadAttachmentWorker('owner', target, {
+        attachmentId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        byteLength: image.byteLength,
+        chunkIndex: 0,
+        chunkCount: 1,
+        contentBase64: image.toString('base64'),
+      });
+    await client.sendWorker('owner', target, 'with-file', 'look', [
+      { attachmentId: 'queued-file' },
+    ]);
+    const history = () =>
+      client.readWorker('owner', session.id, launch.leaseId, undefined, 1, session.generation);
+    const receipt = async () =>
+      (await history()).commands.find((command) => command.commandId === 'with-file');
+    assert.equal((await receipt())?.attachmentRefs?.[0]?.filename, 'shot.png');
+    const readFile = (attachmentId: string, pin: Record<string, unknown> = {}) =>
+      routeNativeSession(client, 'owner', Methods.NATIVE_SESSION_ATTACHMENT_READ, {
+        ...{ sessionId: session.id, attachmentId, chunkIndex: 0 },
+        ...{ worker: {}, generation: session.generation, leaseId: launch.leaseId, ...pin },
+      });
+    assert.equal(
+      Reflect.get((await readFile('queued-file')) as object, 'contentBase64'),
+      image.toString('base64'),
+    );
+    await assert.rejects(readFile('queued-file', { leaseId: randomUUID() }), /lease changed/);
+    await assert.rejects(readFile('queued-file', { worker: undefined }), /pinned run context/);
+    await assert.rejects(readFile('unsent-file'), /on no waiting message/);
+    await client.cancelCommandWorker('owner', target, 'with-file');
+    await assert.rejects(readFile('queued-file'), /on no waiting message/);
+    const { attachmentRefs, attachmentCount } = (await receipt())!;
+    assert.deepEqual([attachmentRefs, attachmentCount], [undefined, undefined]);
     await until(async () => (await client.read('owner', session.id)).pendingRequests.length === 1);
     assert.deepEqual(await routeNativeSession(client, 'owner', NATIVE_SESSION_LIST_WAITS, {}), []);
     const pending = (await client.read('owner', session.id)).pendingRequests[0]!.request!.id;

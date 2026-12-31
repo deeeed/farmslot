@@ -162,6 +162,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     textTruncated: true,
     attachmentCount: 2,
     attachments: [imageRef('r1'), imageRef('r2')],
+    attachmentsReadable: true,
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: false,
@@ -175,6 +176,8 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     textTruncated: false,
     attachmentCount: 2,
     attachments: [imageRef('a1'), imageRef('a2')],
+    // This receipt names no files: an older host, which cannot give them back either.
+    attachmentsReadable: false,
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: true,

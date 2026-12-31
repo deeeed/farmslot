@@ -5,15 +5,18 @@ import {
   nativeAttachmentChunkCount,
   type NativeSessionAttachmentReadParams,
   type NativeSessionAttachmentReadResult,
+  type NativeWorkerControlTarget,
 } from '@farmslot/protocol';
 
 import { expectedNativeAttachmentChunkBytes, type NativeAttachmentStore } from './attachments.js';
 
-/** Which piece of which staged file a client asks for. */
-export type NativeAttachmentPiece = Pick<
+/** Which piece of which staged file a client asks for; a worker's file also needs its lease. */
+export interface NativeAttachmentPiece extends Pick<
   NativeSessionAttachmentReadParams,
   'attachmentId' | 'chunkIndex'
->;
+> {
+  worker?: Pick<NativeWorkerControlTarget, 'leaseId' | 'generation'>;
+}
 
 /**
  * One piece of a staged file for a preview. `resolveForSend` finds and checks the file, so a
