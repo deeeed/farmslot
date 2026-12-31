@@ -99,6 +99,16 @@ install a new macOS binary or restart a packaged gateway. The banner calls out t
 The [checkout update recipe](../../docs/examples/recipes/farmslot/checkout-update.recipe.json)
 uses a disposable repository and an isolated Electron profile to verify the real update action.
 
+## Several gateways at once
+
+Each window has its own gateway, and its title starts with that gateway's name. Click the gateway name in the top bar to switch the window, or choose **Open in New Window** to keep both open. The **Gateway** menu does the same: `Ctrl+Cmd+1` to `9` switches the current window, `Ctrl+Option+Cmd+1` to `9` opens a new window.
+
+A gateway is open in one window at a time, because two windows on one signed-in session would sign each other out. Opening it again shows the window it already has.
+
+The first window keeps its data where it always was. Each extra window has its own browser storage, UI port and view state under `windows/<number>` in the settings directory. Extra windows are not reopened at the next launch; the first window's gateway is. The Dock badge and menu bar count decisions across all open windows. A `farmslot://` link opens in the window used last and never changes its gateway.
+
+`node --import tsx scripts/e2e-gateway-switcher.mts desktop` checks this against two temporary gateways and the real app; `web` checks the switcher in Chrome.
+
 ## Daily use
 
 Remember me is enabled by default in connection settings and desktop login. Saved credentials use macOS Keychain encryption. Turning it off deletes the saved record; the current connection lasts until you quit, including window close/reopen.

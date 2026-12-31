@@ -113,3 +113,49 @@ export function buildViewMenuItem(getTarget, accelerators = menuAccelerators()) 
     ],
   };
 }
+
+/** Ctrl+Cmd with a digit is free in macOS, in Command Center's shortcuts and in a terminal. */
+const gatewayAccelerator = (index, modifiers) =>
+  index < 9 ? `${modifiers}+${index + 1}` : undefined;
+
+/**
+ * The Gateway menu: Switch Gateway changes the window used last, New Window for Gateway leaves it
+ * alone. `gateways` lists names and ids as that window sees them.
+ */
+export function buildGatewayMenuItem({ gateways, switchTo, openWindow }) {
+  const { profiles, activeProfileId, openProfileIds } = gateways;
+  const others = profiles.some(({ id }) => id !== activeProfileId);
+  if (!others)
+    return {
+      label: 'Gateway',
+      submenu: [
+        { label: 'Add another gateway from the gateway name in the top bar', enabled: false },
+      ],
+    };
+  const openElsewhere = (id) => openProfileIds.includes(id);
+  return {
+    label: 'Gateway',
+    submenu: [
+      {
+        label: 'Switch Gateway',
+        submenu: profiles.map(({ id, name }, index) => ({
+          label: openElsewhere(id) ? `${name} (show its window)` : name,
+          type: 'checkbox',
+          checked: id === activeProfileId,
+          enabled: id !== activeProfileId,
+          accelerator: gatewayAccelerator(index, 'Control+Command'),
+          click: () => (openElsewhere(id) ? openWindow(id) : switchTo(id)),
+        })),
+      },
+      {
+        label: 'New Window for Gateway',
+        submenu: profiles.map(({ id, name }, index) => ({
+          label: openElsewhere(id) ? `${name} (show its window)` : name,
+          enabled: id !== activeProfileId,
+          accelerator: gatewayAccelerator(index, 'Control+Alt+Command'),
+          click: () => openWindow(id),
+        })),
+      },
+    ],
+  };
+}

@@ -164,22 +164,28 @@ export function createConnectionStore(directory, encryption) {
         })),
       };
     },
-    /** Saves a verified connection on its gateway's profile and makes that profile active. */
-    save(value) {
-      return file.change(({ profiles }) => {
+    /**
+     * Saves a verified connection on its gateway's profile and, unless `activate` is false, makes
+     * that profile the one the next launch opens.
+     */
+    save(value, { activate = true } = {}) {
+      return file.change(({ activeProfileId, profiles }) => {
         const connection = storableConnection(value);
         const saved = profiles.find((profile) => profile.connection.url === connection.url);
         if (saved)
           return {
             next: {
-              activeProfileId: saved.id,
+              activeProfileId: activate ? saved.id : activeProfileId,
               profiles: replace(profiles, { ...saved, connection }),
             },
             value: connection,
           };
         const added = append(profiles, defaultName(connection.url), connection);
         return {
-          next: { activeProfileId: added.profile.id, profiles: added.profiles },
+          next: {
+            activeProfileId: activate ? added.profile.id : activeProfileId,
+            profiles: added.profiles,
+          },
           value: connection,
         };
       });
@@ -212,6 +218,8 @@ export function createConnectionStore(directory, encryption) {
         };
       });
     },
+    /** The connection of a saved gateway, credential included, without making it active. */
+    get: (id) => requireProfile(file.current().profiles, id).connection,
     activate(id) {
       return file.change(({ profiles }) => {
         const { connection } = requireProfile(profiles, id);

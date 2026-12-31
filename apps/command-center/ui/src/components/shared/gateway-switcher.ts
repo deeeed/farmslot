@@ -14,14 +14,18 @@ import { navigateHash } from '../../utils/url-state.js';
 
 type Editing = { kind: 'add' } | { kind: 'rename' | 'remove'; id: string };
 
+/** Tells the top bar that a name or the list changed. */
+export const GATEWAYS_CHANGED = 'gateways-changed';
+
 /**
  * The saved gateways of this browser or Desktop app. One gateway shows only "+ Add gateway";
- * from two on, each is a button that switches to it.
+ * from two on, each is a button that switches to it, and Manage gateways edits the list.
  */
 @customElement('gateway-switcher')
 export class GatewaySwitcher extends LitElement {
   @state() private saved: GatewayProfileList = { activeProfileId: null, profiles: [] };
   @state() private editing: Editing | null = null;
+  @state() private managing = false;
   @state() private busy = false;
   @state() private error = '';
   private readonly store: GatewayProfileStore | undefined = gatewayProfiles();
@@ -63,6 +67,9 @@ export class GatewaySwitcher extends LitElement {
     }
     button:disabled {
       cursor: default;
+    }
+    button:hover:enabled {
+      background: ${unsafeCSS(colors.bgCardHover)};
     }
     button:focus-visible,
     input:focus-visible {
@@ -122,6 +129,7 @@ export class GatewaySwitcher extends LitElement {
       await change(this.store);
       this.saved = await this.store.list();
       this.editing = null;
+      this.dispatchEvent(new CustomEvent(GATEWAYS_CHANGED));
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -130,6 +138,10 @@ export class GatewaySwitcher extends LitElement {
   }
 
   private switchTo(profile: GatewayProfile): void {
+    if (this.isOpenElsewhere(profile)) {
+      this.openWindow(profile);
+      return;
+    }
     void this.run(async (store) => {
       await store.activate(profile.id);
       // A new document is the isolation: no socket, subscription, cache or credential of the
@@ -138,6 +150,14 @@ export class GatewaySwitcher extends LitElement {
       navigateHash('#home', 'replace', null, { inheritGlobalFilters: false });
       reloadWindow();
     });
+  }
+
+  private isOpenElsewhere(profile: GatewayProfile): boolean {
+    return Boolean(this.store?.openWindow && this.saved.openProfileIds?.includes(profile.id));
+  }
+
+  private openWindow(profile: GatewayProfile): void {
+    void this.run(async (store) => store.openWindow?.(profile.id));
   }
 
   private submit(event: SubmitEvent): void {
@@ -166,6 +186,7 @@ export class GatewaySwitcher extends LitElement {
     >
       <input
         name="name"
+        data-testid="gateway-name-input"
         required
         maxlength="80"
         autocomplete="off"
@@ -177,6 +198,7 @@ export class GatewaySwitcher extends LitElement {
         ? nothing
         : html`<input
             name="url"
+            data-testid="gateway-url-input"
             required
             autocomplete="off"
             autocapitalize="none"
@@ -186,7 +208,7 @@ export class GatewaySwitcher extends LitElement {
             aria-label="Gateway URL"
           />`}
       <span class="actions">
-        <button type="submit" ?disabled=${this.busy}>Save</button>
+        <button type="submit" data-testid="gateway-save" ?disabled=${this.busy}>Save</button>
         <button type="button" @click=${() => this.edit(null)}>Cancel</button>
       </span>
     </form>`;
@@ -212,6 +234,7 @@ export class GatewaySwitcher extends LitElement {
         ${editing.kind === 'rename' ? this.renderForm(profile) : this.renderRemoval(profile)}
       </li>`;
     const active = profile.id === this.saved.activeProfileId;
+    const elsewhere = this.isOpenElsewhere(profile);
     return html`<li data-testid="gateway-profile" data-gateway-url=${profile.url}>
       <button
         type="button"
@@ -219,13 +242,35 @@ export class GatewaySwitcher extends LitElement {
         data-testid="gateway-switch"
         aria-current=${active ? 'true' : 'false'}
         ?disabled=${active || this.busy}
-        title=${active ? `Connected to ${profile.url}` : `Switch to ${profile.url}`}
+        title=${active
+          ? `This window is on ${profile.url}`
+          : elsewhere
+            ? `Show the window on ${profile.url}`
+            : `Switch to ${profile.url}`}
         @click=${() => this.switchTo(profile)}
       >
-        <span>${profile.name}</span><span class="url">${profile.url}</span>
+        <span>${profile.name}</span
+        ><span class="url">${elsewhere ? 'Open in another window' : profile.url}</span>
       </button>
-      <button
+      ${this.managing ? this.renderManagement(profile, active) : nothing}
+      ${this.store?.openWindow && !this.managing && !active && !elsewhere
+        ? html`<button
+            type="button"
+            data-testid="gateway-open-window"
+            aria-label=${`Open ${profile.name} in New Window`}
+            ?disabled=${this.busy}
+            @click=${() => this.openWindow(profile)}
+          >
+            Open in New Window
+          </button>`
+        : nothing}
+    </li>`;
+  }
+
+  private renderManagement(profile: GatewayProfile, active: boolean) {
+    return html`<button
         type="button"
+        data-testid="gateway-rename"
         aria-label=${`Rename ${profile.name}`}
         title="Rename"
         @click=${() => this.edit({ kind: 'rename', id: profile.id })}
@@ -241,8 +286,23 @@ export class GatewaySwitcher extends LitElement {
             @click=${() => this.edit({ kind: 'remove', id: profile.id })}
           >
             ×
-          </button>`}
-    </li>`;
+          </button>`} `;
+  }
+
+  private renderAdd() {
+    if (this.editing?.kind === 'add') return this.renderForm();
+    return html`<button
+      type="button"
+      data-testid="gateway-add"
+      @click=${() => this.edit({ kind: 'add' })}
+    >
+      + Add gateway
+    </button>`;
+  }
+
+  private toggleManaging(): void {
+    this.managing = !this.managing;
+    this.edit(null);
   }
 
   render() {
@@ -255,15 +315,17 @@ export class GatewaySwitcher extends LitElement {
             ${profiles.map((profile) => this.renderProfile(profile))}
           </ul>`
         : nothing}
-      ${this.editing?.kind === 'add'
-        ? this.renderForm()
-        : html`<button
+      ${!others || this.managing ? this.renderAdd() : nothing}
+      ${others
+        ? html`<button
             type="button"
-            data-testid="gateway-add"
-            @click=${() => this.edit({ kind: 'add' })}
+            data-testid="gateway-manage"
+            aria-expanded=${this.managing ? 'true' : 'false'}
+            @click=${() => this.toggleManaging()}
           >
-            + Add gateway
-          </button>`}
+            ${this.managing ? 'Done' : 'Manage gateways…'}
+          </button>`
+        : nothing}
       ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
     `;
   }

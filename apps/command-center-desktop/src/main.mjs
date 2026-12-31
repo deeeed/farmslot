@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 import {
   app,
-  BrowserWindow,
   clipboard,
   dialog,
   globalShortcut,
@@ -14,48 +13,33 @@ import {
   Notification,
   powerMonitor,
   safeStorage,
-  screen,
   session,
   shell,
   systemPreferences,
   Tray,
 } from 'electron';
 
-import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-menus.mjs';
+import {
+  buildAppMenuItem,
+  buildEditMenuItem,
+  buildGatewayMenuItem,
+  buildViewMenuItem,
+} from './app-menus.mjs';
 import { createAppUpdates } from './app-updates.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
-import { registerConnectionIpc } from './connection-ipc.mjs';
+import { createConnections, registerConnectionIpc } from './connection-ipc.mjs';
 import { createConnectionStore } from './connection-profiles.mjs';
 import { routeFromProfileLink } from './deep-links.mjs';
+import { GatewayWindow } from './gateway-window.mjs';
+import { combineAttention, createGatewayWindows } from './gateway-windows.mjs';
 import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
 import { createMicrophone } from './microphone.mjs';
-import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
-import {
-  attentionBadge,
-  attentionLabel,
-  createPreferencesStore,
-  DEFAULT_SHORTCUT,
-  restoreBounds,
-  savedRoute,
-  validateAttention,
-  validateShortcut,
-} from './preferences.mjs';
+import { buildHistoryMenuItem } from './navigation-history.mjs';
+import { createPreferencesStore, DEFAULT_SHORTCUT, validateShortcut } from './preferences.mjs';
 import { desktopProfile } from './profile.mjs';
 import { createQuitController } from './quit-controller.mjs';
-import {
-  allowsPermission,
-  assertTrustedSender,
-  contentSecurityPolicyForConnection,
-  gatewayViewRoute,
-  isAppPage,
-  isUiPage,
-  linkAction,
-  shouldReloadUiForCspChange,
-} from './security.mjs';
-import { startUiServer } from './server.mjs';
-import { uiUrl, validateDevelopmentSource } from './ui-source.mjs';
-import { DEFAULT_SYNC_INTERVAL_MS, resolveCachedUiRoot, syncUiBundle } from './ui-sync.mjs';
-import { desktopViewLinkFromUrl, resolveCopyCurrentViewLink } from './view-links.mjs';
+import { validateDevelopmentSource } from './ui-source.mjs';
+import { DEFAULT_SYNC_INTERVAL_MS } from './ui-sync.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -76,11 +60,9 @@ if (process.env.FARMSLOT_DESKTOP_CDP_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', String(port));
 }
 
-let window;
-let clientSession;
-let server;
+const windows = createGatewayWindows(app.getPath('userData'));
 let store;
-let connection = null;
+let connections;
 let preferencesStore;
 let preferences = {
   shortcut: DEFAULT_SHORTCUT,
@@ -88,56 +70,19 @@ let preferences = {
   development: validateDevelopmentSource({ enabled: profile.development }),
 };
 let registeredShortcut = '';
-/** Chords Command Center reported for the menu items; the defaults until it does. */
-let menuShortcuts = {};
+/** Chords each window's Command Center reported for the menu items; the defaults until it does. */
+const menuShortcuts = new WeakMap();
 let shortcutError = '';
 let tray;
-let attention = { connected: false, ready: false, decisions: 0 };
-let boundsTimer;
-let desktopReady = false;
-let pendingRoute = null;
-let openingDeepLink = false;
-let developmentRecovery = null;
+/** A link that arrived before the first window exists. */
+let earlyRoute = null;
 let uiSyncTimer = null;
-let uiSyncInFlight = null;
-let uiSyncAbortController = null;
-let connectionGeneration = 0;
-let uiSyncState = {
-  source: 'baked',
-  activeHash: null,
-  activeCommitSha: buildInfo.commitSha,
-  builtAt: buildInfo.builtAt,
-  pendingHash: null,
-  pendingUiRoot: null,
-  pendingCommitSha: null,
-  lastCheckedAt: null,
-  lastStatus: 'baked',
-  lastError: null,
-};
 
-function publicUiSyncState() {
-  return {
-    source: uiSyncState.source,
-    activeHash: uiSyncState.activeHash,
-    activeCommitSha: uiSyncState.activeCommitSha,
-    builtAt: uiSyncState.builtAt,
-    pendingHash: uiSyncState.pendingHash,
-    pendingCommitSha: uiSyncState.pendingCommitSha,
-    updateReady: Boolean(uiSyncState.pendingUiRoot),
-    lastCheckedAt: uiSyncState.lastCheckedAt,
-    lastStatus: uiSyncState.lastStatus,
-    lastError: uiSyncState.lastError,
-  };
-}
-
-function developmentUrl() {
-  return profile.development && preferences.development.enabled
-    ? preferences.development.url
-    : null;
-}
+const developmentUrl = () =>
+  profile.development && preferences.development.enabled ? preferences.development.url : null;
 
 const quitController = createQuitController({
-  isReady: () => Boolean(server),
+  isReady: () => windows.all().length > 0,
   confirmQuit: confirmQuitDialog,
   cleanup: cleanupForExit,
   exit: (code) => app.exit(code),
@@ -155,48 +100,30 @@ const appUpdates = createAppUpdates({
   },
   showMessageBox,
   openExternal: (url) => shell.openExternal(url),
-  setProgress: (value) => {
-    if (window && !window.isDestroyed()) window.setProgressBar(value);
-  },
+  setProgress: (value) => windows.all()[0]?.getBrowserWindow()?.setProgressBar(value),
   isQuitting: quitController.isQuitting,
   quit: () => void quitController.cleanupAndExit(0, { interactive: true }),
   reportError,
   onStateChange: () => {
     if (quitController.isQuitting()) return;
-    updateTray();
-    updateApplicationMenu();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send('desktop:app-update-state', appUpdates.getState());
-    }
+    refresh();
+    for (const window of windows.all())
+      window
+        .getBrowserWindow()
+        ?.webContents.send('desktop:app-update-state', appUpdates.getState());
   },
 });
 
-function showDevelopmentUnavailable() {
-  if (quitController.isQuitting()) return Promise.resolve();
-  if (!developmentRecovery) {
-    developmentRecovery = loadPage('/settings?developmentUnavailable=1').finally(() => {
-      developmentRecovery = null;
-    });
-  }
-  return developmentRecovery;
-}
-
-async function loadUi(route) {
-  const target = uiUrl(server.origin, developmentUrl()) + route;
-  try {
-    await window.loadURL(target);
-    return true;
-  } catch (error) {
-    // Another navigation can supersede an in-flight load.
-    if (error.code === 'ERR_ABORTED') return false;
-    if (!developmentUrl()) throw error;
-    await showDevelopmentUnavailable();
-    return false;
-  }
-}
+/** Runs a menu, tray or link action, which has no caller to handle a rejection. */
+const attempt = (title, action) => () => {
+  Promise.resolve()
+    .then(action)
+    .catch((error) => reportError(title, error));
+};
 
 const profileRoute = (value) => routeFromProfileLink(value, profile.scheme);
 
+/** A link shows its view in the window used last. It never changes a window's gateway. */
 function receiveDeepLink(value) {
   if (quitController.isQuitting()) return;
   const route = profileRoute(value);
@@ -204,30 +131,9 @@ function receiveDeepLink(value) {
     console.warn('Ignored unsupported Farmslot link.');
     return;
   }
-  openRoute(route);
-}
-
-function openRoute(route) {
-  if (quitController.isQuitting()) return;
-  pendingRoute = route;
-  flushDeepLink().catch((error) => reportError('Could not open Farmslot link', error));
-}
-
-async function flushDeepLink() {
-  if (!desktopReady || openingDeepLink || quitController.isQuitting()) return;
-  openingDeepLink = true;
-  try {
-    while (pendingRoute && !quitController.isQuitting()) {
-      const route = pendingRoute;
-      const opened = await showWindow(connection ? route : undefined);
-      // Connection Settings consumes the pending route after login. Do not
-      // reload that form when another link arrives while the user is typing.
-      if (!connection || opened === false) break;
-      if (pendingRoute === route) pendingRoute = null;
-    }
-  } finally {
-    openingDeepLink = false;
-  }
+  const window = windows.current();
+  if (window) window.openRoute(route);
+  else earlyRoute = route;
 }
 
 app.on('open-url', (event, url) => {
@@ -235,20 +141,16 @@ app.on('open-url', (event, url) => {
   receiveDeepLink(url);
 });
 
-function currentViewLink(url = window?.webContents.getURL()) {
-  return desktopViewLinkFromUrl(url, server.origin, developmentUrl(), profile.scheme);
+function gatewayName(connection) {
+  if (!connection) return null;
+  const saved = store.list().profiles.find(({ url }) => url === connection.url);
+  return saved?.name ?? new URL(connection.url).host;
 }
 
-async function copyCurrentViewLink() {
-  const url = window?.webContents.getURL();
-  const link = resolveCopyCurrentViewLink(url, server.origin, developmentUrl(), profile.scheme);
-  await clipboard.writeText(link);
-  return link;
-}
-
-function updateCopyLink(url) {
+function updateCopyLink(window, url) {
+  if (window !== windows.current()) return;
   const item = Menu.getApplicationMenu()?.getMenuItemById('copy-desktop-link');
-  if (item) item.enabled = Boolean(currentViewLink(url));
+  if (item) item.enabled = Boolean(window.viewLink(url));
 }
 
 function savePreferences(change) {
@@ -257,38 +159,40 @@ function savePreferences(change) {
   preferences = next;
 }
 
-function saveWindowBounds() {
-  clearTimeout(boundsTimer);
-  if (preferencesStore && window && !window.isDestroyed()) {
-    savePreferences({ bounds: window.getNormalBounds() });
-  }
+/** The first window's route and bounds are the ones a launch restores. */
+const primaryView = {
+  get route() {
+    return preferences.route;
+  },
+  get bounds() {
+    return preferences.bounds;
+  },
+  save: savePreferences,
+};
+
+/** Another window opens on Home beside the one it came from, and is not restored. */
+function secondaryView() {
+  const from = windows.current()?.getBrowserWindow()?.getNormalBounds();
+  return {
+    route: '#home',
+    bounds: from && { ...from, x: from.x + 32, y: from.y + 32 },
+    save(change) {
+      Object.assign(this, change);
+    },
+  };
 }
 
-async function showWindow(route) {
-  if (!window || window.isDestroyed()) await createWindow();
-  if (window.isMinimized()) window.restore();
-  let opened = true;
-  if (route && connection) {
-    const current = window.webContents.getURL();
-    if (
-      isUiPage(current, server.origin, developmentUrl()) &&
-      !window.webContents.isLoadingMainFrame()
-    ) {
-      // loadURL waits for a full document load, which a fragment change may
-      // never produce. The preload receives this even before the UI boots.
-      window.webContents.send('desktop:navigate', route);
-    } else {
-      opened = await loadUi(route);
-    }
-  }
-  window.show();
-  window.focus();
-  return opened;
+async function showAll() {
+  const current = windows.current();
+  for (const window of windows.all()) if (window !== current) await window.show();
+  await current?.show();
 }
 
-function toggleWindow() {
-  if (window && window.isVisible() && window.isFocused()) window.hide();
-  else showWindow().catch((error) => reportError('Could not open Farmslot', error));
+function toggleWindows() {
+  const shown = windows.all().map((window) => window.getBrowserWindow());
+  if (shown.some((window) => window?.isVisible() && window.isFocused()))
+    for (const window of shown) window?.hide();
+  else attempt('Could not open Farmslot', showAll)();
 }
 
 function setShortcut(value, persist = true) {
@@ -299,7 +203,7 @@ function setShortcut(value, persist = true) {
     shortcutError = '';
     return;
   }
-  if (next && !globalShortcut.register(next, toggleWindow))
+  if (next && !globalShortcut.register(next, toggleWindows))
     throw new Error('That shortcut is unavailable. Choose another combination.');
   try {
     if (persist) savePreferences({ shortcut: next });
@@ -312,210 +216,26 @@ function setShortcut(value, persist = true) {
   shortcutError = '';
 }
 
-async function resetUiToBaked({ reload = false } = {}) {
-  connectionGeneration += 1;
-  uiSyncAbortController?.abort();
-  uiSyncAbortController = null;
-  uiSyncInFlight = null;
-  const wasServingSynced = Boolean(server && server.getUiRoot() !== server.bakedUiRoot);
-  if (server) {
-    await server.setUiRoot(null);
-  }
-  uiSyncState = {
-    source: 'baked',
-    activeHash: null,
-    activeCommitSha: buildInfo.commitSha,
-    builtAt: buildInfo.builtAt,
-    pendingHash: null,
-    pendingUiRoot: null,
-    pendingCommitSha: null,
-    lastCheckedAt: null,
-    lastStatus: 'baked',
-    lastError: null,
-  };
-  updateTray();
-  updateApplicationMenu();
-  if (reload && wasServingSynced && window && !window.isDestroyed() && !developmentUrl()) {
-    const currentUrl = window.webContents.getURL();
-    if (isUiPage(currentUrl, server.origin, null)) {
-      window.webContents.reloadIgnoringCache();
-      return true;
-    }
-  }
-  return false;
-}
+const applyUiUpdate = (window) =>
+  attempt('Could not reload updated UI', () => window.updates.apply());
 
-function reloadUiDocumentIgnoringCache(contents) {
-  return new Promise((resolveReload, rejectReload) => {
-    const cleanup = () => {
-      contents.removeListener('did-finish-load', onFinish);
-      contents.removeListener('did-fail-load', onFail);
-      contents.removeListener('destroyed', onDestroyed);
-    };
-    const onFinish = () => {
-      cleanup();
-      resolveReload();
-    };
-    const onFail = (_event, code, description, _url, isMainFrame) => {
-      if (!isMainFrame || code === -3) return;
-      cleanup();
-      rejectReload(new Error(`Could not reload updated UI (${description || code}).`));
-    };
-    const onDestroyed = () => {
-      cleanup();
-      rejectReload(new Error('Window closed before UI reload completed.'));
-    };
-    contents.on('did-finish-load', onFinish);
-    contents.on('did-fail-load', onFail);
-    contents.once('destroyed', onDestroyed);
-    contents.reloadIgnoringCache();
+function notifyUiUpdate(window) {
+  if (!Notification.isSupported()) return;
+  const note = new Notification({
+    title: `${profile.name} UI update ready`,
+    body: `Click to reload Command Center with the latest UI from ${gatewayName(window.getConnection())}.`,
   });
-}
-
-async function applyPendingUiUpdate() {
-  if (!server || !uiSyncState.pendingUiRoot) return false;
-  const targetUiRoot = uiSyncState.pendingUiRoot;
-  const targetHash = uiSyncState.pendingHash;
-  const targetCommitSha = uiSyncState.pendingCommitSha;
-  const previousUiRoot = server.getUiRoot();
-  const generation = connectionGeneration;
-  const isCurrent = () => generation === connectionGeneration;
-
-  const applied = await server.setUiRoot(targetUiRoot, { isCurrent });
-  if (!applied || !isCurrent()) return false;
-  try {
-    if (window && !window.isDestroyed() && connection && !developmentUrl()) {
-      const currentUrl = window.webContents.getURL();
-      if (!isCurrent()) return false;
-      if (isUiPage(currentUrl, server.origin, null)) {
-        // Force a full document reload so Chromium fetches the new index.html even
-        // when the URL and fragment hash are identical.
-        await reloadUiDocumentIgnoringCache(window.webContents);
-      } else {
-        await loadUi(preferences.route);
-      }
-    }
-  } catch (error) {
-    if (isCurrent()) {
-      await server.setUiRoot(previousUiRoot === server.bakedUiRoot ? null : previousUiRoot, {
-        isCurrent,
-      });
-    }
-    throw error;
-  }
-
-  if (!isCurrent()) return false;
-  uiSyncState = {
-    ...uiSyncState,
-    source: 'synced',
-    activeHash: targetHash,
-    activeCommitSha: targetCommitSha ?? uiSyncState.activeCommitSha,
-    pendingHash: null,
-    pendingUiRoot: null,
-    pendingCommitSha: null,
-    lastStatus: 'applied',
-    lastError: null,
-  };
-  updateTray();
-  updateApplicationMenu();
-  return true;
-}
-
-async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
-  if (!server || !connection || connection.pending) {
-    return publicUiSyncState();
-  }
-  if (uiSyncInFlight) return uiSyncInFlight;
-  const generation = connectionGeneration;
-  const targetConnection = connection;
-  const isCurrent = () =>
-    generation === connectionGeneration && connection?.url === targetConnection.url;
-  const syncAbort = new AbortController();
-  uiSyncAbortController = syncAbort;
-  const request = syncUiBundle({
-    connection: targetConnection,
-    userDataDir: app.getPath('userData'),
-    bakedBuildInfo: buildInfo,
-    currentActiveHash: uiSyncState.pendingHash ?? uiSyncState.activeHash,
-    pinnedHash: uiSyncState.activeHash,
-    currentActiveDir: server.getUiRoot(),
-    signal: syncAbort.signal,
-    shouldCommit: isCurrent,
-  })
-    .then(async (result) => {
-      if (!isCurrent() || result.status === 'aborted') {
-        return publicUiSyncState();
-      }
-      const checkedAt = new Date().toISOString();
-      if (result.status === 'updated') {
-        if (applyImmediately || !window || window.isDestroyed()) {
-          const applied = await server.setUiRoot(result.uiRoot, { isCurrent });
-          if (!applied || !isCurrent()) return publicUiSyncState();
-          uiSyncState = {
-            ...uiSyncState,
-            source: 'synced',
-            activeHash: result.hash,
-            activeCommitSha: result.manifest?.commitSha ?? uiSyncState.activeCommitSha,
-            builtAt: result.manifest?.builtAt ?? uiSyncState.builtAt,
-            pendingHash: null,
-            pendingUiRoot: null,
-            pendingCommitSha: null,
-            lastCheckedAt: checkedAt,
-            lastStatus: 'updated',
-            lastError: null,
-          };
-        } else {
-          const isNewPending = uiSyncState.pendingHash !== result.hash;
-          uiSyncState = {
-            ...uiSyncState,
-            pendingHash: result.hash,
-            pendingUiRoot: result.uiRoot,
-            pendingCommitSha: result.manifest?.commitSha ?? null,
-            lastCheckedAt: checkedAt,
-            lastStatus: 'update-ready',
-            lastError: null,
-          };
-          if (notify && isNewPending && Notification.isSupported()) {
-            const note = new Notification({
-              title: `${profile.name} UI update ready`,
-              body: 'Click to reload Command Center with the latest UI from your gateway.',
-            });
-            note.on('click', () => {
-              applyPendingUiUpdate().catch((error) =>
-                reportError('Could not reload updated UI', error),
-              );
-            });
-            note.show();
-          }
-        }
-      } else {
-        uiSyncState = {
-          ...uiSyncState,
-          lastCheckedAt: checkedAt,
-          lastStatus: result.status,
-          lastError: result.error ?? null,
-        };
-      }
-      updateTray();
-      updateApplicationMenu();
-      return publicUiSyncState();
-    })
-    .finally(() => {
-      if (uiSyncInFlight === request) {
-        uiSyncInFlight = null;
-      }
-      if (uiSyncAbortController === syncAbort) {
-        uiSyncAbortController = null;
-      }
-    });
-  uiSyncInFlight = request;
-  return request;
+  note.on('click', applyUiUpdate(window));
+  note.show();
 }
 
 async function checkAllUpdatesManual() {
-  const [uiResult] = await Promise.all([checkUiUpdate({ notify: false }), appUpdates.checkNow()]);
-  updateTray();
-  updateApplicationMenu();
+  const window = windows.current();
+  const [uiResult] = await Promise.all([
+    checkUiUpdate(window, { notify: false }),
+    appUpdates.checkNow(),
+  ]);
+  refresh();
   if (uiResult.updateReady) {
     const { response } = await showMessageBox({
       type: 'info',
@@ -526,72 +246,81 @@ async function checkAllUpdatesManual() {
       cancelId: 0,
       noLink: true,
     });
-    if (response === 1) await applyPendingUiUpdate();
+    if (response === 1) await window.updates.apply();
     return;
   }
   await appUpdates.offerUpdate();
 }
 
+const checkUiUpdate = (window, options) => window.updates.check(options);
+
 function showMessageBox(options) {
-  return window && !window.isDestroyed()
-    ? dialog.showMessageBox(window, options)
-    : dialog.showMessageBox(options);
+  const parent = windows.current()?.getBrowserWindow();
+  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+}
+
+function refresh() {
+  updateTray();
+  updateApplicationMenu();
+}
+
+function uiUpdateItems() {
+  const ready = windows.all().filter((window) => window.updates.isReady());
+  return ready.map((window) => ({
+    label:
+      windows.all().length > 1
+        ? `UI update ready for ${gatewayName(window.getConnection())} — Reload`
+        : 'UI update ready — Reload',
+    click: applyUiUpdate(window),
+  }));
+}
+
+/** The window with the most decisions waiting, else the one used last. */
+function decisionsWindow() {
+  const waiting = (window) => window.getAttention().decisions;
+  return windows
+    .all()
+    .reduce((best, window) => (waiting(window) > waiting(best) ? window : best), windows.current());
 }
 
 function updateTray() {
-  app.dock?.setBadge(attentionBadge(attention));
+  const attention = combineAttention(
+    windows.all().map((window) => ({
+      name: gatewayName(window.getConnection()) ?? 'No gateway',
+      attention: window.getAttention(),
+    })),
+  );
+  app.dock?.setBadge(attention.badge);
   if (!tray) return;
-  const label = attentionLabel(attention);
   const buildLabel = formatBuildLabel(buildInfo);
-  tray.setToolTip(`${profile.name} ${buildLabel}: ${label}`);
-  tray.setTitle(attentionBadge(attention));
+  const connection = windows.current()?.getConnection();
+  tray.setToolTip(`${profile.name} ${buildLabel}: ${attention.labels.join(', ')}`);
+  tray.setTitle(attention.badge);
 
-  const updateItems = [];
-  if (uiSyncState.pendingUiRoot) {
-    updateItems.push({
-      label: 'UI update ready — Reload',
-      click: () =>
-        applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
-    });
-  }
-  updateItems.push(...appUpdates.menuItems());
+  const updateItems = [...uiUpdateItems(), ...appUpdates.menuItems()];
 
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label, enabled: false },
+      ...attention.labels.map((label) => ({ label, enabled: false })),
       { label: `Build ${buildLabel}`, enabled: false },
       ...(updateItems.length > 0 ? [{ type: 'separator' }, ...updateItems] : []),
       { type: 'separator' },
-      {
-        label: `Show ${profile.name}`,
-        click: () => showWindow().catch((error) => reportError('Could not open Farmslot', error)),
-      },
+      { label: `Show ${profile.name}`, click: attempt('Could not open Farmslot', showAll) },
       {
         label: 'Pending Decisions',
-        enabled: attention.connected && attention.ready,
-        click: () =>
-          showWindow('#decisions').catch((error) => reportError('Could not open decisions', error)),
+        enabled: attention.total.connected && attention.total.ready,
+        click: attempt('Could not open decisions', () => decisionsWindow().show('#decisions')),
       },
       {
         label: 'Check for UI update',
         enabled: Boolean(connection && !connection.pending) && !developmentUrl(),
-        click: () =>
-          checkUiUpdate({ notify: true }).catch((error) =>
-            reportError('Could not check for UI update', error),
-          ),
+        click: attempt('Could not check for UI update', () => checkUiUpdate(windows.current())),
       },
       {
         label: 'Check for Updates…',
-        click: () =>
-          checkAllUpdatesManual().catch((error) =>
-            reportError('Could not check for updates', error),
-          ),
+        click: attempt('Could not check for updates', checkAllUpdatesManual),
       },
-      {
-        label: 'Connection Settings…',
-        click: () =>
-          loadPage('/settings').catch((error) => reportError('Could not open settings', error)),
-      },
+      { label: 'Connection Settings…', click: openSettings },
       { type: 'separator' },
       {
         label: `Quit ${profile.name}`,
@@ -603,65 +332,62 @@ function updateTray() {
   );
 }
 
+const openSettings = attempt('Could not open settings', () =>
+  windows.current()?.openPage('/settings'),
+);
+
 /** Command Center's chords for the menu items; the menu is rebuilt only when one changed. */
 function setMenuShortcuts(event, value) {
-  assertCommandCenterSender(event, 'Shortcuts must come from Command Center.');
+  const window = windows.ofSender(event);
+  window.assertUiSender(event, 'Shortcuts must come from Command Center.');
   const next = parseMenuShortcuts(value);
-  if (JSON.stringify(next) === JSON.stringify(menuShortcuts)) return;
-  menuShortcuts = next;
+  if (JSON.stringify(next) === JSON.stringify(menuShortcuts.get(window) ?? {})) return;
+  menuShortcuts.set(window, next);
   updateApplicationMenu();
 }
 
-function updateAttention(event, value) {
-  assertCommandCenterSender(event, 'Status must come from Command Center.');
-  attention = validateAttention(value);
-  updateTray();
-}
+const menuTarget = () => windows.current()?.getBrowserWindow() ?? null;
 
-function assertCommandCenterSender(event, message) {
-  assertTrustedSender(event, window, server.origin, developmentUrl());
-  if (!isUiPage(event.senderFrame.url, server.origin, developmentUrl())) throw new Error(message);
-}
-
-function menuTarget() {
-  return BrowserWindow.getFocusedWindow() ?? window;
+function gatewayMenu(window) {
+  return buildGatewayMenuItem({
+    gateways: connections.list(window),
+    switchTo: (id) =>
+      attempt('Could not switch gateway', async () => {
+        await connections.switchTo(window, id);
+        await window.openFresh();
+      })(),
+    openWindow: (id) => attempt('Could not open gateway', () => connections.open(id))(),
+  });
 }
 
 function updateApplicationMenu() {
-  const accelerators = menuAccelerators(menuShortcuts);
-  const updateMenuItems = [];
-  if (uiSyncState.pendingUiRoot) {
-    updateMenuItems.push({
-      label: 'UI update ready — Reload',
-      click: () =>
-        applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
-    });
-  }
-  updateMenuItems.push(...appUpdates.menuItems());
-  updateMenuItems.push({
-    label: 'Check for Updates…',
-    click: () =>
-      checkAllUpdatesManual().catch((error) => reportError('Could not check for updates', error)),
-  });
-
+  const window = windows.current();
+  if (!window || !connections) return;
+  const accelerators = menuAccelerators(menuShortcuts.get(window));
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       buildAppMenuItem({
         name: profile.name,
-        updateItems: updateMenuItems,
-        canCopyLink: Boolean(currentViewLink()),
-        openSettings: () =>
-          loadPage('/settings').catch((error) => reportError('Could not open settings', error)),
-        copyLink: () => {
-          const link = currentViewLink();
-          if (link)
-            clipboard.writeText(link).catch((error) => reportError('Could not copy link', error));
-        },
+        updateItems: [
+          ...uiUpdateItems(),
+          ...appUpdates.menuItems(),
+          {
+            label: 'Check for Updates…',
+            click: attempt('Could not check for updates', checkAllUpdatesManual),
+          },
+        ],
+        canCopyLink: Boolean(window.viewLink()),
+        openSettings,
+        copyLink: attempt('Could not copy link', async () => {
+          const link = windows.current()?.viewLink();
+          if (link) await clipboard.writeText(link);
+        }),
         quit: () => void quitController.requestConfirmedQuit(),
       }),
       buildEditMenuItem(menuTarget, accelerators),
       buildViewMenuItem(menuTarget, accelerators),
       buildHistoryMenuItem(menuTarget, accelerators),
+      gatewayMenu(window),
       { role: 'windowMenu' },
     ]),
   );
@@ -695,7 +421,7 @@ function reportQuitError(title, error, { interactive = false } = {}) {
 }
 
 async function confirmQuitDialog() {
-  const parent = window && !window.isDestroyed() ? window : null;
+  const parent = menuTarget();
   if (parent) {
     if (parent.isMinimized()) parent.restore();
     parent.show();
@@ -715,44 +441,17 @@ async function confirmQuitDialog() {
   return response === 1;
 }
 
-async function loadPage(path) {
-  if (quitController.isQuitting()) return;
-  if (!window || window.isDestroyed()) await createWindow();
-  await window.loadURL(`${server.origin}${path}`);
-  window.show();
-  window.focus();
-}
-
-async function openLink(url) {
-  if (profileRoute(url)) {
-    receiveDeepLink(url);
-    return;
-  }
-  switch (linkAction(url, server.origin, connection, developmentUrl())) {
-    case 'internal':
-      await window.loadURL(url);
-      break;
-    case 'view':
-      openRoute(gatewayViewRoute(url, connection));
-      break;
-    case 'download':
-      window.webContents.downloadURL(url);
-      break;
-    case 'external':
-      await shell.openExternal(url);
-      break;
-  }
-}
-
 async function cleanupForExit({ interactive = false } = {}) {
   clearInterval(uiSyncTimer);
   uiSyncTimer = null;
-  uiSyncAbortController?.abort();
-  uiSyncAbortController = null;
-  try {
-    saveWindowBounds();
-  } catch (error) {
-    reportQuitError('Could not save window position', error, { interactive });
+  const open = windows.all();
+  for (const window of open) {
+    window.updates.stop();
+    try {
+      window.saveBounds();
+    } catch (error) {
+      reportQuitError('Could not save window position', error, { interactive });
+    }
   }
   app.dock?.setBadge('');
   if (app.isReady()) {
@@ -760,124 +459,169 @@ async function cleanupForExit({ interactive = false } = {}) {
   }
   tray?.destroy();
   tray = null;
-  if (server) {
-    await server.close();
-  }
+  await Promise.all(open.map((window) => window.dispose()));
   await appUpdates.finish();
 }
 
-async function createWindow() {
-  window = new BrowserWindow({
-    title: profile.name,
-    ...restoreBounds(
-      preferences.bounds,
-      screen.getAllDisplays().map((display) => display.workArea),
-    ),
-    minWidth: 900,
-    minHeight: 600,
-    backgroundColor: '#11141b',
-    show: false,
-    webPreferences: {
-      session: clientSession,
-      preload: join(root, 'src/preload.cjs'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      webviewTag: false,
-      navigateOnDragDrop: false,
-      backgroundThrottling: false,
-    },
-  });
-  const contents = window.webContents;
-  contents.on('page-title-updated', (event, title) => {
-    event.preventDefault();
-    window.setTitle(
-      profile.development
-        ? `${profile.name}: ${title}${developmentUrl() ? ' [Live]' : ' [Bundled]'}`
-        : title,
-    );
-  });
-  contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
-    if (
-      isMainFrame &&
-      code !== -3 &&
-      developmentUrl() &&
-      isUiPage(url, server.origin, developmentUrl())
-    ) {
-      showDevelopmentUnavailable().catch((error) =>
-        reportError('Could not open recovery settings', error),
-      );
-    }
-  });
+const microphone = createMicrophone({ systemPreferences, shell, reportError });
 
-  contents.setWindowOpenHandler(({ url }) => {
-    openLink(url).catch((error) => reportError('Could not open link', error));
-    return { action: 'deny' };
-  });
-  contents.on('will-navigate', (event, url) => {
-    if (isAppPage(url, server.origin, developmentUrl())) return;
-    event.preventDefault();
-    openLink(url).catch((error) => reportError('Could not open link', error));
-  });
-  contents.on('will-redirect', (event, url) => {
-    if (!isAppPage(url, server.origin, developmentUrl())) event.preventDefault();
-  });
-  contents.on('will-attach-webview', (event) => event.preventDefault());
-  window.on('close', (event) => {
-    try {
-      saveWindowBounds();
-    } catch (error) {
-      reportError('Could not save window position', error);
-    }
-    if (!quitController.isQuitting()) {
-      event.preventDefault();
-      window.hide();
-    }
-  });
-  for (const event of ['resize', 'move'])
-    window.on(event, () => {
-      clearTimeout(boundsTimer);
-      boundsTimer = setTimeout(() => {
-        try {
-          saveWindowBounds();
-        } catch (error) {
-          reportError('Could not save window position', error);
-        }
-      }, 300);
-    });
-  const rememberRoute = (url) => {
-    updateCopyLink(url);
-    if (!isUiPage(url, server.origin, developmentUrl())) return;
-    try {
-      const route = savedRoute(new URL(url).hash);
-      savePreferences({ route });
-      if (pendingRoute === route) pendingRoute = null;
-    } catch (error) {
-      reportError('Could not save last view', error);
-    }
-  };
-  contents.on('did-navigate', (_event, url) => rememberRoute(url));
-  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-    if (isMainFrame) rememberRoute(url);
-  });
-  contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) {
-      attention = { connected: false, ready: false, decisions: 0 };
-      updateTray();
-    }
-  });
-  contents.on('render-process-gone', () => {
-    attention = { connected: false, ready: false, decisions: 0 };
+/** What every window needs of the app. A connection is never part of it. */
+const windowHost = {
+  root,
+  profile,
+  buildInfo,
+  microphone,
+  developmentUrl,
+  gatewayName,
+  isQuitting: quitController.isQuitting,
+  notifyUiUpdate,
+  profileRoute,
+  refresh,
+  refreshTray: updateTray,
+  reportError,
+  updateCopyLink,
+  onFocus(window) {
+    if (windows.current() === window) return;
+    windows.focus(window);
+    refresh();
+  },
+  onDisposed(window) {
+    windows.remove(window);
+    if (!quitController.isQuitting()) refresh();
+  },
+  onReleased: windows.release,
+};
+
+const addWindow = (options) =>
+  windows.add((slot) => GatewayWindow.create(windowHost, { slot, ...options }));
+
+async function loadSavedConnection() {
+  try {
+    return await store.load();
+  } catch (error) {
+    // A damaged or inaccessible credential record is recoverable through Connection Settings.
+    reportError('Could not read saved connection', error);
+    return null;
+  }
+}
+
+function loadPreferences() {
+  preferencesStore = createPreferencesStore(app.getPath('userData'), profile.development);
+  try {
+    preferences = preferencesStore.load();
+  } catch (error) {
+    reportError('Could not read desktop preferences', error);
+  }
+  try {
+    setShortcut(preferences.shortcut, false);
+  } catch (error) {
+    shortcutError = error instanceof Error ? error.message : String(error);
+  }
+}
+
+function registerIpc() {
+  registerConnectionIpc(ipcMain, connections, windows.ofSender);
+  /** Handles `channel` for the window whose page asked. */
+  const handle = (channel, handler) =>
+    ipcMain.handle(channel, async (event, value) => handler(windows.ofSender(event), value, event));
+  handle('desktop:load-preferences', (window) => ({
+    shortcut: preferences.shortcut,
+    shortcutError,
+    route: window.getRoute(),
+    development: preferences.development,
+    profile: profile.name,
+    supportsDevelopment: profile.development,
+    uiUrl: window.uiUrl(),
+    buildInfo,
+    uiSync: window.updates.getState(),
+    appUpdate: appUpdates.getState(),
+  }));
+  handle('desktop:save-development', (_window, value, event) => {
+    if (!profile.development) throw new Error('Use Farmslot Dev for the Development UI.');
+    if (new URL(event.senderFrame.url).pathname !== '/settings')
+      throw new Error('Change Development UI from Connection Settings.');
+    savePreferences({ development: validateDevelopmentSource(value) });
     updateTray();
   });
-  window.on('closed', () => {
-    window = null;
+  // Acknowledged before navigation replaces the settings frame.
+  handle('desktop:open-ui', (window) =>
+    attempt('Could not open Command Center', () => window.openUi())(),
+  );
+  handle('desktop:copy-current-link', async (window) => {
+    const link = window.copyableViewLink();
+    await clipboard.writeText(link);
+    return link;
   });
-  attachHistoryNavigation(window, () => Menu.getApplicationMenu());
-  window.once('ready-to-show', () => window?.show());
-  if (connection) await loadUi(pendingRoute ?? preferences.route);
-  else await window.loadURL(`${server.origin}/settings`);
+  handle('desktop:save-shortcut', (_window, value) => setShortcut(value));
+  handle('desktop:update-attention', (window, value, event) => {
+    window.assertUiSender(event, 'Status must come from Command Center.');
+    window.updateAttention(value);
+  });
+  handle('desktop:check-ui-update', (window) => checkUiUpdate(window, { notify: false }));
+  handle('desktop:apply-ui-update', (window) => window.updates.apply());
+  ipcMain.handle('desktop:set-menu-shortcuts', setMenuShortcuts);
+  appUpdates.registerIpc(ipcMain, windows.ofSender);
+  microphone.registerIpc(ipcMain, windows.ofSender);
+}
+
+async function start() {
+  if (quitController.isQuitting()) return;
+  app.setAboutPanelOptions({
+    applicationName: profile.name,
+    applicationVersion: buildInfo.version,
+    version: `${shortCommitSha(buildInfo.commitSha)}${buildInfo.dirty ? '-dirty' : ''}`,
+    credits: buildInfo.builtAt ? `Built ${buildInfo.builtAt}` : undefined,
+  });
+  // Isolated validation profiles must not replace the installed URL handler.
+  if (
+    app.isPackaged &&
+    !process.env.FARMSLOT_DESKTOP_USER_DATA &&
+    !app.setAsDefaultProtocolClient(profile.scheme)
+  ) {
+    reportError(
+      'Could not register Farmslot links',
+      new Error('Install Farmslot in Applications and reopen it to enable farmslot:// links.'),
+    );
+  }
+  // Remove cached credential-bearing URLs from earlier builds before loading the UI.
+  await session.defaultSession.clearCache();
+  loadPreferences();
+  store = createConnectionStore(app.getPath('userData'), safeStorage);
+  connections = createConnections({
+    store,
+    windows: windows.all,
+    createWindow: (connection) => addWindow({ primary: false, connection, view: secondaryView() }),
+    onProfilesChanged() {
+      for (const window of windows.all()) window.refreshTitle();
+      refresh();
+    },
+  });
+  const primary = await addWindow({
+    primary: true,
+    connection: await loadSavedConnection(),
+    view: primaryView,
+  });
+  if (earlyRoute) primary.openRoute(earlyRoute);
+  app.dock?.setIcon(join(root, 'build', profile.icon));
+  createTray();
+  registerIpc();
+  updateApplicationMenu();
+  powerMonitor.on('resume', () => {
+    for (const window of windows.all()) window.resume();
+  });
+  if (quitController.isQuitting()) return;
+  await primary.start();
+  uiSyncTimer = setInterval(() => {
+    for (const window of windows.all()) window.checkUiUpdate();
+  }, DEFAULT_SYNC_INTERVAL_MS);
+  uiSyncTimer.unref?.();
+  void appUpdates.start();
+  app.on('activate', () => {
+    if (quitController.isQuitting()) return;
+    const window = windows.current()?.getBrowserWindow();
+    if (window) window.show();
+    else attempt('Could not open Farmslot', showAll)();
+  });
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -887,249 +631,12 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_event, argv) => {
     if (quitController.isQuitting()) return;
     const link = argv.find((arg) => profileRoute(arg));
-    if (link) {
-      receiveDeepLink(link);
-      return;
-    }
-    if (window) {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-    } else if (server)
-      createWindow().catch((error) => reportError('Could not open Farmslot', error));
+    if (link) receiveDeepLink(link);
+    else attempt('Could not open Farmslot', () => windows.current()?.show())();
   });
   app
     .whenReady()
-    .then(async () => {
-      if (quitController.isQuitting()) return;
-      app.setAboutPanelOptions({
-        applicationName: profile.name,
-        applicationVersion: buildInfo.version,
-        version: `${shortCommitSha(buildInfo.commitSha)}${buildInfo.dirty ? '-dirty' : ''}`,
-        credits: buildInfo.builtAt ? `Built ${buildInfo.builtAt}` : undefined,
-      });
-      // Isolated validation profiles must not replace the installed URL handler.
-      if (
-        app.isPackaged &&
-        !process.env.FARMSLOT_DESKTOP_USER_DATA &&
-        !app.setAsDefaultProtocolClient(profile.scheme)
-      ) {
-        reportError(
-          'Could not register Farmslot links',
-          new Error('Install Farmslot in Applications and reopen it to enable farmslot:// links.'),
-        );
-      }
-      // Remove cached credential-bearing URLs from earlier builds before loading the UI.
-      await session.defaultSession.clearCache();
-      // Keep preferences persistent, but never write credential-bearing resource URLs to HTTP cache.
-      clientSession = session.fromPartition('persist:command-center', { cache: false });
-      await clientSession.clearCache();
-      const bakedUiDir = join(root, 'ui-dist');
-      let lastServedUiCsp = null;
-      const resolveUiDocumentCsp = (requestPath) => {
-        const csp = contentSecurityPolicyForConnection(connection);
-        if (requestPath === '/cc/' || requestPath === '/cc/index.html') {
-          lastServedUiCsp = csp;
-        }
-        return csp;
-      };
-      server = await startUiServer(
-        bakedUiDir,
-        join(root, 'settings'),
-        app.getPath('userData'),
-        resolveUiDocumentCsp,
-      );
-      preferencesStore = createPreferencesStore(app.getPath('userData'), profile.development);
-      try {
-        preferences = preferencesStore.load();
-      } catch (error) {
-        reportError('Could not read desktop preferences', error);
-      }
-      try {
-        setShortcut(preferences.shortcut, false);
-      } catch (error) {
-        shortcutError = error instanceof Error ? error.message : String(error);
-      }
-      store = createConnectionStore(app.getPath('userData'), safeStorage);
-      try {
-        connection = await store.load();
-      } catch (error) {
-        // A damaged or inaccessible credential record is recoverable through Connection Settings.
-        reportError('Could not read saved connection', error);
-      }
-      const initialUi = await resolveCachedUiRoot({
-        userDataDir: app.getPath('userData'),
-        bakedUiDir,
-        bakedBuildInfo: buildInfo,
-        connection,
-      });
-      if (initialUi.source === 'synced' && initialUi.active) {
-        try {
-          await server.setUiRoot(initialUi.uiRoot);
-          uiSyncState = {
-            ...uiSyncState,
-            source: 'synced',
-            activeHash: initialUi.active.hash,
-            activeCommitSha: initialUi.active.commitSha ?? buildInfo.commitSha,
-            builtAt: initialUi.active.builtAt ?? buildInfo.builtAt,
-            lastStatus: 'cached',
-          };
-        } catch {
-          // Corrupt cached directory falls back automatically to baked ui-dist/.
-          await server.setUiRoot(null);
-        }
-      }
-      app.dock?.setIcon(join(root, 'build', profile.icon));
-      createTray();
-      registerConnectionIpc(ipcMain, {
-        store,
-        assertSender: (event) =>
-          assertTrustedSender(event, window, server.origin, developmentUrl()),
-        getConnection: () => connection,
-        setConnection: (next) => {
-          connection = next;
-        },
-        resetUi: resetUiToBaked,
-        refreshTray: updateTray,
-        forgetRoute: () => {
-          pendingRoute = null;
-          savePreferences({ route: '#home' });
-          attention = { connected: false, ready: false, decisions: 0 };
-        },
-        reloadForCsp: () => {
-          if (!window || window.isDestroyed()) return;
-          const reload = shouldReloadUiForCspChange({
-            isPending: connection.pending === true,
-            previousCsp: lastServedUiCsp,
-            nextCsp: contentSecurityPolicyForConnection(connection),
-            isOnUiPage: isUiPage(window.webContents.getURL(), server.origin, developmentUrl()),
-          });
-          if (reload) window.webContents.reloadIgnoringCache();
-        },
-        checkUiUpdate: () => {
-          if (!developmentUrl()) void checkUiUpdate({ notify: true });
-        },
-      });
-      ipcMain.handle('desktop:load-preferences', (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return {
-          shortcut: preferences.shortcut,
-          shortcutError,
-          route: pendingRoute ?? preferences.route,
-          development: preferences.development,
-          profile: profile.name,
-          supportsDevelopment: profile.development,
-          uiUrl: uiUrl(server.origin, developmentUrl()),
-          buildInfo,
-          uiSync: publicUiSyncState(),
-          appUpdate: appUpdates.getState(),
-        };
-      });
-      ipcMain.handle('desktop:save-development', (event, value) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        if (!profile.development) throw new Error('Use Farmslot Dev for the Development UI.');
-        if (new URL(event.senderFrame.url).pathname !== '/settings')
-          throw new Error('Change Development UI from Connection Settings.');
-        savePreferences({ development: validateDevelopmentSource(value) });
-        updateTray();
-      });
-      ipcMain.handle('desktop:open-ui', (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        const route = pendingRoute ?? preferences.route;
-        // Acknowledge before navigation replaces the settings frame.
-        const opening = connection ? loadUi(route) : loadPage('/settings');
-        opening.catch((error) => reportError('Could not open Command Center', error));
-      });
-      ipcMain.handle('desktop:copy-current-link', async (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return copyCurrentViewLink();
-      });
-      ipcMain.handle('desktop:save-shortcut', (event, value) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        setShortcut(value);
-      });
-      ipcMain.handle('desktop:set-menu-shortcuts', setMenuShortcuts);
-      ipcMain.handle('desktop:update-attention', updateAttention);
-      ipcMain.handle('desktop:check-ui-update', async (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return checkUiUpdate({ notify: false });
-      });
-      ipcMain.handle('desktop:apply-ui-update', async (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return applyPendingUiUpdate();
-      });
-      const assertTrusted = (event) =>
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-      appUpdates.registerIpc(ipcMain, assertTrusted);
-      clientSession.webRequest.onHeadersReceived((details, callback) => {
-        if (
-          details.resourceType !== 'mainFrame' ||
-          !developmentUrl() ||
-          !isUiPage(details.url, server.origin, developmentUrl())
-        ) {
-          callback({});
-          return;
-        }
-        const headers = { ...details.responseHeaders };
-        for (const key of Object.keys(headers)) {
-          if (key.toLowerCase() === 'content-security-policy') delete headers[key];
-        }
-        const csp = contentSecurityPolicyForConnection(connection);
-        lastServedUiCsp = csp;
-        headers['Content-Security-Policy'] = [csp];
-        callback({ responseHeaders: headers });
-      });
-      const microphone = createMicrophone({ systemPreferences, shell, reportError });
-      microphone.registerIpc(ipcMain, assertTrusted);
-      microphone.guard(clientSession, (contents, permission, details) =>
-        allowsPermission(window, contents, permission, details, server.origin, developmentUrl()),
-      );
-      clientSession.on('will-download', (event, item, contents) => {
-        const action = linkAction(item.getURL(), server.origin, connection, developmentUrl());
-        if (!window || contents !== window.webContents || action !== 'download') {
-          event.preventDefault();
-          return;
-        }
-        item.once('done', (_event, state) => {
-          if (state === 'interrupted')
-            reportError('Download failed', new Error('The download was interrupted. Try again.'));
-        });
-        // Electron's native Save dialog lets the user choose the destination.
-      });
-      updateApplicationMenu();
-      powerMonitor.on('resume', () => {
-        if (window && isAppPage(window.webContents.getURL(), server.origin, developmentUrl())) {
-          window.webContents.send('desktop:resume');
-        }
-        if (connection && !connection.pending && !developmentUrl()) {
-          void checkUiUpdate({ notify: true });
-        }
-      });
-      if (quitController.isQuitting()) return;
-      await createWindow();
-      desktopReady = true;
-      await flushDeepLink();
-      if (connection && !connection.pending && !developmentUrl()) {
-        void checkUiUpdate({ notify: true });
-      }
-      uiSyncTimer = setInterval(() => {
-        if (
-          connection &&
-          !connection.pending &&
-          !developmentUrl() &&
-          !quitController.isQuitting()
-        ) {
-          void checkUiUpdate({ notify: true });
-        }
-      }, DEFAULT_SYNC_INTERVAL_MS);
-      uiSyncTimer.unref?.();
-      void appUpdates.start();
-      app.on('activate', () => {
-        if (quitController.isQuitting()) return;
-        if (!window) createWindow().catch((error) => reportError('Could not open Farmslot', error));
-        else window.show();
-      });
-    })
+    .then(start)
     .catch((error) => {
       reportError('Could not start Farmslot', error);
       app.exit(1);

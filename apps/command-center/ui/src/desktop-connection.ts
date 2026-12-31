@@ -23,9 +23,13 @@ export interface FarmslotDesktopBridge {
   listProfiles?(): Promise<{
     activeProfileId: string | null;
     profiles: Array<{ id: string; name: string; url: string }>;
+    /** Gateways other windows are on. Absent in Desktop builds with a single window. */
+    openProfileIds?: string[];
   }>;
   saveProfile?(profile: { name: string; url: string; rememberMe?: boolean }): Promise<string>;
   switchProfile?(id: string): Promise<void>;
+  /** A window of its own for the gateway, or the one that has it. Absent in older builds. */
+  openProfileWindow?(id: string): Promise<void>;
   renameProfile?(id: string, name: string): Promise<void>;
   deleteProfile?(id: string): Promise<void>;
   copyCurrentLink?(): Promise<string>;

@@ -11,9 +11,9 @@ import WebSocket from 'ws';
 
 /**
  * `find(testId)` returns the first visible match, through shadow roots. A name that starts with a
- * dot is a class instead, for a page without test ids.
+ * dot or a hash is a selector instead, for a page without test ids.
  */
-const HELPERS = `const walk=(selector,root=document)=>{for(const e of root.querySelectorAll('*')){if(e.matches(selector)&&e.getClientRects().length)return e;if(e.shadowRoot){const hit=walk(selector,e.shadowRoot);if(hit)return hit;}}return null;};const find=(name)=>walk(name.startsWith('.')?name:'[data-testid="'+name+'"]');`;
+const HELPERS = `const walk=(selector,root=document)=>{for(const e of root.querySelectorAll('*')){if(e.matches(selector)&&e.getClientRects().length)return e;if(e.shadowRoot){const hit=walk(selector,e.shadowRoot);if(hit)return hit;}}return null;};const find=(name)=>walk(/^[.#]/.test(name)?name:'[data-testid="'+name+'"]');`;
 
 interface CdpReply {
   id?: number;
@@ -26,10 +26,18 @@ interface CdpReply {
   };
   params?: {
     type?: string;
+    frame?: { url: string; parentId?: string };
     args?: Array<{ value?: unknown; description?: string }>;
     exceptionDetails?: { exception?: { description?: string } };
     entry?: { level: string; text: string; url?: string };
   };
+}
+
+/** A page that navigates answers no question asked of it before; the next poll asks the new one. */
+function whileNavigating(error: unknown): false {
+  if (error instanceof Error && /Inspected target navigated or closed/.test(error.message))
+    return false;
+  throw error;
 }
 
 async function connect(url: string, onEvent: (message: CdpReply) => void) {
@@ -41,8 +49,13 @@ async function connect(url: string, onEvent: (message: CdpReply) => void) {
     if (message.id) replies.get(message.id)?.(message);
     else onEvent(message);
   });
+  // A closed page answers nothing more: fail its calls instead of waiting for them.
+  socket.on('close', () => {
+    for (const settle of replies.values()) settle({ error: { message: 'the page closed' } });
+  });
   let id = 0;
   const call = async (method: string, params: object = {}) => {
+    if (socket.readyState !== WebSocket.OPEN) throw new Error(`${method}: the page closed`);
     const reply = await new Promise<CdpReply>((resolve) => {
       replies.set(++id, resolve);
       socket.send(JSON.stringify({ id, method, params }));
@@ -75,20 +88,34 @@ export async function openProofPage(options: {
     timeout: 30_000,
     stdio: 'pipe',
   });
+  return attachProofPage({ evidence, cdpPort, match: (url) => url.startsWith(options.url) });
+}
+
+/** Drives the open page whose address `match` accepts, in Chrome or in the Desktop app. */
+export async function attachProofPage(options: {
+  evidence: string;
+  cdpPort: number;
+  match: (url: string) => boolean;
+}) {
+  const { evidence, cdpPort } = options;
   const read = async <T,>(what: string): Promise<T> =>
     (await fetch(`http://127.0.0.1:${cdpPort}/json${what}`)).json() as Promise<T>;
   const tabs = await read<Array<{ type: string; url: string; webSocketDebuggerUrl: string }>>('');
-  const tab = tabs.find(({ type, url }) => type === 'page' && url.startsWith(options.url));
-  assert(tab, `no page on ${options.url}`);
+  const tab = tabs.find(({ type, url }) => type === 'page' && options.match(url));
+  assert(tab, `no such page among ${tabs.map(({ url }) => url).join(', ')}`);
 
+  let address = tab.url;
   const errors: string[] = [];
+  const record = (error: string) => errors.push(`${error} (at ${address})`);
   const page = await connect(tab.webSocketDebuggerUrl, ({ method, params }) => {
+    if (method === 'Page.frameNavigated' && !params?.frame?.parentId)
+      address = params?.frame?.url ?? address;
     if (method === 'Runtime.exceptionThrown')
-      errors.push(params?.exceptionDetails?.exception?.description ?? 'exception');
+      record(params?.exceptionDetails?.exception?.description ?? 'exception');
     if (method === 'Runtime.consoleAPICalled' && params?.type === 'error')
-      errors.push((params.args ?? []).map((arg) => arg.value ?? arg.description).join(' '));
+      record((params.args ?? []).map((arg) => arg.value ?? arg.description).join(' '));
     if (method === 'Log.entryAdded' && params?.entry?.level === 'error')
-      errors.push(`${params.entry.text} ${params.entry.url ?? ''}`);
+      record(`${params.entry.text} ${params.entry.url ?? ''}`);
   });
   for (const domain of ['Runtime.enable', 'Log.enable', 'Page.enable']) await page.call(domain);
 
@@ -108,7 +135,7 @@ export async function openProofPage(options: {
   };
   const until = async (what: string, check: () => Promise<unknown>, timeoutMs = 20_000) => {
     for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await delay(100))
-      if (await check()) return;
+      if (await check().catch(whileNavigating)) return;
     await shot('failure');
     throw new Error(`${what} did not happen at ${await evaluate<string>('return location.hash;')}`);
   };
@@ -116,16 +143,17 @@ export async function openProofPage(options: {
     evaluate<string | null>(
       `return find(${JSON.stringify(testId)})?.textContent.replace(/\\s+/g,' ').trim()??null;`,
     );
+  /** Checks and measures in one evaluation: a render in between may replace the element. */
   const point = async (testId: string) => {
-    const field = `find(${JSON.stringify(testId)})`;
-    await until(`an enabled ${testId}`, () =>
-      evaluate(
-        `return ${field}?.disabled===false||${field}?.disabled===undefined&&Boolean(${field});`,
-      ),
-    );
-    return evaluate<{ x: number; y: number }>(
-      `const e=find(${JSON.stringify(testId)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.x+Math.min(r.width/2,200),y:r.y+r.height/2};`,
-    );
+    let at: { x: number; y: number } | null = null;
+    await until(`an enabled ${testId}`, async () => {
+      at = await evaluate(
+        `const e=find(${JSON.stringify(testId)});if(!e||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.x+Math.min(r.width/2,200),y:r.y+r.height/2};`,
+      );
+      return at;
+    });
+    assert(at);
+    return at;
   };
   const click = async (testId: string) => {
     const at = { ...(await point(testId)), button: 'left', clickCount: 1 };
@@ -164,6 +192,8 @@ export async function openProofPage(options: {
       evaluate<string[]>(
         `const out=[];const scan=(node,held)=>{for(const e of node.children??[]){const o=getComputedStyle(e).overflowX,r=e.getBoundingClientRect();if(!held&&r.width&&r.right>innerWidth+1)out.push(e.tagName.toLowerCase()+'.'+e.className+' '+Math.round(r.right));const inner=held||o==='auto'||o==='scroll';scan(e,inner);if(e.shadowRoot)scan(e.shadowRoot,inner);}};const host=walk(${JSON.stringify(tag)});if(!host)return['no '+${JSON.stringify(tag)}];scan(host.shadowRoot??host,false);return out.slice(0,10);`,
       ),
+    /** Leaves the page open. */
+    detach: () => page.socket.close(),
     async close() {
       const { webSocketDebuggerUrl } = await read<{ webSocketDebuggerUrl: string }>('/version');
       page.socket.close();

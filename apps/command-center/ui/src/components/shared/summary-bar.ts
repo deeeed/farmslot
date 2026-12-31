@@ -6,6 +6,7 @@ import type { GitHubRateLimitPayload } from '@farmslot/protocol';
 import './copy-view-link.js';
 
 import type { ConnectionState } from '../../gateway-client.js';
+import { gatewayProfiles } from '../../gateway-profiles.js';
 import { colors, fonts, layout, spacing } from '../../styles/theme-tokens.js';
 import { closesAnotherLayer } from '../../utils/closing-layer.js';
 
@@ -34,6 +35,8 @@ export class FleetSummaryBar extends LitElement {
   @property() authMode: 'token' | 'password' | 'none' = 'none';
   @state() private detailsOpen = false;
   @state() private gatewaysError = '';
+  /** The name the current gateway was saved under; empty where the page cannot choose one. */
+  @state() private gatewayName = '';
 
   /** The switcher is fetched with the first opening of the popover, not on cold start. */
   private toggleDetails() {
@@ -43,6 +46,20 @@ export class FleetSummaryBar extends LitElement {
     import('./gateway-switcher.js').catch((error: unknown) => {
       this.gatewaysError = `Saved gateways did not load: ${error instanceof Error ? error.message : String(error)}`;
     });
+  }
+
+  private async loadGatewayName(): Promise<void> {
+    try {
+      const saved = await gatewayProfiles()?.list();
+      this.gatewayName = saved?.profiles.find(({ id }) => id === saved.activeProfileId)?.name ?? '';
+    } catch {
+      // The pill still names the gateway by its address, and the switcher shows the error.
+      this.gatewayName = '';
+    }
+  }
+
+  protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has('gatewayUrl')) void this.loadGatewayName();
   }
 
   private readonly onDocumentPointerDown = (event: PointerEvent) => {
@@ -171,7 +188,7 @@ export class FleetSummaryBar extends LitElement {
       align-items: center;
       gap: 6px;
       background: transparent;
-      border: 1px solid transparent;
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
       border-radius: 999px;
       color: ${unsafeCSS(colors.textSecondary)};
       cursor: pointer;
@@ -184,8 +201,10 @@ export class FleetSummaryBar extends LitElement {
     }
     .conn-button:hover {
       background: ${unsafeCSS(colors.bgCard)};
-      border-color: ${unsafeCSS(colors.bgCardHover)};
       color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .conn-button:focus-visible {
+      outline: 1.5px solid ${unsafeCSS(colors.accent)};
     }
     .conn-meta {
       color: ${unsafeCSS(colors.textMuted)};
@@ -266,9 +285,11 @@ export class FleetSummaryBar extends LitElement {
       .pill-glyph {
         display: inline;
       }
-      .pill-word,
-      .conn-meta {
+      .pill-word {
         display: none;
+      }
+      .conn-meta {
+        max-width: 96px;
       }
       .conn {
         position: static;
@@ -340,11 +361,15 @@ export class FleetSummaryBar extends LitElement {
           class="conn-button"
           data-testid="connection-host-pill"
           aria-expanded=${this.detailsOpen ? 'true' : 'false'}
+          aria-haspopup="dialog"
           title=${`Gateway ${this.connStateLabel()} · ${this.gatewayUrl || 'no URL'}`}
           @click=${() => this.toggleDetails()}
         >
           <span class="conn-dot ${this.connStateLabel()}"></span>
-          <span class="conn-meta">${gatewayHostLabel(this.gatewayUrl)}</span>
+          <span class="conn-meta" data-testid="gateway-pill-name"
+            >${this.gatewayName || gatewayHostLabel(this.gatewayUrl)}</span
+          >
+          <span aria-hidden="true">▾</span>
         </button>
         <copy-view-link compact></copy-view-link>
         ${this.detailsOpen ? this.renderDetails(quota) : nothing}
@@ -379,6 +404,11 @@ export class FleetSummaryBar extends LitElement {
   private renderDetails(quota: GitHubQuotaView | null) {
     const auth = this.authMode === 'none' ? 'no auth' : this.authMode;
     return html`<div class="details" role="dialog" data-testid="connection-details-popover">
+      ${this.gatewaysError
+        ? html`<div role="alert">${this.gatewaysError}</div>`
+        : html`<gateway-switcher
+            @gateways-changed=${() => void this.loadGatewayName()}
+          ></gateway-switcher>`}
       <div><span class="k">Status</span>${this.connStateLabel()}</div>
       <div><span class="k">URL</span><code>${this.gatewayUrl || 'not set'}</code></div>
       <div><span class="k">Auth</span>${auth}</div>
@@ -390,9 +420,6 @@ export class FleetSummaryBar extends LitElement {
             >`
           : 'no quota observed yet'}
       </div>
-      ${this.gatewaysError
-        ? html`<div role="alert">${this.gatewaysError}</div>`
-        : html`<gateway-switcher></gateway-switcher>`}
       <button
         type="button"
         class="details-action"
