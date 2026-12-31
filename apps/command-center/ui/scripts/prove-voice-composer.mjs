@@ -1,5 +1,5 @@
 // Voice in the chat composer: one microphone button, a shortcut that works while typing, and the
-// microphone chosen in Settings, which can be tested there. End to end: a private gateway with a speech service, the built UI
+// microphone chosen in Settings, which can be tested there, and the waveform of a recording. End to end: a private gateway with a speech service, the built UI
 // and a headless Chrome this script starts, with Chrome's fake microphones and real key presses.
 // Run: node scripts/build-ui-atomic.mjs, then
 //   node --import tsx apps/command-center/ui/scripts/prove-voice-composer.mjs
@@ -20,6 +20,7 @@ const { env, log, resize, runProof, stopGateway, ui, until } =
   await import('../../scripts/lib/sessions-proof-stack.mjs');
 const { fakeMicrophone, released, WATCH_OPEN } =
   await import('../../scripts/lib/voice-proof-microphone.mjs');
+const { staleBuild, waveform } = await import('../../scripts/lib/voice-proof-waveform.mjs');
 const { CdpSession } = await import('../../../../packages/recipe-runner/src/runtime/cdp.ts');
 
 const SPOKEN = 'The gateway wrote this.';
@@ -408,7 +409,7 @@ async function prove({ create, page, drive }) {
       browserContextId: targetInfo.browserContextId,
     });
   const chat = `#native?sessionId=${session.id}&executionNodeId=${session.executionNodeId}`;
-  const context = { page, drive, grant, chat };
+  const context = { page, drive, grant, chat, hear, spoken: SPOKEN };
   const results = {};
   try {
     await page.session.call('Page.enable');
@@ -416,7 +417,8 @@ async function prove({ create, page, drive }) {
     await resize(page, 1440, 900, false);
     await go(context, chat);
     const settings = [microphones, microphoneTest, rebind];
-    for (const step of [composer, shortcut, ...settings, silentClip, unavailable, interrupted]) {
+    const recordings = [waveform, silentClip, unavailable, staleBuild, interrupted];
+    for (const step of [composer, shortcut, ...settings, ...recordings]) {
       results[step.name] = await step(context);
       log(step.name, JSON.stringify(results[step.name]));
     }

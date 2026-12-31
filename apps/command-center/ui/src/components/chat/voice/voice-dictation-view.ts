@@ -5,6 +5,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import './local-voice-model.js';
 
 import { shortcutHint } from '../../../utils/keyboard-shortcuts-live.js';
+import type { ChunkFailure } from '../../../utils/stale-chunk-reload.js';
 import { navigateHash } from '../../../utils/url-state.js';
 import { renderMicrophoneGlyph, renderStopGlyph } from '../../shared/voice-icons.js';
 import type {
@@ -22,6 +23,20 @@ export function formatVoiceElapsed(elapsedMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+/** A missing file of a replaced build reloads the page, which would lose the recording. */
+const keepPage = (failure: ChunkFailure): void => {
+  failure.held = true;
+};
+
+async function loadVoiceWaveform(): Promise<void> {
+  try {
+    await import('./voice-waveform.js');
+  } catch (cause) {
+    // Offline, or replaced by a newer build: the recording works the same without it.
+    console.warn('This recording shows no waveform:', cause);
+  }
 }
 
 /**
@@ -43,10 +58,14 @@ export class VoiceDictationTimerElement extends LitElement {
     super.connectedCallback();
     this.syncElapsed();
     this.timer = setInterval(() => this.syncElapsed(), 250);
+    // This element is there as long as a recording runs.
+    window.addEventListener('vite:preloadError', keepPage);
+    void loadVoiceWaveform();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener('vite:preloadError', keepPage);
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
@@ -137,6 +156,7 @@ export function renderVoiceDictationBar(params: {
         .startedAtMs=${controller.startedAtMs}
         .maxDurationSec=${controller.maxDurationSec}
       ></voice-dictation-timer>
+      <voice-waveform .stream=${controller.stream}></voice-waveform>
       <div class="voice-bar-actions">
         <button
           type="button"

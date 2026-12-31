@@ -1,0 +1,1 @@
+- While you record a voice message, the bar draws what the microphone hears as a moving waveform. After 2.5 seconds of silence it says "No sound heard", so a muted or virtual microphone shows at once.

@@ -153,6 +153,11 @@ export class VoiceDictationController<
     );
   }
 
+  /** What the microphone hears while it records. */
+  get stream(): MediaStreamLike | null {
+    return this.recording?.stream ?? null;
+  }
+
   /** On device was chosen, here or in another tab, after this dictation began with the gateway. */
   private gatewayUnwanted(): boolean {
     return this.active && this.engine === 'gateway' && readVoiceEngineChoice() === 'local';

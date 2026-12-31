@@ -1,0 +1,1 @@
+- The voice composer proof checks the recording waveform, its silence notice and the release of the microphone.
