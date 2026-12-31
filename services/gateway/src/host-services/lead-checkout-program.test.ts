@@ -123,6 +123,108 @@ test('an ignored file that a commit still tracks is named, not overwritten', (t)
   assert.deepEqual(read().hidden, ['app.txt']);
 });
 
+test('an ignored file standing where a tracked directory goes is named, not deleted', (t) => {
+  const { repo, git, write, read, call, settleInput } = checkout(t);
+  write('secrets/example.json', '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'secrets');
+  rmSync(path.join(repo, 'secrets'), { recursive: true });
+  write('.git/info/exclude', 'secrets\n');
+  write('secrets', 'TOKEN=not-for-anyone\n');
+  const seen = read();
+  const refused = call('settle', settleInput(seen));
+  assert.equal(readFileSync(path.join(repo, 'secrets'), 'utf8'), 'TOKEN=not-for-anyone\n');
+  assert.deepEqual(seen.hidden, ['secrets']);
+  assert(!refused.ok);
+  assert.match(refused.error, /: secrets$/);
+});
+
+test('an ignored file in the way is found when only the letter case differs', (t) => {
+  const { repo, git, write, read } = checkout(t);
+  if (git('config', '--type=bool', '--default=false', 'core.ignoreCase') !== 'true') {
+    return t.skip('this disk tells letter case apart');
+  }
+  // Git itself folds the case of ASCII letters only.
+  for (const folder of ['secrets', 'donn\u00e9es']) write(`${folder}/example.json`, '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'folders');
+  for (const folder of ['secrets', 'donn\u00e9es']) {
+    rmSync(path.join(repo, folder), { recursive: true });
+    write(folder.toUpperCase(), 'TOKEN=not-for-anyone\n');
+  }
+  write('.git/info/exclude', 'SECRETS\nDONN\u00c9ES\n');
+  assert.deepEqual(read().hidden, ['DONN\u00c9ES', 'SECRETS']);
+});
+
+test('pathspec settings in the environment do not hide an ignored file', (t) => {
+  const { env, git, write, read } = checkout(t);
+  write('.gitignore', 'node_modules/\n.env.local\n');
+  write('.env.local', 'TOKEN=not-for-anyone\n');
+  git('rm', '-q', '--cached', 'app.txt');
+  write('.git/info/exclude', 'app.txt\n');
+  for (const name of ['GIT_LITERAL_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    Object.assign(env, { [name]: '1' });
+    assert.deepEqual(read().hidden, ['.env.local', 'app.txt'], name);
+    Reflect.deleteProperty(env, name);
+  }
+});
+
+test('an ignored file is not in the way of a directory that a sparse checkout leaves out', (t) => {
+  const { repo, git, write, read, must, settleInput } = checkout(t);
+  write('app/main.txt', 'main\n');
+  git('add', '.');
+  git('commit', '-qm', 'app');
+  git('checkout', '-q', '-b', 'feat');
+  git('checkout', '-q', 'main');
+  write('secrets/example.json', '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'secrets');
+  git('checkout', '-q', 'feat');
+  git('sparse-checkout', 'set', 'app');
+  write('.git/info/exclude', 'secrets\n');
+  write('secrets', 'TOKEN=not-for-anyone\n');
+  const seen = read('main');
+  assert.deepEqual(seen.hidden, []);
+  must('settle', settleInput(seen, {}));
+  assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'main'));
+  assert.equal(readFileSync(path.join(repo, 'secrets'), 'utf8'), 'TOKEN=not-for-anyone\n');
+});
+
+test('more directories that lose their ignore rule take no more Git commands', (t) => {
+  const { repo, env, write, read } = checkout(t);
+  const trace = path.join(path.dirname(repo), 'trace');
+  write('.gitignore', 'node_modules/\nout-*/\n');
+  const commandsFor = (count: number) => {
+    const reports: string[] = [];
+    for (let n = 1; n <= count; n++) {
+      write(`out-${n}/node_modules/x.js`, 'installed\n');
+      write(`out-${n}/report.txt`, 'report\n');
+      reports.push(`out-${n}/report.txt`);
+    }
+    writeFileSync(trace, '');
+    Object.assign(env, { GIT_TRACE: trace });
+    assert.deepEqual(read().hidden, reports);
+    return readFileSync(trace, 'utf8').match(/trace: built-in: git /g)?.length;
+  };
+  const one = commandsFor(1);
+  assert.equal(commandsFor(8), one);
+});
+
+test('an edit in the second the index was written is seen, however late the read', (t) => {
+  const { repo, git, write, read } = checkout(t);
+  // Leaves Git the time and the size of a file to go by, as when an inode number is reused.
+  git('config', 'core.checkStat', 'minimal');
+  git('config', 'core.trustctime', 'false');
+  const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+  const age = (file: string) => utimesSync(path.join(repo, file), second, second);
+  age('app.txt');
+  git('update-index', '--refresh');
+  write('app.txt', 'HELLO\n');
+  age('app.txt');
+  age('.git/index');
+  assert.equal(git('show', `${read().workTree}:app.txt`), 'HELLO');
+});
+
 test('a file written after the read stops the cleanup before it deletes anything', (t) => {
   const { write, read, call, settleInput, has } = checkout(t);
   write('loose.txt', 'seen\n');

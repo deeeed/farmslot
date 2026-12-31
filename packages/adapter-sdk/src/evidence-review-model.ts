@@ -102,6 +102,7 @@ import {
   videoStepsReader,
 } from './run-evidence-video-steps.js';
 import type { RunEvidenceCue } from './run-evidence-view.js';
+import { type ScreenshotCaption, screenshotCaptionReader } from './screenshot-captions.js';
 
 export type EvidenceReviewContext = 'gate' | 'pr-preview' | 'run-detail' | 'artifact';
 export type EvidenceReviewTiming = 'measured' | 'untimed' | 'outside-recording';
@@ -408,6 +409,8 @@ export interface EvidenceReviewModel {
   selectReport(): EvidenceReviewSelection | null;
   clearSelection(): void;
   artifactPath(path: string): string;
+  /** A screenshot's recorded title and status, else what its generated filename says. */
+  screenshotCaption(artifactPath: string): ScreenshotCaption | null;
   cueClip(index: number): EvidenceReviewPlaybackEffect;
   seekClip(timeMs: number): EvidenceReviewPlaybackEffect;
   playbackAt(
@@ -1611,6 +1614,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     artifactPath(path) {
       return `${input.artifactPrefix ?? ''}${path}`;
     },
+    screenshotCaption: screenshotCaptionReader(input.package, input.artifactPrefix),
     selectClaim(id, artifactPath) {
       const claim = byClaim.get(id);
       if (

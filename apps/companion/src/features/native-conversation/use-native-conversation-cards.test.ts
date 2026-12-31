@@ -117,6 +117,23 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
   return {
     gateway,
     show,
+    receipt: () => hook.cardReceipts[`${scope}:${k(10)}`],
+    /** The host reports these commands undelivered, and these as sent. */
+    report: (undelivered: string[], sent: string[] = []) =>
+      act(async () => {
+        input.streaming.latestEventsRef.current = sent.map((commandId) => ({
+          sessionId,
+          generation: 'g',
+          sequence: 20,
+          at: '2026-12-01T00:00:00Z',
+          type: 'command.submitted',
+          commandId,
+        }));
+        input.reopenCardsRef.current(
+          undelivered.map((commandId) => ({ commandId, generation: 'g', sessionId, text: '' })),
+        );
+        await settle();
+      }),
     state: () =>
       getEffectiveConversationArtifacts(entries, {
         sessionScope: scope,
@@ -184,6 +201,37 @@ test('Dismiss and Send reach the gateway; a queued reply stays here until anothe
     };
     await open.announce();
     assert.equal(open.state(), 'handled');
+  } finally {
+    await open.close();
+  }
+});
+
+test('a card answered again waits for its own reply, not the older receipt', async () => {
+  const older = { phase: 'submitted', summary: 'older' } as const;
+  const open = await openConversation({ [k(10)]: older });
+  const send = async (commandId: string) => {
+    open.answer({ status: 'queued', commandId });
+    let outcome: NativeCardSendOutcome | undefined;
+    await open.act(async (cards) => {
+      outcome = await cards.submitCard(`${scope}:${k(10)}`, 'reply', 'newer');
+    });
+    assert.equal(outcome?.status, 'queued');
+    assert.equal(open.receipt()?.phase, 'queued', 'locked while it waits');
+    // In an object: returned bare, the promise would be awaited here.
+    return { delivered: outcome?.status === 'queued' ? outcome.delivered : undefined };
+  };
+  try {
+    const dropped = await send('c1');
+    await open.announce();
+    assert.equal(open.receipt()?.phase, 'queued', 'reading the older receipt again');
+    await open.report(['c1']);
+    assert.equal(await dropped.delivered, false);
+    assert.deepEqual(open.receipt(), older);
+
+    const sent = await send('c2');
+    await open.report([], ['c2']);
+    assert.equal(await sent.delivered, true);
+    assert.deepEqual(open.receipt(), { phase: 'submitted', summary: 'newer' });
   } finally {
     await open.close();
   }

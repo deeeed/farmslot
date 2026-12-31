@@ -330,6 +330,53 @@ The one-time migration sweep MUST use merged pack declarations, inspect each
 slot's Git status before and after, and delete only untracked `retired` paths.
 It MUST report preserved tracked/undeclared work and failures per slot.
 
+## Import, update and export
+
+`project import` and `project update` show a plan, ask, then apply that same plan. `--yes` accepts it.
+
+```bash
+farmslot project import git@github.com:you/my-pack.git --ref v1.2
+farmslot project status my-app-farm --check
+farmslot project update my-app-farm
+farmslot project export my-app-farm --out my-app.tar.gz
+```
+
+A plan lists the exact commits, every hook and setup script with its content, and each file that will change. A link that leaves the projects being installed is refused, and so is a product `repo_url` with credentials. It runs no pack code. Apply installs those commits even if the branch has moved since. If a local file changed in between, apply refuses with `PLAN_STALE`.
+
+| Source    | Accepted form                                                                           |
+| --------- | --------------------------------------------------------------------------------------- |
+| Git       | `https://` or `git@` URL with no username, password or token. `owner/repo` means GitHub |
+| Archive   | `.zip` or `.tar.gz`, up to 10 MiB packed and 50 MiB unpacked                            |
+| Directory | A local path                                                                            |
+
+`--ref` follows a branch, tag or full commit id, and later updates follow it too. `project update --ref HEAD` returns to the default branch. `--claim <project>` lets a pack own a directory that was placed by hand.
+
+### What is recorded
+
+`state.json` keeps an `origin` for each pack: source URL, ref, installed commit, and the path and commit of each submodule. An archive records its SHA-256. An install made before this field existed gets its commit from the pack clone, but only while the clone still matches the recorded content hash.
+
+`project status` counts local edits. `--check` asks the remotes with `git ls-remote` and stores the answer in `$FARMSLOT_HOME/state/pack-update-checks.json`. `farmslot doctor` prints the stored answer and makes no network call. A failed check keeps the last answer and its age.
+
+### What an update keeps
+
+Each file is compared three ways: the content the last sync installed, your copy, and the new pack content.
+
+| Your copy | Pack               | Result                                                                |
+| --------- | ------------------ | --------------------------------------------------------------------- |
+| Unchanged | Changed            | Takes the pack's version                                              |
+| Changed   | Unchanged          | Stays, counted as a local edit                                        |
+| Changed   | Changed or deleted | Conflict: refused, or backed up and replaced with `--overwrite-local` |
+
+- `project.json` is compared by top-level key. `defaults`, `auto_recovery` and `backlog` are compared by the key inside them, so a setting saved in Command Center survives a sync that changes the rest of the file.
+- Without a known base, every difference is a conflict except those settings, which stay. A missing `project.json` is always a conflict. A missing project directory is built again.
+- An update never writes the pool. New slots need `project add`.
+- An update refuses with `PROJECT_BUSY` while the pack has active runs.
+- `farmslot update` uses the same comparison. It holds a conflicting or busy pack, continues with the others and exits 1.
+
+### Export
+
+The archive holds the pack content of one project; `--whole-pack` takes every project and the pack hooks. It leaves out `tasks/`, `runs/`, `requires.files` targets, ignored files and everything in the pool. `learnings/` needs `--include-learnings`. The export stops on a known secret format and names the file. It cannot recognise an internal hostname or a plain password, so read the printed file list before sharing. Two exports of the same content have the same SHA-256.
+
 ## What `project add` does
 
 1. Resolve the source (local dir, or git URL cloned under `<workspace>/packs/`).
@@ -355,16 +402,17 @@ prepare still owns the branch lifecycle.
 
 Ownership rules:
 
-- **Packs own their project dirs.** An add/repair/update re-copies
-  `projects/<name>/` from the pack, overwriting local edits there. Persist
-  customizations in the pack source, not the registered copy. The farm-owned
-  `tasks/` and `learnings/` stay in place. Every other local file the copy
+- **Packs own their project dirs.** A sync re-copies `projects/<name>/` from the
+  pack and keeps local edits as described in
+  [What an update keeps](#what-an-update-keeps). `project add` lets the pack win a
+  conflict outside the operator settings. Persist customizations in the pack source.
+  The farm-owned `tasks/` and `learnings/` stay in place. Every local file the copy
   replaces or removes is first saved under
   `farmslot/.pack-sync-backups/<name>/<stamp>/`. Backlog, auto-recovery and
   visual-claim-review policy for a pack-copied project lives in
   `$FARMSLOT_HOME/sources/runtime-settings/<name>.json`, not its `project.json`.
-  The installed `project.json` `defaults` (per-flow worker runner/model) is the
-  exception: each flow it names keeps its entry, and flows only the pack names
+  The installed `project.json` `defaults`, `auto_recovery` and `backlog` are the
+  exception: each key you set keeps its value, and keys only the pack names
   are added. (Pool files are the opposite: user edits are always preserved.)
 - **Nothing is deleted on removal.** Slots/projects removed from a pack stay in
   the pool and `projects/` until removed manually — repair only adds or

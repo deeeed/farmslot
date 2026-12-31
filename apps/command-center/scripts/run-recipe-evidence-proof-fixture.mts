@@ -86,11 +86,20 @@ function writeAttempt(directory: string, name: string, color: Color, status: 'pa
     version: 1,
     runStatus: status,
     artifacts: [
-      ...shots.map(({ step, file }) => ({
+      ...shots.map(({ step, file }, traceIndex) => ({
         path: file,
         type: 'screenshot',
         label: step,
         nodeId: step,
+        hud: {
+          traceIndex,
+          stepIndex: traceIndex + 1,
+          stepTotal: shots.length,
+          nodeId: step,
+          intent: `${step} in ${name}`,
+          ok: true,
+          durationMs: 500,
+        },
       })),
       { path: 'recipe.json', type: 'recipe' },
       { path: includedFile, type: 'recipe', label: 'Sign in' },

@@ -8,7 +8,7 @@ import type { LightboxItem, LightboxPair } from './media-lightbox-types.js';
 
 type LightboxArtifact = Pick<
   ArtifactRef,
-  'path' | 'purpose' | 'sha256' | 'timelinePath' | 'timelineUnavailableReason'
+  'path' | 'purpose' | 'availability' | 'sha256' | 'timelinePath' | 'timelineUnavailableReason'
 >;
 
 export function artifactLightboxItem<T extends LightboxArtifact>(
@@ -21,6 +21,7 @@ export function artifactLightboxItem<T extends LightboxArtifact>(
     url: artifactUrl(artifact),
     path: artifact.path,
     purpose: artifact.purpose,
+    ...(artifact.availability && artifact.availability !== 'available' ? { missing: true } : {}),
     ...(artifact.timelinePath || isHtmlArtifactPath(artifact.path)
       ? {
           resolveArtifactUrl: (path: string) =>

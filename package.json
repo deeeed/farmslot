@@ -81,6 +81,7 @@
     "check:node-support": "tsx scripts/check-node-support-bundles.ts",
     "test:onboarding": "bash scripts/quality/test-onboarding.sh",
     "cc:build:pages": "node scripts/build-hosted-command-center.mjs",
+    "e2e:project-import": "tsx scripts/e2e-project-import.mts",
     "e2e:scripted-runner": "tsx scripts/e2e-scripted-runner-dispatch.mts",
     "e2e:recipe-protocol": "tsx scripts/e2e-recipe-protocol-self-validation.mts",
     "e2e:subtask-mark": "tsx scripts/e2e-subtask-mark.mts",

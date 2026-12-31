@@ -1,0 +1,1 @@
+- Screenshot entries in `artifact-manifest.json` accept a `hud` block with the step, intent, outcome, duration and criteria they show; `readScreenshotHud` reads it.

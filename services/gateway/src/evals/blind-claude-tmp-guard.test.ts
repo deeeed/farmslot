@@ -114,7 +114,7 @@ const REF_DENIED = {
   hookSpecificOutput: {
     ...DENIED.hookSpecificOutput,
     permissionDecisionReason:
-      'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout',
+      'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A',
   },
 };
 
@@ -157,6 +157,9 @@ test('the blind Claude guard refuses a sibling reference to a worker and a revie
         ['Bash', { command: '/opt/homebrew/bin/mm-harness config get references.mobile' }],
         ['Bash', { command: "rg -F '../' docs" }],
         ['Read', { file_path: `${cwd}/docs/own-ref/a.md` }],
+        // A declared recipe library, pinned with the task or beside the checkout.
+        ['Read', { file_path: `${path.dirname(cwd)}/pins/1/recipe-assets/review/antipatterns.md` }],
+        ['Bash', { command: 'cat ../recipe-assets/review/antipatterns.md' }],
         ['Read', { file_path: `${temporary}/x-ref/a` }],
         ['Glob', { pattern: '**/*-ref/*.md' }],
         ['Grep', { pattern: ref }],

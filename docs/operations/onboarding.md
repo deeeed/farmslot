@@ -168,15 +168,13 @@ farmslot update
   machine pool file — new defaults are added, user edits preserved, applied
   steps recorded in `state.json`
 - re-runs the `sync` hook of any registered pack whose content hash changed
-- re-copies the project dirs of any registered pack whose content hash changed.
-  `tasks/` and `learnings/` stay in place, and so do untracked files the pack's
-  git ignores, such as filled fixture secrets. Any other file the copy would replace or remove (except under `.git` and
-  `node_modules`, which are removed)
-  is first saved under `farmslot/.pack-sync-backups/<project>/<stamp>/`, and the
-  count is printed. Backlog and auto-recovery edits made through the gateway live
-  in `$FARMSLOT_HOME/sources/runtime-settings/<project>.json`, so a re-copy keeps
-  them. The installed `project.json` keeps its per-flow `defaults` (worker
-  runner/model); flows only the pack names are added.
+- updates the project dirs of any registered pack whose content hash changed.
+  Your edits stay when the pack did not change the same file, and so do
+  `tasks/`, `learnings/` and files the pack's git ignores. Settings under
+  `defaults`, `auto_recovery` and `backlog` in the installed `project.json` stay too
+- holds a pack that has a conflicting local edit or an active run, continues with
+  the rest and exits 1. Review it with `farmslot project update <project>`; see
+  [What an update keeps](../reference/project-packs.md#what-an-update-keeps)
 - ends with doctor
 
 Note: the update engine itself runs from the pre-update code — when an update

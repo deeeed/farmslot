@@ -19,18 +19,19 @@ import {
 } from '@farmslot/protocol';
 
 import { VoiceTextInput } from '../../../components/VoiceTextInput';
+import {
+  draftWithoutSent,
+  hasUnsentPins,
+  type PendingVisualSelection,
+  type TrackedVisualAnnotation,
+  useCardDraft,
+  visualDraft,
+} from '../card-drafts';
 
 import { visualCardStyles as styles } from './NativeVisualCard.styles';
 
-export interface PendingVisualSelection {
-  selector: string;
-  tagName: string;
-  textSnippet: string;
-}
-
-interface TrackedVisualAnnotation extends VisualCardAnnotation {
-  localId: number;
-}
+/** A queued reply is not sent yet: `delivered` tells later whether it was. */
+export type VisualSendOutcome = boolean | { delivered?: Promise<boolean> };
 
 export interface NativeVisualCardProps {
   card: InteractiveVisualCard;
@@ -39,7 +40,10 @@ export interface NativeVisualCardProps {
   submitting?: boolean;
   error?: string;
   receipt?: InteractiveCardReceipt;
-  onSendAnnotations?: (replyText: string, summary: string) => Promise<boolean> | boolean;
+  onSendAnnotations?: (
+    replyText: string,
+    summary: string,
+  ) => Promise<VisualSendOutcome> | VisualSendOutcome;
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
 }
@@ -77,18 +81,10 @@ export function NativeVisualCard({
   const [frameHeight, setFrameHeight] = useState(() =>
     clampVisualCardHeight(card.height ?? VISUAL_CARD_DEFAULT_HEIGHT),
   );
-  const [annotateMode, setAnnotateMode] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [pendingSelection, setPendingSelection] = useState<PendingVisualSelection | null>(null);
-  const [pendingNote, setPendingNote] = useState('');
-  const [annotations, setAnnotations] = useState<TrackedVisualAnnotation[]>([]);
-  const nextAnnotationIdRef = useRef(1);
-  const annotationsRef = useRef<TrackedVisualAnnotation[]>([]);
-  annotationsRef.current = annotations;
-  const pendingSelectionRef = useRef<PendingVisualSelection | null>(null);
-  pendingSelectionRef.current = pendingSelection;
-  const annotateModeRef = useRef(false);
-  annotateModeRef.current = annotateMode;
+  const { draft, readDraft, updateDraft } = useCardDraft(cardIdentity);
+  const { annotateMode, pendingSelection, pendingNote, annotations, lastAnnotationId } =
+    visualDraft(draft);
 
   const inlineWebViewRef = useRef<WebView<object>>(null);
   const modalWebViewRef = useRef<WebView<object>>(null);
@@ -97,11 +93,7 @@ export function NativeVisualCard({
     if (seededIdentityRef.current === cardIdentity) return;
     seededIdentityRef.current = cardIdentity;
     setFrameHeight(clampVisualCardHeight(card.height ?? VISUAL_CARD_DEFAULT_HEIGHT));
-    setAnnotateMode(false);
     setExpanded(false);
-    setPendingSelection(null);
-    setPendingNote('');
-    setAnnotations([]);
   }, [cardIdentity, card.height]);
 
   const srcDoc = useMemo(
@@ -139,16 +131,20 @@ export function NativeVisualCard({
     modalWebViewRef.current?.injectJavaScript(script);
   };
 
+  // The draft also changes from outside this card: a send started before its cell was recycled ends.
+  useEffect(() => {
+    syncWebViews(annotateMode, annotations, pendingSelection);
+  }, [annotateMode, annotations, pendingSelection]);
+
   const handleToggleAnnotate = () => {
     if (!card.annotatable) return;
     const next = !annotateMode;
-    setAnnotateMode(next);
     const nextPending = next ? pendingSelection : null;
-    if (!next) {
-      setPendingSelection(null);
-      setPendingNote('');
-    }
-    syncWebViews(next, annotations, nextPending);
+    updateDraft({
+      annotateMode: next,
+      pendingSelection: nextPending,
+      pendingNote: next ? pendingNote : '',
+    });
   };
 
   const handleWebViewMessage = (event: WebViewMessageEvent, fromInline: boolean) => {
@@ -167,16 +163,14 @@ export function NativeVisualCard({
         tagName: msg.tagName,
         textSnippet: msg.textSnippet,
       };
-      setPendingSelection(nextPending);
-      setPendingNote('');
+      updateDraft({ pendingSelection: nextPending, pendingNote: '' });
     }
   };
 
   const handlePinNote = () => {
     const note = pendingNote.trim();
     if (!pendingSelection || !note) return;
-    const localId = nextAnnotationIdRef.current;
-    nextAnnotationIdRef.current += 1;
+    const localId = lastAnnotationId + 1;
     const nextList: TrackedVisualAnnotation[] = [
       ...annotations,
       {
@@ -187,23 +181,21 @@ export function NativeVisualCard({
         note,
       },
     ];
-    setAnnotations(nextList);
-    setPendingSelection(null);
-    setPendingNote('');
-    syncWebViews(annotateMode, nextList, null);
+    updateDraft({
+      annotations: nextList,
+      lastAnnotationId: localId,
+      pendingSelection: null,
+      pendingNote: '',
+    });
   };
 
   const handleRemoveAnnotation = (index: number) => {
     const nextList = annotations.filter((_, idx) => idx !== index);
-    setAnnotations(nextList);
-    syncWebViews(annotateMode, nextList, pendingSelection);
+    updateDraft({ annotations: nextList });
   };
 
   const handleClearAnnotations = () => {
-    setAnnotations([]);
-    setPendingSelection(null);
-    setPendingNote('');
-    syncWebViews(annotateMode, [], null);
+    updateDraft({ annotations: [], pendingSelection: null, pendingNote: '' });
   };
 
   const handleSendFeedback = async () => {
@@ -215,18 +207,13 @@ export function NativeVisualCard({
       annotations: snapshot,
     });
     const summary = summarizeVisualAnnotations(snapshot);
-    const ok = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
-    if (ok !== false) {
-      const remaining = annotationsRef.current.filter((entry) => !sentIds.has(entry.localId));
-      setAnnotations(remaining);
-      const hasUnsentWork = remaining.length > 0 || pendingSelectionRef.current !== null;
-      const nextAnnotate = hasUnsentWork ? annotateModeRef.current : false;
-      if (!hasUnsentWork) {
-        setAnnotateMode(false);
-        setExpanded(false);
-      }
-      syncWebViews(nextAnnotate, remaining, pendingSelectionRef.current);
-    }
+    const sent = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
+    if (sent === false) return;
+    if (seededIdentityRef.current === cardIdentity && !hasUnsentPins(readDraft(), sentIds))
+      setExpanded(false);
+    // Pins of a queued reply stay until it is delivered: it can still be cancelled or dropped.
+    if (sent === true || (await sent.delivered))
+      updateDraft((latest) => draftWithoutSent(latest, sentIds));
   };
 
   const renderAnnotationControls = (scope: 'inline' | 'modal') => {
@@ -253,7 +240,7 @@ export function NativeVisualCard({
               placeholder="Describe what to change or clarify…"
               style={styles.input}
               value={pendingNote}
-              onChangeText={setPendingNote}
+              onChangeText={(value) => updateDraft({ pendingNote: value })}
             />
             <View style={styles.actionsRow}>
               <Pressable
@@ -270,9 +257,7 @@ export function NativeVisualCard({
                 accessibilityRole="button"
                 style={styles.ghostButton}
                 onPress={() => {
-                  setPendingSelection(null);
-                  setPendingNote('');
-                  syncWebViews(annotateMode, annotations, null);
+                  updateDraft({ pendingSelection: null, pendingNote: '' });
                 }}
               >
                 <Text style={styles.ghostButtonText}>Cancel</Text>

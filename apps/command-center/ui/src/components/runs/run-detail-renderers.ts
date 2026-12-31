@@ -69,6 +69,7 @@ import type { EvidenceReviewerView } from '../shared/evidence-reviewer-url-state
 import { getFileTransfersForRun } from '../shared/file-transfer-progress-store.js';
 import type { LightboxItem, LightboxSelection } from '../shared/media-lightbox-types.js';
 import { RUN_MIRROR_REFRESH_TITLE } from '../shared/run-mirror-refresh.js';
+import type { CaptionSource } from '../shared/screenshot-caption.js';
 
 import { isRecoverableBlockedWorkerRun } from './blocked-run-recovery-model.js';
 import { runSourceLinks, ticketUrlForRun } from './family-observability-link-model.js';
@@ -284,6 +285,7 @@ export interface RunEvidenceRenderContext {
   composedEvidence?: TemplateResult;
   taskProgress?: TaskProgressStructured | null;
   evidenceLightboxItems: LightboxItem[];
+  screenshotCaptions?: CaptionSource | null;
   evidenceLightboxOpen: boolean;
   evidenceLightboxIndex: number;
   /** Lightbox scope label; defaults to the run's output. */
@@ -489,6 +491,7 @@ export function renderEvidenceLightbox(ctx: RunEvidenceRenderContext) {
         ></evidence-reviewer>`
       : nothing}<media-lightbox
       .items=${ctx.evidenceLightboxItems}
+      .captions=${ctx.screenshotCaptions ?? null}
       .open=${ctx.evidenceLightboxOpen && !ctx.evidenceReviewer}
       .reviewable=${Boolean(ctx.reviewEvidence)}
       @lightbox-review=${() => ctx.reviewEvidence?.()}

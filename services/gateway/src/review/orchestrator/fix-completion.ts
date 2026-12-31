@@ -205,6 +205,15 @@ export async function completeReviewFix(
  * A re-review that found issues keeps them: they are the findings Continue Fixing
  * delivers (ADR-063 Amendment 4), and they already keep the gate from passing.
  */
+/** Why a partial fix ended blocked: the worker's reason, and the re-review's when it blocked too. */
+export const partialBlockReason = (
+  workerReason: string,
+  rereview: { incompleteReason?: string },
+): string =>
+  rereview.incompleteReason
+    ? `${workerReason}; re-review: ${rereview.incompleteReason}`
+    : workerReason;
+
 export function blockedReviewAttempt(attempt: ReviewAttempt, reason: string): ReviewAttempt {
   if (attempt.verdict === 'issues' && attempt.unresolvedCount > 0) return { ...attempt, reason };
   return { ...attempt, verdict: 'failed', reason };

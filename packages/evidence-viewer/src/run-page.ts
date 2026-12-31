@@ -3,11 +3,12 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type {
-  RunEvidenceCue,
-  RunEvidenceFile,
-  RunEvidenceView,
-  RunEvidenceViewRun,
+import {
+  type RunEvidenceCue,
+  type RunEvidenceFile,
+  type RunEvidenceView,
+  type RunEvidenceViewRun,
+  screenshotCaptionDetail,
 } from '@farmslot/adapter-sdk/evidence';
 import { isRecord } from '@farmslot/protocol';
 
@@ -71,9 +72,14 @@ function badge(label: string, tone: string): string {
 function fileItem(file: RunEvidenceFile, context: RunEvidencePageContext): string {
   const url = context.escape(context.fileUrl(file.path));
   const name = context.escape(file.name);
-  return file.mediaType === 'image'
-    ? `<a class="still" href="${url}" target="_blank" rel="noreferrer"><img src="${url}" alt="${name}" loading="lazy"></a>`
-    : `<a class="doc" href="${url}" target="_blank" rel="noreferrer">${name}</a>`;
+  if (file.mediaType !== 'image')
+    return `<a class="doc" href="${url}" target="_blank" rel="noreferrer">${name}</a>`;
+  const { caption } = file;
+  const image = `<a class="still" href="${url}" target="_blank" rel="noreferrer"><img src="${url}" alt="${caption ? context.escape(caption.title) : name}" loading="lazy"></a>`;
+  if (!caption) return image;
+  const verdict =
+    caption.ok === undefined ? '' : badge(caption.ok ? 'pass' : 'fail', caption.ok ? 'ok' : 'bad');
+  return `<figure class="shot">${image}<figcaption><span class="shot-title">${verdict}<strong>${context.escape(caption.title)}</strong></span><small>${context.escape(screenshotCaptionDetail(caption))}</small></figcaption></figure>`;
 }
 
 function playButton(cue: RunEvidenceCue | null, context: RunEvidencePageContext): string {
@@ -241,6 +247,9 @@ ol,ul{margin:0;padding:0;list-style:none}.criterion{padding:12px 0;border-top:1p
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.pair figure{margin:0}.pair figcaption{font-size:12px;color:var(--muted)}
 .files{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.still img{max-width:100%;max-height:220px;border:1px solid var(--line);border-radius:4px;display:block}
 .pair .still img{max-height:none;width:100%}.files .still img{width:160px;height:auto}
+/* The caption sits under the image, never over it: the image is the app's own screen. */
+.shot{margin:0;max-width:100%}.files .shot{width:200px}.files .shot .still img{width:100%;max-height:none}.shot figcaption{margin-top:4px;font-size:12px;overflow-wrap:anywhere}
+.shot-title{display:flex;gap:6px;align-items:baseline;color:var(--fg)}.shot-title strong{font-weight:600}.shot small{display:block;color:var(--muted)}
 .timeline li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}.timeline li:first-child{border-top:0}
 .timeline li.failed{background:color-mix(in srgb,var(--bad) 8%,transparent)}.timeline .index{color:var(--muted);font-variant-numeric:tabular-nums;min-width:2.5em;text-align:right}
 .timeline .intent{flex:1 1 320px}.timeline code{color:var(--muted);font-size:12px}

@@ -1,6 +1,7 @@
 // Seeds the private gateway of prove-visual-first-evidence.mjs before it boots: a bug-fix QA run
 // with over 140 documents that sort ahead of its captures, a failed attempt, an attempt with
-// Before/After stills and two recordings; and a run with documents only.
+// Before/After stills and two recordings; and a run with documents only. The good attempt has
+// screenshots with recorded step facts, one with only a generated name, and agent preview copies.
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -59,6 +60,7 @@ async function captureRun(ticketOrPr: string): Promise<string> {
     file: `screenshots/ac${ac}-${role}.png`,
     bytes: png(role === 'before' ? [150, 40, 40] : [30, 120, 60], ac / 3),
     capture: { ac: `AC-${ac}`, role, sourceCommit: role === 'before' ? BASE : HEAD },
+    intent: `Show criterion ${ac} ${role} the fix`,
   });
   const baseline = path.join(root, `${ticketOrPr}-baseline`);
   await writePackage(CRITERIA, baseline, 'before-fix', [shot('before', 1), shot('before', 2)]);
@@ -69,10 +71,15 @@ async function captureRun(ticketOrPr: string): Promise<string> {
     [{ file: 'screenshots/failed.png', bytes: png([120, 30, 30], 0.1) }],
     { status: 'fail' },
   );
-  const extra = Array.from({ length: 6 }, (_, index) => ({
-    file: `screenshots/screen-${index + 1}.png`,
-    bytes: png([20, 60 + 20 * index, 140], index / 6),
-  }));
+  const extra = Array.from(
+    { length: 6 },
+    (_, index): Shot => ({
+      file: `screenshots/${index === 5 ? '011-fail-show-the-swap-quote' : `screen-${index + 1}`}.png`,
+      bytes: png([20, 60 + 20 * index, 140], index / 6),
+      ...(index === 0 ? { intent: 'Wait for USDC token details' } : {}),
+      ...(index === 2 ? { intent: 'Enter a valid amount', attachedTo: 'AC-2' } : {}),
+    }),
+  );
   await writePackage(
     CRITERIA,
     path.join(artifacts, ATTEMPT),
@@ -80,6 +87,10 @@ async function captureRun(ticketOrPr: string): Promise<string> {
     [shot('after', 1), shot('after', 2), ...extra],
     { baseline },
   );
+  const previews = path.join(artifacts, ATTEMPT, 'screenshots/agent-previews');
+  await mkdir(previews);
+  for (const { file, bytes } of extra)
+    await writeFile(path.join(previews, `${path.basename(file, '.png')}.webp`), bytes);
   await mkdir(path.join(artifacts, 'recordings'), { recursive: true });
   for (const [name, pattern] of [
     ['flow.mp4', 'testsrc2'],

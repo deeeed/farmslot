@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
+import type { PackOrigin } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import {
@@ -31,6 +32,8 @@ export interface PackState {
   hash: string;
   projects: string[];
   slots: string[];
+  /** The installed version; absent on installs older than ADR-089. */
+  origin?: PackOrigin;
 }
 
 export interface WorkspaceState {

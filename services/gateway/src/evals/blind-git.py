@@ -440,7 +440,7 @@ const fileRefused = (file, cwd) => typeof file === 'string' && isHostTmp(toolPat
 # Bash is matched as text here too. CHECKOUT is the trial's own checkout, whose files stay readable.
 REF_GUARD = r'''
 const REF_REFUSAL =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
 const OWN = real(CHECKOUT);
 
 /** The `*-ref` directory a path goes through, unless it holds or is in the checkout or $TMPDIR. */

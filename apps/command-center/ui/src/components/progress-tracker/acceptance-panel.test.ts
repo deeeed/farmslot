@@ -13,11 +13,11 @@ import { acceptancePanelPresentation } from '@farmslot/review-dispatch';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
 import { acceptanceEvidenceSelection } from '../runs/run-detail-model.js';
+import { evidenceLabel } from '../shared/screenshot-caption.js';
 
 import {
   type AcceptanceEvidenceOpen,
   acceptancePanelInputs,
-  evidenceLabel,
   renderAcceptancePanel,
   type RunAcceptanceData,
   runAcceptanceEvidenceRows,
@@ -196,6 +196,7 @@ test('evidence shows its basename so a long path cannot break the row', () => {
     'after-order-sheet.png',
   );
   assert.equal(evidenceLabel('after.png'), 'after.png');
+  assert.equal(evidenceLabel('screens/005-pass-see-the-total.png'), 'See the total');
 });
 
 test('manifest-linked criteria render as evidence linked, labelled, and never as proven', () => {

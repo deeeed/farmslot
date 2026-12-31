@@ -1,5 +1,6 @@
 import {
   type MutableRefObject,
+  type RefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -78,12 +79,23 @@ function useSyncedCardReceipts(input: UseNativeConversationCardsInput) {
   return { synced, keep };
 }
 
-/** A receipt settled on any device wins over what this one still holds as open or queued. */
+/**
+ * A receipt settled on any device wins over what this one still holds as open or queued. A queued
+ * reply wins only over the receipt its card already had when it was answered again (`answeredOver`).
+ */
 function useSettledFirst(
   own: Record<string, InteractiveCardReceipt>,
   synced: Readonly<Record<string, InteractiveCardReceipt>>,
+  answeredOver: RefObject<Map<string, string>>,
 ): Record<string, InteractiveCardReceipt> {
-  return useMemo(() => (synced === NOTHING_SYNCED ? own : { ...own, ...synced }), [own, synced]);
+  return useMemo(() => {
+    if (synced === NOTHING_SYNCED) return own;
+    const shown = { ...own, ...synced };
+    for (const [key, over] of answeredOver.current)
+      if (own[key]?.phase === 'queued' && JSON.stringify(synced[key]) === over)
+        shown[key] = own[key];
+    return shown;
+  }, [own, synced, answeredOver]);
 }
 
 type KeepReceipt = ReturnType<typeof useSyncedCardReceipts>['keep'];
@@ -146,6 +158,14 @@ function useOwnCardReceipts(input: UseNativeConversationCardsInput, keep: KeepRe
     [],
   );
 
+  /** Who waits to hear whether a queued command was delivered, by command ID. */
+  const waiting = useRef(new Map<string, (delivered: boolean) => void>());
+  const whenDelivered = useCallback(
+    (commandId: string) =>
+      new Promise<boolean>((resolve) => waiting.current.set(commandId, resolve)),
+    [],
+  );
+
   const cardSessionScope = `${session?.executionNodeId ?? ''}:${session?.id ?? ''}`;
   const cardSessionScopeRef = useRef(cardSessionScope);
   cardSessionScopeRef.current = cardSessionScope;
@@ -167,6 +187,14 @@ function useOwnCardReceipts(input: UseNativeConversationCardsInput, keep: KeepRe
       cardReceiptsRef.current = result.next;
       setCardReceipts(result.next);
       persistReconciliation(result, keep);
+      const answer = (key: string, delivered: boolean) => {
+        const queued = source[key];
+        if (queued?.phase !== 'queued') return;
+        waiting.current.get(queued.commandId)?.(delivered);
+        waiting.current.delete(queued.commandId);
+      };
+      for (const [key] of result.promoted) answer(key, true);
+      for (const key of result.removed) answer(key, false);
     },
     [keep],
   );
@@ -195,18 +223,23 @@ function useOwnCardReceipts(input: UseNativeConversationCardsInput, keep: KeepRe
       latestEventsRef.current,
     );
 
-  return { cardReceipts, updateCardReceipts, cardSessionScopeRef };
+  return { cardReceipts, updateCardReceipts, cardSessionScopeRef, whenDelivered };
 }
 
 export function useNativeConversationCards(input: UseNativeConversationCardsInput) {
   const { streaming, sendTextRef, alive } = input;
   const { historyTargetRef, latestCommandsRef, latestEventsRef } = streaming;
   const { synced, keep } = useSyncedCardReceipts(input);
-  const { cardReceipts, updateCardReceipts, cardSessionScopeRef } = useOwnCardReceipts(input, keep);
+  const { cardReceipts, updateCardReceipts, cardSessionScopeRef, whenDelivered } =
+    useOwnCardReceipts(input, keep);
+  const syncedRef = useRef(synced);
+  syncedRef.current = synced;
+  const answeredOver = useRef(new Map<string, string>());
 
   const submitCard = useCallback(
     async (cardKey: string, replyText: string, summary: string): Promise<NativeCardSendOutcome> => {
       const originScope = cardSessionScopeRef.current;
+      const answered = syncedRef.current[cardKey];
       const outcome = await sendTextRef.current(replyText);
       const sameScope = alive.current && cardSessionScopeRef.current === originScope;
       if (outcome.status === 'submitted') {
@@ -231,9 +264,11 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
         );
         if (!reconciled) return { status: 'failed' };
         keep(cardKey, reconciled);
+        if (answered) answeredOver.current.set(cardKey, JSON.stringify(answered));
         if (sameScope) updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
         if (!sameScope) return { status: 'failed' };
-        return reconciled.phase === 'submitted' ? { status: 'submitted' } : outcome;
+        if (reconciled.phase === 'submitted') return { status: 'submitted' };
+        return { ...outcome, delivered: whenDelivered(outcome.commandId) };
       }
       return outcome;
     },
@@ -246,6 +281,7 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
       sendTextRef,
       keep,
       updateCardReceipts,
+      whenDelivered,
     ],
   );
 
@@ -258,5 +294,9 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
     [keep, updateCardReceipts],
   );
 
-  return { cardReceipts: useSettledFirst(cardReceipts, synced), submitCard, dismissCard };
+  return {
+    cardReceipts: useSettledFirst(cardReceipts, synced, answeredOver),
+    submitCard,
+    dismissCard,
+  };
 }

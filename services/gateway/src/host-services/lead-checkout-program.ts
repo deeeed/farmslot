@@ -17,6 +17,8 @@ export const LEAD_CHECKOUT_PROGRAM = String.raw`
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
 const input = JSON.parse(process.argv[1]);
 const UNLOCK_STALE_INDEX_LOCK = ${JSON.stringify(UNLOCK_STALE_INDEX_LOCK_COMMAND)};
+// These would change what the paths given to Git below mean.
+for (const kind of ['LITERAL','GLOB','NOGLOB','ICASE']) delete process.env['GIT_' + kind + '_PATHSPECS'];
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-lead-'));
 process.on('exit', () => fs.rmSync(temporary, { recursive: true, force: true }));
 // One checkout worker: a killed Git then leaves at most one file missing.
@@ -38,6 +40,15 @@ function git(args, { index, stdin, allow = [] } = {}) {
 const text = (args, options) => git(args, options).stdout.trim();
 const nul = value => value.split('\0').filter(Boolean);
 const list = (args, options) => nul(git(args, options).stdout);
+// One Git command for all the paths, unless they are too long for one command line.
+function listAt(args, paths) {
+  const found = [];
+  for (let from = 0, to = 0; from < paths.length; from = to) {
+    for (let size = 0; to < paths.length && (to === from || size + Buffer.byteLength(paths[to]) < 100_000); to++) size += Buffer.byteLength(paths[to]) + 1;
+    for (const file of list(['--literal-pathspecs',...args,'--',...paths.slice(from, to)])) found.push(file);
+  }
+  return found;
+}
 const joined = files => files.map(file => file + '\0').join('');
 function lstat(file) {
   try { return fs.lstatSync(file); }
@@ -75,13 +86,48 @@ function exposedBy(tree, ignored) {
     own = own.filter(file => still.has(file));
     still = ignoredUnder(directory, ignored);
   }
-  return ignored.filter(file => !still.has(file)).flatMap(entry => {
-    if (!entry.endsWith('/')) return [entry];
-    // Part of a directory can stay ignored when the rule for all of it goes.
-    const inside = list(['--literal-pathspecs','ls-files','--others','--ignored','--exclude-standard','-z','--',entry]);
-    const kept = ignoredUnder(directory, inside);
-    return kept.size ? inside.filter(file => !kept.has(file)) : [entry];
-  });
+  const exposed = ignored.filter(file => !still.has(file));
+  // Part of a directory can stay ignored when the rule for all of it goes.
+  const inside = new Map(exposed.filter(entry => entry.endsWith('/')).map(entry => [entry, []]));
+  const files = listAt(['ls-files','--others','--ignored','--exclude-standard','-z'], [...inside.keys()]);
+  for (const file of files) {
+    let end = file.indexOf('/');
+    while (end !== -1 && !inside.has(file.slice(0, end + 1))) end = file.indexOf('/', end + 1);
+    if (end !== -1) inside.get(file.slice(0, end + 1)).push(file);
+  }
+  const kept = ignoredUnder(directory, files);
+  return exposed.flatMap(entry => inside.get(entry)?.some(file => kept.has(file)) ? inside.get(entry).filter(file => !kept.has(file)) : [entry]);
+}
+// What a checkout of the files would write over: the file itself, or a file that stands where one of
+// its directories has to go.
+function inTheWay(files) {
+  const folders = new Map(), blocked = new Map(), found = new Set();
+  for (const file of files) {
+    let stat;
+    for (let end = file.indexOf('/'); end !== -1; end = file.indexOf('/', end + 1)) {
+      const folder = file.slice(0, end);
+      if (!folders.has(folder)) folders.set(folder, lstat(folder));
+      stat = folders.get(folder);
+      if (stat?.isDirectory()) continue;
+      if (stat) blocked.set(file, folder);
+      break;
+    }
+    if ((!stat || stat.isDirectory()) && lstat(file)) found.add(file);
+  }
+  // A sparse checkout does not make the directories it leaves out.
+  const sparse = blocked.size && text(['config','--type=bool','--get','core.sparseCheckout'], { allow: [1] }) === 'true';
+  const made = sparse ? list(['sparse-checkout','check-rules','-z'], { stdin: joined([...blocked.keys()]) }) : blocked.keys();
+  for (const file of made) found.add(blocked.get(file));
+  return [...found];
+}
+// How the disk spells an existing path: it can take another letter case for the same file. Hard links
+// share an inode, so there can be more than one name.
+function namesOnDisk(file) {
+  const cut = file.lastIndexOf('/'), folder = cut === -1 ? '' : namesOnDisk(file.slice(0, cut))[0] + '/';
+  const names = fs.readdirSync(folder || '.');
+  if (names.includes(file.slice(cut + 1))) return [folder + file.slice(cut + 1)];
+  const { dev, ino } = fs.lstatSync(file);
+  return names.map(name => folder + name).filter(name => { const stat = lstat(name); return stat?.dev === dev && stat.ino === ino; });
 }
 // Ignored paths that one of the trees would no longer ignore, or would write over.
 function hiddenFiles(trees, workTree) {
@@ -90,13 +136,13 @@ function hiddenFiles(trees, workTree) {
   const ignored = changesRules.length ? ignoredNow() : [];
   if (ignored.length) for (const tree of changesRules) for (const file of exposedBy(tree, ignored)) hidden.add(file);
   // A tree that tracks an ignored path would write over the file.
-  const over = [...new Set(trees.flatMap(tree => list(['diff','--no-renames','--diff-filter=A','--name-only','-z',workTree,tree])))].filter(lstat);
+  const over = inTheWay(new Set(trees.flatMap(tree => list(['diff','--no-renames','--diff-filter=A','--name-only','-z',workTree,tree]))));
   if (over.length) {
     // On a disk that ignores letter case, a renamed file still answers to its old name.
     const fold = text(['config','--type=bool','--get','core.ignoreCase'], { allow: [1] }) === 'true' ? file => file.toLowerCase() : file => file;
     const shown = new Set(list(['ls-tree','-r','-z','--name-only',workTree]).map(fold));
     const covered = over.filter(file => !shown.has(fold(file)));
-    if (covered.length) for (const file of list(['--literal-pathspecs','ls-files','--others','-z','--',...covered])) hidden.add(file);
+    for (const file of listAt(['ls-files','--others','-z'], covered.flatMap(namesOnDisk))) hidden.add(file);
   }
   return [...hidden].sort();
 }
@@ -109,7 +155,14 @@ function treeOfIndex(index) {
 function readFiles(trees) {
   const index = path.join(temporary, 'index');
   const source = text(['rev-parse','--git-path','index']);
-  if (lstat(source)) fs.copyFileSync(source, index);
+  const found = lstat(source);
+  if (found) {
+    fs.copyFileSync(source, index);
+    // Git rereads a file whose time is not older than the index. A copy with a newer time would hide
+    // an edit made in the second the index was written. Whole seconds: never newer than the source.
+    const second = Math.floor(found.mtimeMs / 1000);
+    fs.utimesSync(index, second, second);
+  }
   // Read from the copy: a lock that a killed Git left on the real index must not change the answer.
   const indexTree = treeOfIndex(index);
   git(['add','-A'], { index });
@@ -192,11 +245,11 @@ function dropFiles(headTree, workTree) {
   if (left.length) throw new Refused('These files are not in what the close recorded, so they were left alone: ' + left.slice(0, 10).join(', '));
 }
 // A cleanup killed halfway leaves Git's index lock behind. It is removed once it is old enough to
-// prove that nobody holds it.
+// prove that nobody holds it. On a busy machine that proof can take several tries.
 function waitForIndex() {
   const lock = indexLock(), found = lstat(lock);
   if (!found) return;
-  const unlockAt = found.mtimeMs + 31000, until = Math.max(Date.now(), unlockAt) + 15000;
+  const unlockAt = found.mtimeMs + 31000, until = Math.max(Date.now(), unlockAt) + 40000;
   while (lstat(lock)) {
     if (Date.now() > until) throw new Refused('Another Git command holds ' + lock);
     if (Date.now() >= unlockAt) cp.spawnSync('bash', ['-c',UNLOCK_STALE_INDEX_LOCK], { stdio: 'ignore', timeout: 20000 });

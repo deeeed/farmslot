@@ -34,6 +34,7 @@ import type { ConversationArtifactItem } from '../../lib/native-artifacts';
 import type { NativeTranscriptItem } from '../../lib/native-conversation';
 import type { NativeDisplayMode } from '../../lib/native-display-mode';
 
+import { type CardDrafts, useCardDrafts } from './card-drafts';
 import {
   type TranscriptRenderState,
   useTranscriptDerivedState,
@@ -72,6 +73,8 @@ export interface NativeConversationTranscriptModel {
   renderStateRef: RefObject<TranscriptRenderState>;
   watchedToolsRef: RefObject<Set<number>>;
   follow: NativeFollow;
+  /** What the reader entered in the cards of this conversation and has not sent. */
+  cardDrafts: CardDrafts;
   jumpLabel: string | undefined;
   disclose: () => void;
   toggleThinking: (key: number, nextOpen: boolean) => void;
@@ -370,6 +373,7 @@ export function useNativeConversationTranscript(
     setExpandedQuietTurns,
   });
 
+  const cardDrafts = useCardDrafts(cardSessionScope);
   const jumpLabel = selected ? nativeFollowLabel(scroll.follow) : undefined;
 
   return useMemo(
@@ -380,6 +384,7 @@ export function useNativeConversationTranscript(
       renderStateRef,
       watchedToolsRef,
       follow: scroll.follow,
+      cardDrafts,
       jumpLabel,
       disclose: scroll.disclose,
       ...cellActions,
@@ -396,6 +401,7 @@ export function useNativeConversationTranscript(
       items,
       listExtraData,
       scroll.follow,
+      cardDrafts,
       jumpLabel,
       scroll.disclose,
       cellActions,

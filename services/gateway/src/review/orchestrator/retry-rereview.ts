@@ -10,10 +10,16 @@ import { fixContextStatusForSignal } from '../../agents/contexts.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { captureSessionAtEnd } from '../../run-traces/session-capture.js';
 import { reReviewContinuation, type ReviewAgentResult } from '../review-agent.js';
+import { incompleteReviewReason } from '../round-outcome.js';
 import { debugReviewLog, durationBetween, reviewAttemptFromResult } from '../snapshots.js';
 import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
-import { blockedReviewAttempt, completeReviewFix, fixDeltaIsKnownEmpty } from './fix-completion.js';
+import {
+  blockedReviewAttempt,
+  completeReviewFix,
+  fixDeltaIsKnownEmpty,
+  partialBlockReason,
+} from './fix-completion.js';
 import { type ReviewRetryDeps } from './retry-deps.js';
 import { type ReviewResult, type SlotVars } from './types.js';
 
@@ -178,13 +184,12 @@ async function executePostFixReviewAgent(
     ),
     timeline: [fixSegment, ...(nextResult.timeline ?? [])],
   };
-  attempts.push(
-    workerBlockReason ? blockedReviewAttempt(retryAttempt, workerBlockReason) : retryAttempt,
-  );
+  const blockReason = workerBlockReason && partialBlockReason(workerBlockReason, nextResult);
+  attempts.push(blockReason ? blockedReviewAttempt(retryAttempt, blockReason) : retryAttempt);
   debugReviewLog(`[review] run ${opts.runId.slice(0, 8)} — retry verdict: ${nextResult.verdict}`);
-  if (workerBlockReason) {
+  if (blockReason) {
     return {
-      earlyResult: buildPartialBlockRetryResult(opts, nextResult, fixDelta, workerBlockReason),
+      earlyResult: buildPartialBlockRetryResult(opts, nextResult, fixDelta, blockReason),
     };
   }
   return { nextResult };
@@ -280,16 +285,16 @@ export function buildRetryLoopTerminalResult(opts: {
     start,
   } = opts;
   if (result.incomplete) {
-    // A re-review after a fix pass exited without writing feedback. Its verdict
+    // A re-review after a fix pass ended without a usable result. Its verdict
     // is a placeholder 'pass' from readReviewFeedback — returning it would
     // silently clear the previous reviewer's unresolved issues. Surface as
     // skipped (like the initial-review incomplete path) so the gate re-presents.
     console.warn(
-      `[review] run ${runId.slice(0, 8)} — INCOMPLETE: re-review exited without writing feedback`,
+      `[review] run ${runId.slice(0, 8)} — INCOMPLETE re-review: ${incompleteReviewReason(result)}`,
     );
     return {
       skipped: true,
-      reason: 'no-feedback-file',
+      reason: incompleteReviewReason(result),
       retryCount,
       maxRetries,
       feedbackSent,

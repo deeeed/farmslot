@@ -117,9 +117,14 @@ export function applyTerminalReviewSignal(
     ? { ...feedback, checklistTiming: signal.checklistTiming }
     : feedback;
   if (isSuccessfulTerminalReviewSignal(signal)) return withTiming;
-  return { ...withTiming, verdict: 'pass', issues: [], incomplete: true };
+  // The reviewer closed the review itself, whatever files it wrote: its own reason is the cause.
+  // An unfinished or broken result file is part of that, not a separate failure.
+  const { terminalInvalidReason: _unfinished, ...rest } = withTiming;
+  const incompleteReason = `review-${signal.status}${signal.reason ? `: ${signal.reason}` : ''}`;
+  return { ...rest, verdict: 'pass', issues: [], incomplete: true, incompleteReason };
 }
 
+/** The signal that ended the wait. A failed second read must not let a draft result stand. */
 export async function readTerminalReviewSignal(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -131,7 +136,9 @@ export async function readTerminalReviewSignal(
       `cat ${shellQuote(slotTaskRelPath(vars, taskDir, signalBasename))} 2>/dev/null`,
     )
   ).stdout.trim();
-  return parseTerminalReviewSignal(raw);
+  const signal = parseTerminalReviewSignal(raw);
+  if (!signal) throw new Error(`Reviewer signal ${signalBasename} could not be read again`);
+  return signal;
 }
 
 export const LEGACY_REVIEW_FEEDBACK_REL_PATH = 'artifacts/review-feedback.md';
@@ -731,6 +738,8 @@ export interface ReviewAgentResult {
   startedAt?: string;
   completedAt?: string;
   incomplete?: boolean; // true when feedback file was never written (agent didn't finish)
+  /** Why an incomplete review has no verdict, when it is not a missing feedback file. */
+  incompleteReason?: string;
   /** Stable invalid artifact: recovery must stop and ask the operator, not poll again. */
   terminalInvalidReason?: string;
   /**
@@ -1080,7 +1089,7 @@ async function recoverRunningReviewAgent(params: {
           startedAt,
           completedAt,
           durationMs: durationBetween(startedAt, completedAt),
-          verdict: feedback.verdict === 'pass' ? 'pass' : 'issues',
+          verdict: feedback.incomplete ? 'skipped' : feedback.verdict,
           unresolvedCount: feedback.verdict === 'pass' ? 0 : feedback.issues.length,
           artifactPaths: [...reviewSnapshot.artifactPaths, ...persisted.artifactPaths],
         },

@@ -15,6 +15,7 @@ import type {
 import { proofStepGroups } from './evidence-review-toc.js';
 import type { RunEvidenceFlow, RunEvidenceFlowOccurrence } from './run-evidence-flow.js';
 import type { RunEvidenceVideoStep } from './run-evidence-video-steps.js';
+import { type ScreenshotCaption, withoutAgentPreviews } from './screenshot-captions.js';
 
 /** Bumped only for a breaking change to the shape templates read. */
 export const RUN_EVIDENCE_VIEW_VERSION = 1;
@@ -36,6 +37,8 @@ export interface RunEvidenceFile {
   path: string;
   name: string;
   mediaType: EvidenceReviewMediaType;
+  /** An image's title and status line; absent when nothing recorded or named them. */
+  caption?: ScreenshotCaption;
 }
 
 /** Where a claim or a step plays in one recording, in media milliseconds. */
@@ -119,8 +122,23 @@ export interface RunEvidenceView {
   warnings: string[];
 }
 
-function file(artifact: Pick<EvidenceReviewArtifact, 'artifactPath' | 'name' | 'mediaType'>) {
-  return { path: artifact.artifactPath, name: artifact.name, mediaType: artifact.mediaType };
+type EvidenceFile = Pick<EvidenceReviewArtifact, 'artifactPath' | 'name' | 'mediaType'>;
+
+function file(model: EvidenceReviewModel, artifact: EvidenceFile): RunEvidenceFile {
+  const caption =
+    artifact.mediaType === 'image' ? model.screenshotCaption(artifact.artifactPath) : null;
+  return {
+    path: artifact.artifactPath,
+    name: artifact.name,
+    mediaType: artifact.mediaType,
+    ...(caption ? { caption } : {}),
+  };
+}
+
+function files(model: EvidenceReviewModel, artifacts: readonly EvidenceFile[]): RunEvidenceFile[] {
+  return withoutAgentPreviews(artifacts, (artifact) => artifact.artifactPath).map((artifact) =>
+    file(model, artifact),
+  );
 }
 
 /** Measured recordings, then retained originals without a timeline: those still play. */
@@ -150,7 +168,7 @@ function projectRunEvidenceView(model: EvidenceReviewModel, runStart: number): R
       intent: occurrence.intent,
       ok: occurrence.ok,
       proves: [...occurrence.proves],
-      files: occurrence.artifacts.map(file),
+      files: files(model, occurrence.artifacts),
       cue: structuredClone(model.occurrenceCue(occurrence.traceIndex)),
       atMs: Number.isFinite(atMs) ? Math.max(0, atMs) : null,
     };
@@ -179,7 +197,10 @@ function projectRunEvidenceView(model: EvidenceReviewModel, runStart: number): R
               endMs: clip.endMs,
             }
           : null,
-        files: claim.evidence.filter((entry) => entry.mediaType !== 'video').map(file),
+        files: files(
+          model,
+          claim.evidence.filter((entry) => entry.mediaType !== 'video'),
+        ),
         pair: null,
         traceIndexes: [...new Set(claim.occurrences.map((entry) => entry.traceIndex))],
         occurrences: structuredClone([...model.criterionOccurrences(claim.id)]),
@@ -226,7 +247,7 @@ export function runEvidenceView(
     const row = comparisons.get(criterion.id);
     criterion.pair =
       row?.selectedBefore && row.selectedAfter
-        ? { before: file(row.selectedBefore), after: file(row.selectedAfter) }
+        ? { before: file(model, row.selectedBefore), after: file(model, row.selectedAfter) }
         : null;
     return criterion.pair;
   });

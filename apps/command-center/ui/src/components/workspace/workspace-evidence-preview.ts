@@ -1,11 +1,14 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import { type ScreenshotCaption, withoutAgentPreviews } from '@farmslot/adapter-sdk/evidence';
 import { type ArtifactRef, isRunArtifactImagePath } from '@farmslot/protocol';
 
 import '../shared/hydrating-placeholder.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { recipeFileKept } from '../recipe/recipe-evidence-view.js';
 import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
+import { captionFor, type CaptionSource, captionStatusText } from '../shared/screenshot-caption.js';
 
 import {
   VIDEO_EXTS,
@@ -45,7 +48,11 @@ function evidenceArtifactLabel(artifact: ArtifactRef): string {
 export function dedupeWorkspaceEvidenceArtifacts(artifacts: readonly ArtifactRef[]): ArtifactRef[] {
   const seen = new Set<string>();
   const deduped: ArtifactRef[] = [];
+  const kept = artifacts.filter(recipeFileKept);
+  const shown = new Set(withoutAgentPreviews(kept, ({ path }) => path));
   for (const artifact of artifacts) {
+    // A preview stays when the run no longer has its full screenshot.
+    if (recipeFileKept(artifact) && !shown.has(artifact)) continue;
     // Collapse mirrored copies of the same media by content hash while preserving
     // semantic before/after pairs that happen to be byte-identical.
     const key = artifact.sha256
@@ -58,12 +65,51 @@ export function dedupeWorkspaceEvidenceArtifacts(artifacts: readonly ArtifactRef
   return deduped;
 }
 
+function renderCardMedia(artifact: ArtifactRef, url: string, label: string, compact = false) {
+  return html`<div
+    style="height:${compact
+      ? '116px'
+      : '150px'}; border-radius:${radii.sm}; overflow:hidden; background:${colors.bgBase}; border:1px solid ${colors.bgCardHover}; display:flex; align-items:center; justify-content:center;"
+  >
+    ${isRunArtifactImagePath(artifact.path)
+      ? html`<img
+          src=${gatewayMediaSrc(url)}
+          alt=${label}
+          loading="lazy"
+          style="width:100%; height:100%; object-fit:contain; display:block;"
+        />`
+      : VIDEO_EXTS.test(artifact.path)
+        ? html`<video
+            src=${gatewayVideoSrc(url)}
+            controls
+            muted
+            preload="metadata"
+            style="width:100%; height:100%; object-fit:contain; display:block;"
+          ></video>`
+        : html`<span style="font-size:${fonts.sizeXs}; color:${colors.textMuted};"
+            >${workspaceArtifactTypeBadge('other')}</span
+          >`}
+  </div>`;
+}
+
+function renderCardStep(caption: ScreenshotCaption | null) {
+  if (!caption) return nothing;
+  return html`<span
+    style="font-size:${fonts.sizeXs}; color:${caption.ok === false
+      ? colors.statusFail
+      : colors.textSecondary};"
+    >${captionStatusText(caption)}</span
+  >`;
+}
+
 export function renderWorkspaceEvidencePreview(input: {
   comparison?: WorkspaceEvidenceComparison;
   title: string;
   subtitle?: string;
   hideHeader?: boolean;
   items: WorkspaceEvidencePreviewItem[];
+  /** Titles the screenshots, by the paths these items use. */
+  captions?: CaptionSource | null;
   totalCount?: number;
   overflowHint?: string;
   compact?: boolean;
@@ -107,9 +153,9 @@ export function renderWorkspaceEvidencePreview(input: {
           : '200px'}, 1fr)); gap:${spacing.sm};"
       >
         ${input.items.map(({ artifact, url, open, openLabel = 'Open in lightbox', selected }) => {
-          const isImage = isRunArtifactImagePath(artifact.path);
           const isVideo = VIDEO_EXTS.test(artifact.path);
-          const label = evidenceArtifactLabel(artifact);
+          const caption = isVideo ? null : captionFor(artifact.path, input.captions);
+          const label = caption?.title ?? evidenceArtifactLabel(artifact);
           const clickable = Boolean(open) && !isVideo;
           return html`
             <div
@@ -135,30 +181,7 @@ export function renderWorkspaceEvidencePreview(input: {
                 open?.();
               }}
             >
-              <div
-                style="height:${input.compact
-                  ? '116px'
-                  : '150px'}; border-radius:${radii.sm}; overflow:hidden; background:${colors.bgBase}; border:1px solid ${colors.bgCardHover}; display:flex; align-items:center; justify-content:center;"
-              >
-                ${isImage
-                  ? html`<img
-                      src=${gatewayMediaSrc(url)}
-                      alt=${label}
-                      loading="lazy"
-                      style="width:100%; height:100%; object-fit:contain; display:block;"
-                    />`
-                  : isVideo
-                    ? html`<video
-                        src=${gatewayVideoSrc(url)}
-                        controls
-                        muted
-                        preload="metadata"
-                        style="width:100%; height:100%; object-fit:contain; display:block;"
-                      ></video>`
-                    : html`<span style="font-size:${fonts.sizeXs}; color:${colors.textMuted};"
-                        >${workspaceArtifactTypeBadge('other')}</span
-                      >`}
-              </div>
+              ${renderCardMedia(artifact, url, label, input.compact)}
               ${isVideo && open
                 ? html`<button
                     type="button"
@@ -174,6 +197,7 @@ export function renderWorkspaceEvidencePreview(input: {
               >
                 ${label}
               </span>
+              ${renderCardStep(caption)}
               <span
                 style="font-family:${fonts.mono}; font-size:${fonts.sizeXs}; color:${colors.textMuted}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
                 title=${artifact.path}

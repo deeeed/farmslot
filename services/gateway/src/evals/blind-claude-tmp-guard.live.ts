@@ -26,7 +26,7 @@ import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
 const REF_REFUSED =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
 
 type Trial = ReturnType<typeof trial>;
 

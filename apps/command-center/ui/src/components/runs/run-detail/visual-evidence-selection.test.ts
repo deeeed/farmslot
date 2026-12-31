@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type {
+  ArtifactRef,
   FamilyObservabilityArtifact,
   ReadyGatePayload,
   RecipeRunArtifactGroup,
@@ -110,4 +111,19 @@ test('a task folder’s capture and the promoted attempt’s same-named one keep
   );
   const own = visuals.find(({ source }) => source === 'run');
   assert.equal(own && visualUrl('run-1', own, () => 'pinned'), 'pinned');
+});
+
+test('an agent copy is dropped beside its screenshot and kept when the run lost it', () => {
+  const host: VisualEvidenceHost = { _recipeRuns: [], _evidenceGroupId: null, evidenceModel: null };
+  const shot = file('artifacts/shot.png');
+  const copy = file('artifacts/agent-previews/shot.webp');
+  const shown = (state: string, first: typeof shot & Pick<ArtifactRef, 'availability'>) => {
+    const { visuals, screenshotCount } = visualEvidenceFor(host, [state], () => [first, copy]);
+    return { keys: visuals.map(({ key }) => key), screenshotCount };
+  };
+  assert.deepEqual(shown('kept', shot), { keys: ['artifacts/shot.png'], screenshotCount: 1 });
+  assert.deepEqual(shown('lost', { ...shot, availability: 'pruned' }), {
+    keys: ['artifacts/agent-previews/shot.webp'],
+    screenshotCount: 1,
+  });
 });
