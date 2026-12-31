@@ -204,6 +204,7 @@ remote_key() {
 # The snapshot's own history is not the worker's to read. Two forms pass. One names commits and
 # describes none: only %H and %h, and no option this list does not know.
 hashes_only() {
+  [ "$1" = log ] || return 1
   shift
   value=
   for arg in "$@"; do
@@ -306,8 +307,8 @@ without_snapshot() {
   before=$(($# - command_words))
   position=0
   set -f
-  IFS=' 
-'
+  IFS=$(printf ' \\n_')
+  IFS=${IFS%_}
   for arg in "$@"; do
     if [ $position = 0 ]; then set --; fi
     if [ $position = $before ]; then
