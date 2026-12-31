@@ -39,11 +39,11 @@ const text = (args, options) => git(args, options).stdout.trim();
 const nul = value => value.split('\0').filter(Boolean);
 const list = (args, options) => nul(git(args, options).stdout);
 // One Git command for all the paths, unless they are too long for one command line.
-function listAt(args, paths) {
+function listAt(args, paths, magic = ':(literal)') {
   const found = [];
   for (let from = 0, to = 0; from < paths.length; from = to) {
-    for (let size = 0; to < paths.length && (to === from || size + Buffer.byteLength(paths[to]) < 100_000); to++) size += Buffer.byteLength(paths[to]) + 1;
-    for (const file of list(['--literal-pathspecs',...args,'--',...paths.slice(from, to)])) found.push(file);
+    for (let size = 0; to < paths.length && (to === from || size + Buffer.byteLength(paths[to]) < 100_000); to++) size += magic.length + Buffer.byteLength(paths[to]) + 1;
+    for (const file of list([...args,'--',...paths.slice(from, to).map(file => magic + file)])) found.push(file);
   }
   return found;
 }
@@ -96,19 +96,26 @@ function exposedBy(tree, ignored) {
   const kept = ignoredUnder(directory, files);
   return exposed.flatMap(entry => inside.get(entry)?.some(file => kept.has(file)) ? inside.get(entry).filter(file => !kept.has(file)) : [entry]);
 }
-// What a checkout of each file would write over: the file, or a file that stands where one of its
-// directories has to go.
+// What a checkout of the files would write over: the file itself, or a file that stands where one of
+// its directories has to go.
 function inTheWay(files) {
-  const folders = new Map(), found = new Set();
+  const folders = new Map(), blocked = new Map(), found = new Set();
   for (const file of files) {
-    let at = file;
+    let stat;
     for (let end = file.indexOf('/'); end !== -1; end = file.indexOf('/', end + 1)) {
       const folder = file.slice(0, end);
       if (!folders.has(folder)) folders.set(folder, lstat(folder));
-      if (!folders.get(folder)?.isDirectory()) { at = folder; break; }
+      stat = folders.get(folder);
+      if (stat?.isDirectory()) continue;
+      if (stat) blocked.set(file, folder);
+      break;
     }
-    if (at === file ? lstat(file) : folders.get(at)) found.add(at);
+    if ((!stat || stat.isDirectory()) && lstat(file)) found.add(file);
   }
+  // A sparse checkout does not make the directories it leaves out.
+  const sparse = blocked.size && text(['config','--type=bool','--get','core.sparseCheckout'], { allow: [1] }) === 'true';
+  const made = sparse ? list(['sparse-checkout','check-rules','-z'], { stdin: joined([...blocked.keys()]) }) : blocked.keys();
+  for (const file of made) found.add(blocked.get(file));
   return [...found];
 }
 // Ignored paths that one of the trees would no longer ignore, or would write over.
@@ -121,10 +128,11 @@ function hiddenFiles(trees, workTree) {
   const over = inTheWay(new Set(trees.flatMap(tree => list(['diff','--no-renames','--diff-filter=A','--name-only','-z',workTree,tree]))));
   if (over.length) {
     // On a disk that ignores letter case, a renamed file still answers to its old name.
-    const fold = text(['config','--type=bool','--get','core.ignoreCase'], { allow: [1] }) === 'true' ? file => file.toLowerCase() : file => file;
+    const foldsCase = text(['config','--type=bool','--get','core.ignoreCase'], { allow: [1] }) === 'true';
+    const fold = foldsCase ? file => file.toLowerCase() : file => file;
     const shown = new Set(list(['ls-tree','-r','-z','--name-only',workTree]).map(fold));
     const covered = over.filter(file => !shown.has(fold(file)));
-    for (const file of listAt(['ls-files','--others','-z'], covered)) hidden.add(file);
+    for (const file of listAt(['ls-files','--others','-z'], covered, foldsCase ? ':(icase,literal)' : ':(literal)')) hidden.add(file);
   }
   return [...hidden].sort();
 }

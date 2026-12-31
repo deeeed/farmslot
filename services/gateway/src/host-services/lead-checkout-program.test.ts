@@ -139,6 +139,41 @@ test('an ignored file standing where a tracked directory goes is named, not dele
   assert.match(refused.error, /: secrets$/);
 });
 
+test('an ignored file in the way is found when only the letter case differs', (t) => {
+  const { repo, git, write, read } = checkout(t);
+  if (git('config', '--type=bool', '--default=false', 'core.ignoreCase') !== 'true') {
+    return t.skip('this disk tells letter case apart');
+  }
+  write('secrets/example.json', '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'secrets');
+  rmSync(path.join(repo, 'secrets'), { recursive: true });
+  write('.git/info/exclude', 'Secrets\n');
+  write('Secrets', 'TOKEN=not-for-anyone\n');
+  assert.deepEqual(read().hidden, ['Secrets']);
+});
+
+test('an ignored file is not in the way of a directory that a sparse checkout leaves out', (t) => {
+  const { repo, git, write, read, must, settleInput } = checkout(t);
+  write('app/main.txt', 'main\n');
+  git('add', '.');
+  git('commit', '-qm', 'app');
+  git('checkout', '-q', '-b', 'feat');
+  git('checkout', '-q', 'main');
+  write('secrets/example.json', '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'secrets');
+  git('checkout', '-q', 'feat');
+  git('sparse-checkout', 'set', 'app');
+  write('.git/info/exclude', 'secrets\n');
+  write('secrets', 'TOKEN=not-for-anyone\n');
+  const seen = read('main');
+  assert.deepEqual(seen.hidden, []);
+  must('settle', settleInput(seen, {}));
+  assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'main'));
+  assert.equal(readFileSync(path.join(repo, 'secrets'), 'utf8'), 'TOKEN=not-for-anyone\n');
+});
+
 test('more directories that lose their ignore rule take no more Git commands', (t) => {
   const { repo, env, write, read } = checkout(t);
   const trace = path.join(path.dirname(repo), 'trace');
