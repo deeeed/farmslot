@@ -1,0 +1,2 @@
+- Optionally delete run storage archived longer than `runBundleRetention.archiveRetentionDays`, hourly and from `run.cleanup`. Off by default; 30 days is the recommended value. Runs in use, tagged `keep` or on an open PR keep theirs.
+- Keep a run's storage in place while any slot is claimed for it, even before the run records that slot.

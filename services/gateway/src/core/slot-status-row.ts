@@ -127,3 +127,28 @@ export function snapshotSlotFields(
 ): Record<string, unknown> {
   return Object.fromEntries(Object.keys(fields).map((k) => [k, slotRowField(row, k) ?? null]));
 }
+
+/** A reserved successor may write its task before worker ownership transfers. */
+export function ownsRunTaskWrite(row: Readonly<FarmStatusSlotRow> | null, runId: string): boolean {
+  return Boolean(row && (row.current_run_id === runId || row.handoff_run_id === runId));
+}
+
+/** A deferred teardown retains its identity without retaining run occupancy. */
+export function ownsRunSlotCleanup(
+  row: Readonly<FarmStatusSlotRow> | null,
+  runId: string,
+): boolean {
+  return Boolean(
+    row && (row.current_run_id === runId || (!row.current_run_id && row.cleanup_run_id === runId)),
+  );
+}
+
+/** The runs a row names: its owner, a reserved successor, and one whose teardown or close is unfinished. */
+export const slotRowRunIds = (row: Readonly<FarmStatusSlotRow>): string[] =>
+  [
+    row.current_run_id,
+    row.handoff_run_id,
+    row.cleanup_run_id,
+    row.cleanup_awaiting_mount,
+    row.close_fence?.run_id,
+  ].filter((id): id is string => typeof id === 'string' && id !== '');

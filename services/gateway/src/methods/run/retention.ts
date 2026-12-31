@@ -6,7 +6,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { runBundleRetentionSettings, withRunBundleStoreLock } from '@farmslot/run-bundle';
 
 import { projectTaskRoots } from '../../core/config.js';
-import { ownsRunSlotCleanup, readSlotRow } from '../../core/index.js';
+import { readSlotRunIds } from '../../core/index.js';
 import { isFollowUpFlow, resolveFamilyIdentity } from '../../family-observability/context.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { github } from '../../integrations/github-client.js';
@@ -182,7 +182,7 @@ export async function retentionContext(
 type ReadWindow = Pick<RunRetentionContext, 'now' | 'ageMs'>;
 
 /** Index the family and explicit prior references made by runs that may still read them. */
-function indexActiveSources(live: readonly Run[], window: ReadWindow) {
+export function indexActiveSources(live: readonly Run[], window: ReadWindow) {
   const followUps = new Map<string, Set<string>>();
   const reviewPriors = new Map<string, string>();
   for (const run of live) {
@@ -226,7 +226,7 @@ export function activeSourceHolds(
  * The hold right before a candidate moves: the pass's context, plus what runs dispatched since
  * the pass started now read.
  */
-function currentRetentionHold(
+export function currentRetentionHold(
   run: Run,
   context: RunRetentionContext,
   snapshot?: ReturnType<typeof indexActiveSources>,
@@ -238,7 +238,7 @@ function currentRetentionHold(
 }
 
 export async function runHoldsSlot(run: Run): Promise<boolean> {
-  return Boolean(run.slotId) && ownsRunSlotCleanup(await readSlotRow(run.slotId!), run.id);
+  return (await readSlotRunIds())?.has(run.id) ?? false;
 }
 
 export interface RunRetentionDeps {

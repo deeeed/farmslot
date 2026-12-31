@@ -19,6 +19,8 @@ export const DEFAULT_RUN_BUNDLE_RETENTION: Readonly<RunBundleRetentionPolicy> = 
 
 /** Days a settled run keeps its storage before the gateway's hourly pass may move it (ADR-039 Amendment 8). */
 export const DEFAULT_RUN_RETENTION_DAYS = 7;
+/** Archives are kept until an operator opts in: the purge is permanent (ADR-039 Amendment 13). */
+export const DEFAULT_ARCHIVE_RETENTION_DAYS = 0;
 
 /** Local hot-spool budget used while a separate-volume `storeRoot` cannot take captures. */
 export const DEFAULT_RUN_BUNDLE_SPOOL_BYTES = 5 * 1024 ** 3;
@@ -48,6 +50,8 @@ export interface RunBundleRetentionSettings {
   storeRoot?: string;
   /** `runBundleRetention.runRetentionDays`: how long a settled run keeps its storage. */
   runRetentionDays: number;
+  /** `runBundleRetention.archiveRetentionDays`: how long archived run storage is kept; 0 keeps it forever. */
+  archiveRetentionDays: number;
   /** `runBundleRetention.maxSpoolBytes`: the local hot spool's admission cap. */
   maxSpoolBytes: number;
 }

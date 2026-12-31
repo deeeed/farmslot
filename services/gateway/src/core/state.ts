@@ -12,16 +12,23 @@ import { assertStatusFileWritable, resolveStatusFilePath } from '../projects/rep
 
 import { assertCleanupCurrent, withoutCleanupSignal } from './cleanup-scope.js';
 import { farmslotRoot, readJsonFile } from './config.js';
+import { keyedSlotRows, type SlotRows } from './slot-rows.js';
 import {
   type FarmStatusFile,
   type FarmStatusSlotRow,
   type FarmStatusSlotUpdate,
   slotRowField,
+  slotRowRunIds,
 } from './slot-status-row.js';
 
 export { sameSlotField } from './same-slot-field.js';
 export type { FarmStatusFile, FarmStatusSlotRow, FarmStatusSlotUpdate } from './slot-status-row.js';
-export { slotRowField, snapshotSlotFields } from './slot-status-row.js';
+export {
+  ownsRunSlotCleanup,
+  ownsRunTaskWrite,
+  slotRowField,
+  snapshotSlotFields,
+} from './slot-status-row.js';
 
 const statusFile = resolveStatusFilePath(farmslotRoot());
 
@@ -506,66 +513,34 @@ export function slotOwnershipReleaseFields(): FarmStatusSlotUpdate {
   return fields;
 }
 
-type SlotRows = Map<string, Readonly<FarmStatusSlotRow>>;
-
-/** Share the keyed rows for one immutable status snapshot across its readers. */
-const slotRowsBySnapshot = new WeakMap<readonly unknown[], SlotRows>();
-
 /**
  * Single-snapshot row read: both fields of a multi-field check come from ONE
  * file read, so a writer landing between two readSlotField calls cannot show
  * a torn view (e.g. stale owner + fresh phase).
  */
 export async function readSlotRow(slotId: string): Promise<Readonly<FarmStatusSlotRow> | null> {
-  if (!existsSync(statusFile)) return null;
+  return (await readSlotRows())?.get(slotId) ?? null;
+}
+
+/**
+ * Every run a slot row names, read from one snapshot. A run's own `slotId` is not enough to find
+ * its slot: a claim commits the row before the run records it. Undefined without a status file.
+ */
+export async function readSlotRunIds(): Promise<ReadonlySet<string> | undefined> {
+  const rows = await readSlotRows();
+  return rows && new Set([...rows.values()].flatMap(slotRowRunIds));
+}
+
+async function readSlotRows(): Promise<SlotRows | undefined> {
+  if (!existsSync(statusFile)) return undefined;
   const committed = matchingCommittedStatus(statusFileStamp(await stat(statusFile)));
   if (committed) {
     // A gateway-owned commit already has verified bytes. The generic JSON cache reparses
     // recent writes to cover external writers, even when those bytes have not changed.
-    committed.rows ??= keyedSlotRows(deepFreeze(JSON.parse(committed.text)));
-    return committed.rows.get(slotId) ?? null;
+    committed.rows ??= keyedSlotRows(deepFreeze(JSON.parse(committed.text)), statusFile);
+    return committed.rows;
   }
-  return keyedSlotRows(await readJsonFile(statusFile)).get(slotId) ?? null;
-}
-
-function keyedSlotRows(data: unknown): SlotRows {
-  // A corrupt status file throws, as JSON.parse's untyped reads did: ownership checks must not
-  // mistake it for an absent row.
-  if (!isStatusRecord(data)) throw new TypeError(`${statusFile} is not a status object`);
-  const slots = data.slots ?? [];
-  if (!Array.isArray(slots)) throw new TypeError(`${statusFile} slots is not a list`);
-  let keyed = slotRowsBySnapshot.get(slots);
-  if (!keyed) {
-    keyed = new Map();
-    for (const row of slots) {
-      if (!isStatusRecord(row))
-        throw new TypeError(`${statusFile} has a slot row that is not an object`);
-      if (typeof row.slot === 'string' && !keyed.has(row.slot)) keyed.set(row.slot, row);
-    }
-    slotRowsBySnapshot.set(slots, keyed);
-  }
-  return keyed;
-}
-
-function isStatusRecord(
-  value: unknown,
-): value is Readonly<FarmStatusSlotRow & Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** A reserved successor may write its task before worker ownership transfers. */
-export function ownsRunTaskWrite(row: Readonly<FarmStatusSlotRow> | null, runId: string): boolean {
-  return Boolean(row && (row.current_run_id === runId || row.handoff_run_id === runId));
-}
-
-/** A deferred teardown retains its identity without retaining run occupancy. */
-export function ownsRunSlotCleanup(
-  row: Readonly<FarmStatusSlotRow> | null,
-  runId: string,
-): boolean {
-  return Boolean(
-    row && (row.current_run_id === runId || (!row.current_run_id && row.cleanup_run_id === runId)),
-  );
+  return keyedSlotRows(await readJsonFile(statusFile), statusFile);
 }
 
 /** A newer owner supersedes inactive cleanup bookkeeping, never an active teardown. */

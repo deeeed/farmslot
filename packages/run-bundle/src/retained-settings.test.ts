@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import {
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_RUN_BUNDLE_RETENTION,
   DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
   DEFAULT_RUN_RETENTION_DAYS,
@@ -55,6 +56,7 @@ test('unchanged settled retention settings are read once and policies remain cal
 const defaults = {
   policy: DEFAULT_RUN_BUNDLE_RETENTION,
   runRetentionDays: DEFAULT_RUN_RETENTION_DAYS,
+  archiveRetentionDays: DEFAULT_ARCHIVE_RETENTION_DAYS,
   maxSpoolBytes: DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
 };
 
