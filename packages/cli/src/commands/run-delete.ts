@@ -112,24 +112,32 @@ export function registerRunDeleteCommand(run: Command): void {
                 runIds: targets,
                 collectBundles: true,
               });
-            const { bundles } = await client.call<RunDeleteResult>('run.delete', {
+            const { bundles, linkError } = await client.call<RunDeleteResult>('run.delete', {
               runId: targets[0],
               collectBundles: true,
             });
-            return { deleted: 1, deletedRunIds: targets, ...(bundles ? { bundles } : {}) };
+            return {
+              deleted: 1,
+              deletedRunIds: targets,
+              ...(linkError ? { linkErrors: [{ runId: targets[0]!, reason: linkError }] } : {}),
+              ...(bundles ? { bundles } : {}),
+            };
           },
           !emit.machine,
         );
         const skipped = [...refused, ...(result.skipped ?? [])];
-        if (emit.machine) emit.ok({ ...result, skipped });
+        // Some runs the caller named are still there.
+        const exitCode = skipped.length || result.deleted < targets.length ? 1 : 0;
+        if (emit.machine) emit.ok({ ...result, skipped }, exitCode);
         else {
           output.write(`${green('Deleted')} ${bold(String(result.deleted))} run(s)\n`);
           for (const row of result.skipped ?? [])
             output.write(`  kept ${row.runId}: ${row.reason}\n`);
+          for (const row of result.linkErrors ?? [])
+            output.write(`  backlog link of ${row.runId} not updated: ${row.reason}\n`);
           output.write(`${bundleLine(result.bundles)}\n`);
+          process.exitCode = exitCode;
         }
-        // Some runs the caller named are still there.
-        if (skipped.length || result.deleted < targets.length) process.exitCode = 1;
       } catch (err) {
         emit.fail(err);
       }

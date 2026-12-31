@@ -55,7 +55,8 @@ A reloading gateway refuses its port, drops the upgrade or answers it with 503 f
 
 - `status: "ok"` → process exits `0` (exception: `doctor` reports `ok` data with
   `exitCode: 1` when checks fail — the diagnosis succeeded, the verdict did not;
-  `work verify --require-pass` does the same when the pass is not verified).
+  `work verify --require-pass` does the same when the pass is not verified, and
+  `run delete` when some named runs were kept).
 - `status: "error"` → process exits non-zero, matching `exitCode`.
 - Unknown commands exit non-zero.
 

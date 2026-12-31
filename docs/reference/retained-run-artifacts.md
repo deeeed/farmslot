@@ -149,7 +149,7 @@ legacy layout. A bundle-store migration rewrites the same file.
     "metadataReserveBytes": 536870912,
     "mediaRetentionDays": 30,
     "runRetentionDays": 7,
-    "archiveRetentionDays": 30
+    "archiveRetentionDays": 0
   }
 }
 ```
@@ -236,7 +236,7 @@ run the pass 10 minutes after startup and hourly. It MUST keep `.runs/<id>.json`
 and `.runs/archive/<id>.json` in place permanently. It MUST NOT emit `RUN_DELETED`
 or release backlog/history links during retention.
 
-Storage is eligible only when the run is done/cancelled/archived, settled at least
+Storage is eligible only when the run is done/failed/cancelled/archived, settled at least
 the retention age, holds no slot or native worker, has no open decision, uncleaned
 review workspace, pending closeout/backlog reconciliation or `keep` tag, is not read
 by an unsettled run, and is not on an open PR. Shared paths and admitted task
@@ -310,10 +310,10 @@ checkouts remain outside this pass. Automated restore is not part of this change
 
 ### Archive expiry
 
-ADR-039 Amendment 13 (Proposed). Each hourly turn, after the run pass, MUST delete
+ADR-039 Amendment 13 (Proposed). When enabled, each hourly turn, after the run pass, MUST delete
 run storage and orphan slot scaffolding archived more than
-`runBundleRetention.archiveRetentionDays` ago. The default is 30; `0` keeps archives
-forever; any other value below 0 makes every reader of the file refuse. `run.cleanup`
+`runBundleRetention.archiveRetentionDays` ago. The default is `0`, which keeps
+archives forever, including for `run.cleanup`; set a positive number such as 30 to enable it; any other value below 0 makes every reader of the file refuse. `run.cleanup`
 runs the same purge, and its `dryRun` lists what would go (`archivePurge.purged`, with
 bytes) and why the rest stays (`archivePurge.held`):
 
@@ -324,14 +324,17 @@ farmslot rpc run.cleanup '{"dryRun":true}'
 The deletion is permanent. An expired archive MUST stay while:
 
 - its run is held by the rules above: unsettled, `keep` tag, open or unknown PR, read
-  by an unsettled run, or holding its slot. This is checked again right before deletion;
-- a held run references the same storage; or
+  by an unsettled run, or holding its slot. This is decided under the
+  admission locks, in one step with taking the storage out of the archive;
+- another run held by those rules, or holding its slot, references the same storage; or
 - the run store has no record of its run, unless `run.delete` removed that run and left
   a `run-deleted` note beside the manifest.
 
 The manifest MUST stay, with each purged entry marked `purged` and `purgedAt`. Paths are
-built from the archive root in use, never from a recorded destination. Bundle media,
-bundle records, housekeeping and native journals under the same root MUST NOT be touched.
+built from the archive root in use, never from a recorded destination. A run's own archive includes the
+usage and availability records of its bundles, and they expire with it. Archives keyed by
+something other than a run or slot (`run-bundle-media`, `bundle-records-<UTC hour>`, housekeeping
+and native journals) MUST NOT be touched.
 Sandbox gateways and isolated test run stores never purge.
 
 `farmslot run delete <runId...>` removes ended runs that are not archived, and the retained

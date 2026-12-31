@@ -182,7 +182,7 @@ export async function retentionContext(
 type ReadWindow = Pick<RunRetentionContext, 'now' | 'ageMs'>;
 
 /** Index the family and explicit prior references made by runs that may still read them. */
-function indexActiveSources(live: readonly Run[], window: ReadWindow) {
+export function indexActiveSources(live: readonly Run[], window: ReadWindow) {
   const followUps = new Map<string, Set<string>>();
   const reviewPriors = new Map<string, string>();
   for (const run of live) {

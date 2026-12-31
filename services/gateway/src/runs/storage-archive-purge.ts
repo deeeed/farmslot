@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, renameSync } from 'node:fs';
 import { lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -17,7 +17,11 @@ import {
 } from './storage-archive.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A run id: a uuid, or the `ref-` id a reference-only bundle import gives its run. */
+const RUN_KEY = new RegExp(`${UUID.source}|^ref-[A-Za-z0-9_-]{1,8}-[0-9a-f]{12}$`);
 const SLOT_SCAFFOLDING = /^slot-scaffolding-[A-Za-z0-9_-]+$/;
+/** A generation taken out of the archive and not yet deleted. */
+const PURGING = '.purging-';
 
 const RUN_DELETED_MARKER = 'run-deleted';
 
@@ -29,12 +33,20 @@ const runDeletedMarker = (root: string, runId: string) =>
  * missing record as "nobody needs this": without the note it can also mean a wrong run store.
  */
 export async function markArchivedRunDeleted(root: string, runId: string): Promise<void> {
-  if (existsSync(storageArchiveManifest(root, runId)))
-    await writeFile(runDeletedMarker(root, runId), `${new Date().toISOString()}\n`);
+  const marker = runDeletedMarker(root, runId);
+  // Neither the archive directory nor the note may lead somewhere else.
+  if (!(await isDirectory(path.dirname(marker))) || isArchivedRunDeleted(root, runId)) return;
+  await writeFile(marker, `${new Date().toISOString()}\n`, { flag: 'wx' });
 }
 
 export const isArchivedRunDeleted = (root: string, runId: string): boolean =>
-  existsSync(runDeletedMarker(root, runId));
+  Boolean(lstatSync(runDeletedMarker(root, runId), { throwIfNoEntry: false })?.isFile());
+
+/** Why a run's archive stays as a whole, or which of its entries another run still needs. */
+export interface ArchiveHolds {
+  run?: string;
+  referenced: ReadonlySet<ArchivedStorageEntry>;
+}
 
 export interface ArchivePurgeOptions {
   archiveRoot: string;
@@ -42,13 +54,16 @@ export interface ArchivePurgeOptions {
   maxAgeMs: number;
   now?: number;
   dryRun: boolean;
+  /** Keeps runs from being admitted while a decision is made and carried out. */
+  fence: (operation: () => Promise<void>) => Promise<void>;
   /**
-   * Why a run's archived storage stays, or undefined. Asked with one run id, then again right
-   * before its bytes go, so a run that came back into use since keeps them.
+   * Reads what needs awaiting for these entries, and returns the decision itself: synchronous and
+   * made from the runs as they are when it is called, so nothing can change before the storage goes.
    */
-  holdRun: (runId: string) => Promise<string | undefined>;
-  /** Whether a run that is itself held names this storage, archived under another run. */
-  isReferenced: (entry: Pick<ArchivedStorageEntry, 'store' | 'source'>) => Promise<boolean>;
+  holds: (
+    runId: string | undefined,
+    entries: readonly ArchivedStorageEntry[],
+  ) => Promise<() => ArchiveHolds>;
 }
 
 /**
@@ -80,19 +95,22 @@ interface ExpiredEntry {
   directory: string;
 }
 
+async function readEntries(root: string, key: string): Promise<ArchivedStorageEntry[]> {
+  const file = storageArchiveManifest(root, key);
+  if (!existsSync(file)) return [];
+  const manifest: StorageArchiveManifest = JSON.parse(await readFile(file, 'utf8'));
+  return manifest.entries.filter(isArchiveEntry);
+}
+
 async function expiredEntries(
   options: ArchivePurgeOptions,
   key: string,
   now: number,
 ): Promise<ExpiredEntry[]> {
-  const file = storageArchiveManifest(options.archiveRoot, key);
-  if (!existsSync(file)) return [];
-  const manifest: StorageArchiveManifest = JSON.parse(await readFile(file, 'utf8'));
   const expired: ExpiredEntry[] = [];
-  for (const entry of manifest.entries) {
-    if (!isArchiveEntry(entry) || !entry.completedAt) continue;
+  for (const entry of await readEntries(options.archiveRoot, key)) {
     // An unreadable time compares false, so its storage stays.
-    if (!(now - Date.parse(entry.completedAt) >= options.maxAgeMs)) continue;
+    if (!entry.completedAt || !(now - Date.parse(entry.completedAt) >= options.maxAgeMs)) continue;
     const directory = generationDirectory(options.archiveRoot, key, entry);
     // Already purged, or restored by an operator.
     if (directory && (await isDirectory(directory))) expired.push({ entry, directory });
@@ -100,48 +118,75 @@ async function expiredEntries(
   return expired;
 }
 
+/** Delete what a decision already took out of the archive, now or before the gateway stopped. */
+async function removeDetached(root: string, key: string, now: number): Promise<void> {
+  const detached = (await readdir(path.join(root, key))).filter(
+    (name) => name.startsWith(PURGING) && UUID.test(name.slice(PURGING.length)),
+  );
+  if (!detached.length) return;
+  const generations = new Set(detached.map((name) => name.slice(PURGING.length)));
+  const entries = (await readEntries(root, key)).filter((entry) => {
+    const directory = generationDirectory(root, key, entry);
+    return directory !== undefined && generations.has(path.basename(directory));
+  });
+  await saveManifest(storageArchiveManifest(root, key), {
+    runId: key,
+    entries: entries.map((entry) => ({
+      ...entry,
+      state: 'purged',
+      purgedAt: entry.purgedAt ?? new Date(now).toISOString(),
+    })),
+  });
+  for (const name of detached)
+    await rm(path.join(root, key, name), { recursive: true, force: true });
+}
+
 async function purgeKey(
   options: ArchivePurgeOptions,
   key: string,
   now: number,
 ): Promise<{ purged?: RunArchivePurge['purged'][number]; held?: string }> {
-  const hold = async () => (SLOT_SCAFFOLDING.test(key) ? undefined : options.holdRun(key));
+  const { archiveRoot } = options;
+  if (!options.dryRun) await removeDetached(archiveRoot, key, now);
   const expired = await expiredEntries(options, key, now);
   if (!expired.length) return {};
-  const held = await hold();
-  if (held) return { held };
-  let entries = 0;
-  let bytes = 0;
-  let referenced = false;
-  for (const { entry, directory } of expired) {
-    if (await options.isReferenced(entry)) {
-      referenced = true;
-      continue;
-    }
-    const size = await diskBytes(directory);
-    if (!options.dryRun) {
-      const heldNow = await hold();
-      if (heldNow)
-        return { held: heldNow, ...(entries ? { purged: { key, entries, bytes } } : {}) };
-      // Recorded first: a purge cut short leaves the directory, and the next pass finishes it.
-      await saveManifest(storageArchiveManifest(options.archiveRoot, key), {
-        runId: key,
-        entries: [{ ...entry, state: 'purged', purgedAt: new Date(now).toISOString() }],
-      });
-      await rm(directory, { recursive: true, force: true });
-    }
-    entries++;
-    bytes += size;
+  const sizes = new Map<ExpiredEntry, number>();
+  for (const item of expired) sizes.set(item, await diskBytes(item.directory));
+  let gone: ExpiredEntry[] = [];
+  let held: string | undefined;
+  const decide = async (remove: boolean) => {
+    const holds = await options.holds(
+      SLOT_SCAFFOLDING.test(key) ? undefined : key,
+      expired.map(({ entry }) => entry),
+    );
+    // From here to the last rename nothing awaits, so no run can come back into use in between.
+    const { run, referenced } = holds();
+    gone = run ? [] : expired.filter(({ entry }) => !referenced.has(entry));
+    held = run ?? (referenced.size ? 'referenced by another run' : undefined);
+    if (remove)
+      for (const { directory } of gone)
+        renameSync(
+          directory,
+          path.join(path.dirname(directory), `${PURGING}${path.basename(directory)}`),
+        );
+  };
+  if (options.dryRun) await decide(false);
+  else {
+    await options.fence(() => decide(true));
+    await removeDetached(archiveRoot, key, now);
   }
+  const bytes = gone.reduce((total, item) => total + sizes.get(item)!, 0);
   return {
-    ...(entries ? { purged: { key, entries, bytes } } : {}),
-    ...(referenced ? { held: 'referenced by another run' } : {}),
+    ...(gone.length ? { purged: { key, entries: gone.length, bytes } } : {}),
+    ...(held ? { held } : {}),
   };
 }
 
 /** Whether `key` holds archived paths of its own, read without opening its manifest. */
 async function hasGenerations(root: string, key: string): Promise<boolean> {
-  return (await readdir(path.join(root, key))).some((name) => UUID.test(name));
+  return (await readdir(path.join(root, key))).some(
+    (name) => UUID.test(name) || name.startsWith(PURGING),
+  );
 }
 
 /**
@@ -157,7 +202,7 @@ export async function purgeStorageArchives(options: ArchivePurgeOptions): Promis
   if (!options.dryRun) await assertArchiveRoot(options.archiveRoot);
   for (const entry of await readdir(options.archiveRoot, { withFileTypes: true })) {
     const key = entry.name;
-    if (!entry.isDirectory() || !(UUID.test(key) || SLOT_SCAFFOLDING.test(key))) continue;
+    if (!entry.isDirectory() || !(RUN_KEY.test(key) || SLOT_SCAFFOLDING.test(key))) continue;
     try {
       if (!(await hasGenerations(options.archiveRoot, key))) continue;
       await serializeArchiveOperation(

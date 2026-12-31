@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -13,7 +22,7 @@ import {
   stageStoragePaths,
   storageArchiveManifest,
 } from '../../runs/storage-archive.js';
-import { markArchivedRunDeleted } from '../../runs/storage-archive-purge.js';
+import { isArchivedRunDeleted, markArchivedRunDeleted } from '../../runs/storage-archive-purge.js';
 import {
   createRun,
   deleteRun,
@@ -37,6 +46,7 @@ const deps = (overrides: Partial<ArchivePurgeDeps> = {}): ArchivePurgeDeps => ({
   projectRepo: async () => 'o/r',
   openPrs: async () => [],
   holdsSlot: async () => false,
+  withBundleLock: async (operation) => operation(),
   ...overrides,
 });
 
@@ -114,7 +124,6 @@ test('a failed run nobody archived is swept, then its archive is purged once it 
     {
       ...RUN_RETENTION_DEPS,
       ...deps(),
-      withBundleLock: async <T>(operation: () => Promise<T>) => operation(),
     },
   );
   assert.ok(swept.runs.includes(failed.id));
@@ -181,20 +190,22 @@ test('expired archives stay while their run is active, kept, on an open PR or ho
   assert.equal(unread.held['PR state unknown'], 2);
 });
 
-test('storage a held run still references stays, archived under another run', async (t) => {
-  const f = await fixture(t);
+/** `reader` names the bundle archived under `owner`; both have ended. */
+async function sharedBundle(f: Awaited<ReturnType<typeof fixture>>) {
   const digest = 'a'.repeat(64);
   const owner = await f.run({ familyId: 'owner', artifactBundle: bundle(digest) });
-  const reader = await f.run({
-    familyId: 'reader',
-    status: 'monitoring',
-    completedAt: undefined,
-    artifactBundle: bundle(digest),
-  });
+  const reader = await f.run({ familyId: 'reader', artifactBundle: bundle(digest) });
   const directory = path.join(f.roots.bundles!.root, 'sha256', digest);
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, 'manifest.json'), '{}');
   await f.archive(owner.id, [{ source: directory, store: 'run-bundles' }]);
+  return { owner, reader };
+}
+
+test('storage a held run still references stays, archived under another run', async (t) => {
+  const f = await fixture(t);
+  const { owner, reader } = await sharedBundle(f);
+  updateRun(reader.id, { status: 'monitoring', completedAt: undefined });
   const held = await f.purge(false);
   assert.deepEqual(held.purged, []);
   assert.deepEqual(held.held, { 'referenced by another run': 1 });
@@ -207,15 +218,80 @@ test('storage a held run still references stays, archived under another run', as
   );
 });
 
-test('a run that comes back into use between the listing and the removal keeps its archive', async (t) => {
+test('a reader that only holds its slot keeps storage archived under another run', async (t) => {
+  const f = await fixture(t);
+  const { owner, reader } = await sharedBundle(f);
+  const result = await f.purge(false, { holdsSlot: async (run) => run.id === reader.id });
+  assert.deepEqual(result.purged, []);
+  assert.deepEqual(result.held, { 'referenced by another run': 1 });
+  assert.equal(await f.kept(owner.id), true);
+});
+
+for (const who of ['owner', 'reader'] as const)
+  test(`an archive stays when its ${who} is tagged keep while the purge is deciding`, async (t) => {
+    const f = await fixture(t);
+    const runs = await sharedBundle(f);
+    const result = await f.purge(false, {
+      // The last thing read before the decision: the tag lands after every earlier check.
+      holdsSlot: async () => {
+        updateRun(runs[who].id, { tags: ['keep'] });
+        return false;
+      },
+    });
+    assert.deepEqual(result.purged, []);
+    assert.equal(await f.kept(runs.owner.id), true);
+  });
+
+test('a recently failed follow-up keeps the archives of the family it would replay from', async (t) => {
+  const f = await fixture(t);
+  const parent = await f.run({ familyId: 'family', completedAt: new Date(0).toISOString() });
+  await f.archiveTask(parent);
+  const now = later();
+  const child = await f.run({
+    familyId: 'family',
+    parentRunId: parent.id,
+    flowType: 'pr-complete',
+    status: 'failed',
+    completedAt: new Date(now - DAY_MS).toISOString(),
+  });
+  assert.deepEqual((await f.purge(false, {}, now)).held, {
+    'inherited by an unsettled follow-up': 1,
+  });
+  updateRun(child.id, { completedAt: new Date(now - 8 * DAY_MS).toISOString() });
+  assert.equal((await f.purge(false, {}, now)).purged.length, 1);
+});
+
+test('a reference-only import, whose run id is not a uuid, expires like any run', async (t) => {
+  const f = await fixture(t);
+  const source = path.join(f.roots.taskRoots[0]!, 'imported');
+  await mkdir(source, { recursive: true });
+  await writeFile(path.join(source, 'bytes'), 'x');
+  const id = 'ref-1a2b3c4d-0123456789ab';
+  await f.archive(id, [{ source, store: 'task-dirs' }]);
+  await markArchivedRunDeleted(f.roots.archiveRoot, id);
+  assert.deepEqual(
+    (await f.purge(false)).purged.map((entry) => entry.key),
+    [id],
+  );
+});
+
+test('the deletion note never writes through a link, and a link is not a note', async (t) => {
   const f = await fixture(t);
   const run = await f.run();
   await f.archiveTask(run);
-  let checks = 0;
-  const result = await f.purge(false, { holdsSlot: async () => ++checks > 1 });
-  assert.deepEqual(result.purged, []);
-  assert.deepEqual(result.held, { 'holds its slot': 1 });
-  assert.equal(await f.kept(run.id), true);
+  const { archiveRoot } = f.roots;
+  const outside = path.join(path.dirname(archiveRoot), 'outside');
+  await mkdir(outside);
+  await writeFile(path.join(outside, 'file'), 'precious');
+  const marker = path.join(archiveRoot, run.id, 'run-deleted');
+  await symlink(path.join(outside, 'file'), marker);
+  await assert.rejects(markArchivedRunDeleted(archiveRoot, run.id), /EEXIST/);
+  assert.equal(await readFile(path.join(outside, 'file'), 'utf8'), 'precious');
+  assert.equal(isArchivedRunDeleted(archiveRoot, run.id), false);
+  const linked = '22222222-3333-4444-5555-666666666666';
+  await symlink(outside, path.join(archiveRoot, linked));
+  await markArchivedRunDeleted(archiveRoot, linked);
+  assert.deepEqual(await readdir(outside), ['file']);
 });
 
 test('an archive with no run record is purged only when the run was deleted here', async (t) => {
@@ -244,15 +320,13 @@ test('orphan slot scaffolding expires too; other tenants of the archive root are
   await mkdir(source, { recursive: true });
   await writeFile(path.join(source, 'bytes'), 'x');
   await f.archive('slot-scaffolding-slot-1', [{ source, store: 'slot-scaffolding' }]);
-  const tenants = [
-    'run-bundle-media/a/b',
-    'bundle-housekeeping/c',
-    'bundle-records-2026-01-01T00/d',
-  ];
+  // Shaped like an expired run archive, so only their names tell them apart.
+  const tenants = ['run-bundle-media', 'bundle-housekeeping', 'bundle-records-2026-01-01T00'];
   for (const tenant of tenants) {
-    const file = path.join(f.roots.archiveRoot, tenant);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, 'tenant');
+    const bytes = path.join(f.roots.taskRoots[0]!, tenant);
+    await mkdir(bytes, { recursive: true });
+    await writeFile(path.join(bytes, 'bytes'), 'tenant');
+    await f.archive(tenant, [{ source: bytes, store: 'bundle-housekeeping' }]);
   }
   await writeFile(path.join(f.roots.archiveRoot, 'native-journals.json'), '{}');
   const result = await f.purge(false);
@@ -260,23 +334,24 @@ test('orphan slot scaffolding expires too; other tenants of the archive root are
     result.purged.map((entry) => entry.key),
     ['slot-scaffolding-slot-1'],
   );
+  assert.deepEqual(result.held, {}, 'other tenants are not even asked about');
   assert.deepEqual(result.failed, []);
-  for (const tenant of [...tenants, 'native-journals.json'])
-    assert.ok(existsSync(path.join(f.roots.archiveRoot, tenant)), tenant);
+  for (const tenant of tenants) assert.equal(await f.kept(tenant), true, tenant);
+  assert.ok(existsSync(path.join(f.roots.archiveRoot, 'native-journals.json')));
 });
 
-test('a purge cut short after its record finishes on the next pass', async (t) => {
+test('a purge cut short after its decision finishes on the next pass', async (t) => {
   const f = await fixture(t);
   const run = await f.run();
   await f.archiveTask(run);
-  const file = storageArchiveManifest(f.roots.archiveRoot, run.id);
-  const manifest = await f.manifest(run.id);
-  manifest.entries[0].state = 'purged';
-  manifest.entries[0].purgedAt = new Date().toISOString();
-  await writeFile(file, JSON.stringify(manifest));
-  const result = await f.purge(false);
-  assert.equal(result.purged.length, 1);
-  assert.equal(existsSync(manifest.entries[0].destination), false);
+  const directory = path.join(f.roots.archiveRoot, run.id);
+  const generation = (await readdir(directory)).find((name) => name !== 'manifest.json')!;
+  await rename(path.join(directory, generation), path.join(directory, `.purging-${generation}`));
+  await f.purge(true);
+  assert.ok((await readdir(directory)).includes(`.purging-${generation}`), 'not by a dry run');
+  assert.deepEqual((await f.purge(false)).failed, []);
+  assert.deepEqual(await readdir(directory), ['manifest.json']);
+  assert.equal((await f.manifest(run.id)).entries[0].state, 'purged');
 });
 
 test('an archive moved to another root is purged there, not at its recorded path', async (t) => {
@@ -296,11 +371,13 @@ test('an archive moved to another root is purged there, not at its recorded path
   assert.ok(existsSync(manifest.entries[0].destination), 'nothing outside the current root goes');
 });
 
-test('0 days keeps every archive, and an isolated run store never reads the default one', async (t) => {
+test('archives are kept by default, and an isolated run store never reads the default archive', async (t) => {
   const f = await fixture(t);
   const run = await f.run();
   await f.archiveTask(run);
-  const off = await f.purge(false, { archiveRetentionDays: () => 0 });
+  const off = await f.purge(false, {
+    archiveRetentionDays: ARCHIVE_PURGE_DEPS.archiveRetentionDays,
+  });
   assert.match(off.skipped ?? '', /archiveRetentionDays is 0/);
   assert.equal(await f.kept(run.id), true);
   assert.deepEqual(await readdir(f.roots.archiveRoot), [run.id]);

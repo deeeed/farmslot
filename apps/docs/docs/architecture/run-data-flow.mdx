@@ -124,9 +124,9 @@ Every run on an open PR, or whose PR state is unknown, is kept whatever its age,
 and so is the rest of its run family. An unsettled follow-up keeps its run
 family, and an in-flight review keeps the prior run it reads. Task pins and review
 workspaces can be recreated, so retention deletes them. Restore from the archive
-is manual, and only until the archive expires: storage archived longer than
-`runBundleRetention.archiveRetentionDays` (default 30 days, `0` keeps it forever)
-is deleted, unless its run is held by the rules above.
+is manual. Archives are kept forever by default. Setting
+`runBundleRetention.archiveRetentionDays` to a positive number deletes storage
+archived longer than that, unless its run is held by the rules above.
 
 ## Known limitations
 

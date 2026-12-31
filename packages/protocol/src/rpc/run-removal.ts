@@ -15,6 +15,8 @@ export interface RunBundleCollection {
 
 export interface RunDeleteResult {
   ok: boolean;
+  /** Why the run's backlog item or work graph was not updated; the run itself is deleted. */
+  linkError?: string;
   /** Present when `collectBundles` was asked for. */
   bundles?: RunBundleCollection;
 }
@@ -28,6 +30,8 @@ export interface RunBulkDeleteParams {
 export interface RunBulkDeleteResult {
   deleted: number;
   deletedRunIds?: string[];
+  /** Deleted runs whose backlog item or work graph was not updated, with the reason. */
+  linkErrors?: { runId: string; reason: string }[];
   /** Runs left in place, with the reason. */
   skipped?: { runId: string; reason: string }[];
   /** Present when `collectBundles` was asked for. */

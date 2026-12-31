@@ -23,7 +23,7 @@ const home = mkdtempSync(path.join(tmpdir(), 'run-delete-rpc-'));
 process.env.FARMSLOT_HOME = home;
 
 await import('../../runtime/mock-pty.test-support.js');
-const { createRun, deleteRun, getRun, persistRunNow, runsDirectory, updateRun } =
+const { archiveRun, createRun, deleteRun, getRun, persistRunNow, runsDirectory, updateRun } =
   await import('../../runs/store.js');
 const { runBundleHome } = await import('../../run-completion/retained-artifacts.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } =
@@ -163,6 +163,9 @@ test('several runs: active ones stay, and a bundle goes with its last reference'
   const own = await retain(first, 'first and second only');
   const shared = await retain(second, 'a surviving run reads this');
   updateRun(reader.id, { artifactBundle: getRun(second.id)!.artifactBundle });
+  assert.equal(await archiveRun(reader.id), true);
+  // Retention renames a bundle aside and finishes moving it outside the store lock.
+  await mkdir(path.join(store.root, 'sha256', `.retention-${reader.id}`));
 
   const missing = '11111111-2222-3333-4444-555555555555';
   const result = await cli(
@@ -176,7 +179,8 @@ test('several runs: active ones stay, and a bundle goes with its last reference'
     '--yes',
   );
   assert.equal(result.code, 1, 'runs the caller named are still there');
-  const { data } = JSON.parse(result.stdout);
+  const { data, exitCode } = JSON.parse(result.stdout);
+  assert.equal(exitCode, 1, 'the envelope says so too');
   assert.equal(data.deleted, 2);
   assert.deepEqual(data.deletedRunIds, [first.id, second.id]);
   assert.deepEqual(
@@ -185,7 +189,39 @@ test('several runs: active ones stay, and a bundle goes with its last reference'
   );
   assert.ok(data.bundles.reclaimedBytes > 0);
   assert.equal(data.bundles.error, undefined);
-  assert.ok(getRun(active.id) && getRun(reader.id));
+  assert.ok(getRun(active.id));
   assert.equal(existsSync(own), false);
-  assert.ok(existsSync(shared), 'a run that was not deleted still reads this bundle');
+  assert.ok(existsSync(shared), 'an archived run still reads this bundle');
+});
+
+test('a run whose backlog link cannot be updated is still reported deleted, and its bundle goes', async (t) => {
+  const backlog = await import('../../backlog/store.js');
+  const run = await endedRun(t, { status: 'failed' });
+  const directory = await retain(run, 'deleted although its link update failed');
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: 'run-delete',
+      title: 'Linked to the deleted run',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'system' },
+  );
+  backlog.mutateBacklogItemForTests(item.id, (linked) => {
+    linked.status = 'failed';
+    linked.runId = run.id;
+  });
+  backlog.initBacklogStore(() => {
+    throw new Error('backlog listener is gone');
+  });
+  t.after(() => backlog.initBacklogStore(() => {}));
+
+  const deleted = await cli('--json', 'run', 'delete', run.id, '--yes');
+  assert.equal(deleted.code, 0, deleted.stdout);
+  const { data } = JSON.parse(deleted.stdout);
+  assert.deepEqual(data.deletedRunIds, [run.id]);
+  assert.deepEqual(data.linkErrors, [{ runId: run.id, reason: 'backlog listener is gone' }]);
+  assert.equal(getRun(run.id), undefined);
+  assert.equal(existsSync(directory), false);
 });

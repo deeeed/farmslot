@@ -33,8 +33,10 @@ async function reclaimUnreferencedBundles(
   const digestRoot = path.join(store.root, 'sha256');
   await mkdir(digestRoot, { recursive: true });
   for (const digest of await readdir(digestRoot)) {
+    // A named collection never looks at the rest, such as a bundle retention is still moving out.
+    if (only && !only.has(digest)) continue;
     const directory = bundleDirectory(store, digest);
-    if (pinned.has(digest) || referenced.has(digest) || (only && !only.has(digest))) continue;
+    if (pinned.has(digest) || referenced.has(digest)) continue;
     reclaimedBytes += (await readBundleRecord(store, digest)) ?? (await physicalBytes(directory));
     await rm(directory, { recursive: true });
     for (const record of runBundleRecordPaths(store.root, digest)) {

@@ -120,7 +120,7 @@ export function drainFreedClaims(
  * The claims whose queue `leases` stand in, read BEFORE they are released. Leaving a queue frees no
  * claim, yet the run that left may have been the blocked head everyone behind it was waiting for:
  * pass these to {@link drainClaimIds} once the release is done. A claim whose recorded blocker still
- * holds is left out: that lease may predate `claims`, which the drain's own re-check cannot see.
+ * holds and predates `claims` is left out: the drain's own re-check cannot see that holder.
  */
 export function queuedClaimIds(
   snapshot: RuntimeCapabilityStoreSnapshot,
@@ -129,7 +129,10 @@ export function queuedClaimIds(
   return leases.flatMap(({ wait, ...lease }) =>
     wait?.kind === 'scoped-claim' &&
     lease.state === 'queued' &&
-    !snapshot.leases.some((other) => other.id === wait.blockingLeaseId && holdsClaim(other))
+    !snapshot.leases.some(
+      (other) =>
+        other.id === wait.blockingLeaseId && other.claims === undefined && holdsClaim(other),
+    )
       ? [wait.claimId]
       : [],
   );

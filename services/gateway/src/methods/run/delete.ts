@@ -87,6 +87,22 @@ async function collectDeletedRunBundles(
   return { reclaimedBytes, ...(errors.size ? { error: [...errors].join('; ') } : {}) };
 }
 
+/**
+ * Settle a deleted run's backlog item and work graph. The run is gone, so a failure is reported
+ * with the deletion instead of replacing it: a caller told "failed" would retry a missing run.
+ */
+async function settleDeletedRun(runId: string, emit: Emit): Promise<string | undefined> {
+  let linkError: string | undefined;
+  try {
+    await reconcileDeletedRun(runId);
+  } catch (error) {
+    linkError = error instanceof Error ? error.message : String(error);
+    console.warn(`[run] deleted ${runId} but not its links: ${linkError}`);
+  }
+  emit(Events.RUN_DELETED, { runId });
+  return linkError;
+}
+
 export async function runDelete(
   params: RunDeleteParams,
   emit: Emit,
@@ -96,10 +112,10 @@ export async function runDelete(
   const refs = params.collectBundles ? bundleRefs(run) : [];
   const ok = await withTerminalRunSlotReleased(run, emit, slot, () => deleteRunEvict(params.runId));
   if (!ok) throw new Error(`Run not found: ${params.runId}`);
-  await reconcileDeletedRun(params.runId);
-  emit(Events.RUN_DELETED, { runId: params.runId });
+  const linkError = await settleDeletedRun(params.runId, emit);
   return {
     ok: true,
+    ...(linkError ? { linkError } : {}),
     ...(params.collectBundles ? { bundles: await collectDeletedRunBundles(refs) } : {}),
   };
 }
@@ -109,40 +125,37 @@ export async function runBulkDelete(
   emit: Emit,
 ): Promise<RunBulkDeleteResult> {
   const deletedRunIds: string[] = [];
+  const linkErrors: { runId: string; reason: string }[] = [];
   const skipped: { runId: string; reason: string }[] = [];
   const refs: RunArtifactBundleRef[] = [];
-  for (const id of params.runIds) {
-    let evicted = false;
+  for (const runId of params.runIds) {
     try {
-      const run = getRun(id);
+      const run = getRun(runId);
       const runRefs = params.collectBundles ? bundleRefs(run) : [];
-      evicted = await withTerminalRunSlotReleased(run, emit, ARCHIVE_SLOT_RELEASE, () =>
-        deleteRunEvict(id),
+      const evicted = await withTerminalRunSlotReleased(run, emit, ARCHIVE_SLOT_RELEASE, () =>
+        deleteRunEvict(runId),
       );
       if (!evicted) {
-        skipped.push({ runId: id, reason: `Run not found: ${id}` });
+        skipped.push({ runId, reason: `Run not found: ${runId}` });
         continue;
       }
       refs.push(...runRefs);
-      deletedRunIds.push(id);
-      await reconcileDeletedRun(id);
     } catch (err) {
-      // Bulk deletion is intentionally best-effort: one run may still be
-      // reconciling its backlog link, while independent selected runs remain
-      // safe to delete and must not be stranded behind it.
+      // Bulk deletion is intentionally best-effort: one run that cannot be deleted
+      // must not strand the independent selected runs behind it.
       const reason = err instanceof Error ? err.message : String(err);
-      console.warn(`[run] bulk delete ${evicted ? 'left links of' : 'skipped'} ${id}: ${reason}`);
-      // Once evicted the run is gone, whatever became of its backlog link: clients must drop it.
-      if (!evicted) {
-        skipped.push({ runId: id, reason });
-        continue;
-      }
+      console.warn(`[run] bulk delete skipped ${runId}: ${reason}`);
+      skipped.push({ runId, reason });
+      continue;
     }
-    emit(Events.RUN_DELETED, { runId: id });
+    deletedRunIds.push(runId);
+    const linkError = await settleDeletedRun(runId, emit);
+    if (linkError) linkErrors.push({ runId, reason: linkError });
   }
   return {
     deleted: deletedRunIds.length,
     deletedRunIds,
+    ...(linkErrors.length ? { linkErrors } : {}),
     skipped,
     ...(params.collectBundles ? { bundles: await collectDeletedRunBundles(refs) } : {}),
   };

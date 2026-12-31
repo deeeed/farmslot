@@ -75,7 +75,8 @@ export function commandPathOf(cmd: Command): string {
 export interface EnvelopeEmitter {
   /** True under --json or non-TTY stdout; human rendering must be skipped. */
   machine: boolean;
-  ok(data: unknown): void;
+  /** `exitCode` is for a command that did what it could but not all it was asked to. */
+  ok(data: unknown, exitCode?: number): void;
   /** Emits an error envelope (machine) or teach-the-escape text (human); never exits 0. */
   fail(err: unknown): void;
 }
@@ -85,8 +86,9 @@ export function createEmitter(output: OutputContext, cmd: Command): EnvelopeEmit
   const machine = isMachineMode(output);
   return {
     machine,
-    ok(data: unknown): void {
-      output.writeJson(okEnvelope(command, data));
+    ok(data: unknown, exitCode = 0): void {
+      output.writeJson({ ...okEnvelope(command, data), exitCode });
+      if (exitCode) process.exitCode = exitCode;
     },
     fail(err: unknown): void {
       if (machine) {
