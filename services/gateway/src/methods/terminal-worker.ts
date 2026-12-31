@@ -164,14 +164,10 @@ async function hasVerifiedLinkedWorkerPty(key: string, worker: TmuxWorkerRef): P
   return isLinkedPtyAuthorityCurrent(attached.assertCurrent);
 }
 
-async function resolveWorkerPool(worker: TmuxWorkerRef): Promise<PoolConfig> {
-  const pool = resolveMachinePoolConfig(await loadPoolConfigs(), worker.nodeId);
-  if (!pool) throw new Error(`pool config for tmux worker node ${worker.nodeId} was not found`);
-  return pool;
-}
-
 async function resolveWorkerPtyOptions(worker: TmuxWorkerRef): Promise<PtyAttachOptions> {
-  const pool = await resolveWorkerPool(worker);
+  const pools = await loadPoolConfigs();
+  const pool = resolveMachinePoolConfig(pools, worker.nodeId);
+  if (!pool) throw new Error(`pool config for tmux worker node ${worker.nodeId} was not found`);
   if (usesNodeLink(worker.nodeId)) return buildLinkedWorkerPtyOptions(worker, pool);
   if (isLocal(pool.host, pool.machine)) return {};
   throw terminalLinkDisabled(pool.machine);
@@ -339,9 +335,10 @@ export async function terminalWorkerScroll(
     await assertTmuxWorkerControlAllowed(params.worker);
     const { nodeId } = params.worker;
     const linked = usesNodeLink(nodeId);
-    const pool = linked ? undefined : await resolveWorkerPool(params.worker);
-    const local = pool !== undefined && isLocal(pool.host, pool.machine);
-    requireTerminalTransport(nodeId, local, linked);
+    // A node without a pool file has no setting that turns its link off.
+    const pool = resolveMachinePoolConfig(await loadPoolConfigs(), nodeId);
+    const local = !linked && pool !== undefined && isLocal(pool.host, pool.machine);
+    if (pool) requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;
     if (getNode(nodeId)) {
       try {
