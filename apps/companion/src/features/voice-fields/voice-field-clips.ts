@@ -13,8 +13,6 @@ export function unnamedField(): string {
 const UNNAMED_PREFIX = 'unnamed:';
 let unnamed = 0;
 
-const KEEP_MS = 7 * 24 * 60 * 60_000;
-
 /** Hands a transcribed clip to its field. False when another view of that field has taken it. */
 export function deliverFieldClip(
   store: Pick<VoiceClipStore, 'beginDelivery' | 'complete'>,
@@ -28,17 +26,14 @@ export function deliverFieldClip(
 }
 
 /**
- * Deletes the recordings no field will ask for, when none is on screen yet: those of unnamed fields,
- * and those a week old. A card that was answered or a gate that was closed never shows its field
- * again, and nothing else lists them.
+ * Deletes the recordings of unnamed fields when none is on screen yet. They were for a form that
+ * drops its text when it closes, such as a new chat, so nothing can ask for them again.
  */
 export function discardForgottenFieldClips(
   store: Pick<VoiceClipStore, 'getSnapshot' | 'discard'>,
-  now: number,
 ): void {
   for (const clip of store.getSnapshot()) {
     if (clip.scope !== VOICE_FIELD_CLIP_SCOPE) continue;
-    if (clip.field?.startsWith(UNNAMED_PREFIX) || now - clip.createdAt > KEEP_MS)
-      store.discard(clip.id);
+    if (clip.field?.startsWith(UNNAMED_PREFIX)) store.discard(clip.id);
   }
 }

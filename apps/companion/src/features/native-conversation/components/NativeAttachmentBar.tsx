@@ -24,7 +24,6 @@ import {
   readAndDeleteRecordedAudio,
   readPickedAttachmentAsset,
   remainingAttachmentSlots,
-  stopAndDeleteRecording,
   stripDataUriPrefix,
   supportedMimeTypesForCapabilities,
   utf8ToBase64,
@@ -38,6 +37,14 @@ import {
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { resolveAttachmentImageUri } from '../../../lib/universal-visual-feedback';
 import { activeMic } from '../active-mic';
+import { AttachmentRecorder } from '../attachment-recorder';
+
+const ATTACHMENT_AUDIO: RecordingConfig = {
+  sampleRate: 16000,
+  channels: 1,
+  encoding: 'pcm_16bit',
+  output: { primary: { enabled: true } },
+};
 
 export interface NativeAttachmentPayloadInput {
   filename: string;
@@ -190,7 +197,7 @@ export function NativeAttachmentPickerModal({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const audioRecorder = useAudioRecorder();
-  const recordingRef = useRef(false);
+  const audioBusyRef = useRef(false);
   const pickingRef = useRef(false);
   const pendingLiveCaptureRef = useRef(false);
   const pickerSessionRef = useRef(0);
@@ -205,38 +212,36 @@ export function NativeAttachmentPickerModal({
   const imagePickerAvailable = isImagePickerNativeAvailable();
   const documentPickerAvailable = isDocumentPickerNativeAvailable();
 
-  const discardActiveRecording = useCallback(async () => {
-    if (!recordingRef.current) return;
-    recordingRef.current = false;
-    setRecording(false);
-    try {
-      await stopAndDeleteRecording(audioRecorderRef.current, deleteTempFile);
-    } catch {
-      // Recorder may already have stopped during modal dismissal/unmount.
-    }
-  }, []);
+  const [audio] = useState(
+    () =>
+      new AttachmentRecorder({
+        mic: activeMic,
+        start: () => audioRecorderRef.current.startRecording(ATTACHMENT_AUDIO),
+        stop: () => audioRecorderRef.current.stopRecording(),
+        deleteFile: deleteTempFile,
+        onRecording: setRecording,
+      }),
+  );
 
   useEffect(() => {
     if (!visible) {
       pickerSessionRef.current += 1;
-      if (recordingRef.current) {
-        void discardActiveRecording();
-      }
+      void audio.discard();
     }
-  }, [visible, discardActiveRecording]);
+  }, [visible, audio]);
 
   useEffect(
     () => () => {
       pickerSessionRef.current += 1;
-      void discardActiveRecording();
+      void audio.discard();
     },
-    [discardActiveRecording],
+    [audio],
   );
 
   /** Files still being read and a running recording are dropped, not attached. */
   const cancelPendingPick = () => {
     pickerSessionRef.current += 1;
-    void discardActiveRecording();
+    void audio.discard();
   };
 
   /** Whether the sheet was closed since the returned check was made. */
@@ -515,40 +520,25 @@ export function NativeAttachmentPickerModal({
   };
 
   const handleToggleAudioRecord = async () => {
+    if (audioBusyRef.current) return;
+    audioBusyRef.current = true;
     const closed = trackPickerSession();
     setStatusError('');
     try {
-      if (!recordingRef.current) {
-        await activeMic.take({ yieldMic: discardActiveRecording });
-        const perm = await ensureMicrophonePermission();
-        if (closed()) return;
-        if (!perm.granted) {
-          setStatusError(perm.message);
-          return;
-        }
-        const config: RecordingConfig = {
-          sampleRate: 16000,
-          channels: 1,
-          encoding: 'pcm_16bit',
-          output: { primary: { enabled: true } },
-        };
-        await audioRecorder.startRecording(config);
-        recordingRef.current = true;
-        if (closed()) {
-          await discardActiveRecording();
-          return;
-        }
-        setRecording(true);
+      if (!audio.recording) {
+        await audio.start(async () => {
+          const permission = await ensureMicrophonePermission();
+          if (!permission.granted && !closed()) setStatusError(permission.message);
+          return permission.granted;
+        });
         return;
       }
-      recordingRef.current = false;
-      setRecording(false);
-      const result = await audioRecorder.stopRecording();
-      if (!result?.fileUri) {
+      const fileUri = await audio.finish();
+      if (!fileUri) {
         if (!closed()) setStatusError('Recorded audio file was not saved.');
         return;
       }
-      const base64 = await readAndDeleteRecordedAudio(result.fileUri, readBase64, deleteTempFile);
+      const base64 = await readAndDeleteRecordedAudio(fileUri, readBase64, deleteTempFile);
       if (closed()) return;
       onAttach({
         filename: `audio-${Date.now()}.wav`,
@@ -557,9 +547,9 @@ export function NativeAttachmentPickerModal({
       });
       closeAll();
     } catch (cause) {
-      recordingRef.current = false;
-      setRecording(false);
       if (!closed()) setStatusError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      audioBusyRef.current = false;
     }
   };
 

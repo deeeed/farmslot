@@ -15,7 +15,7 @@ import {
   useVoiceClipOwner,
   useVoiceClips,
 } from '../voice-clips/use-voice-clips';
-import type { VoiceClip } from '../voice-clips/voice-clip';
+import { nextVoiceClipToDeliver, type VoiceClip } from '../voice-clips/voice-clip';
 import { voiceClips } from '../voice-clips/voice-clips';
 
 import { deliverFieldClip, unnamedField, VOICE_FIELD_CLIP_SCOPE } from './voice-field-clips';
@@ -153,13 +153,15 @@ export function VoiceFieldDictation({
   const field = named ?? own;
   const [opened, setOpened] = useState(false);
   const owned = useVoiceClips(useVoiceClipOwner(VOICE_FIELD_CLIP_SCOPE));
-  // A field that is locked takes no text, so it offers none.
-  const clips = editable ? owned.filter((clip) => clip.field === field) : [];
+  const focused = useSafeIsFocused();
+  // A locked field takes no text. One on a covered screen would take what was spoken into the same
+  // field on the screen above it.
+  const clips = editable && focused ? owned.filter((clip) => clip.field === field) : [];
 
   const text = useRef<FieldText>(undefined);
   text.current ??= new FieldText(value);
   text.current.render(value);
-  const next = clips.find((clip) => clip.stage === 'ready');
+  const next = nextVoiceClipToDeliver(clips);
   useEffect(() => {
     if (!next) return;
     deliverFieldClip(voiceClips, next, (transcript) =>

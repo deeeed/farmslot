@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { nextVoiceClipToDeliver } from '../voice-clips/voice-clip';
 import {
   createTestVoiceClips,
   flush,
@@ -62,19 +63,26 @@ test('a field shown twice takes a transcript once, and its recording is deleted'
   assert.deepEqual(removed, [TEST_RECORDING.fileUri]);
 });
 
-test('recordings no field will ask for are deleted, others stay', async () => {
-  const day = 24 * 60 * 60_000;
-  let now = 0;
-  const { store } = createTestVoiceClips({ now: () => now });
-  await store.add({ ...recording('gate:old'), id: 'old' });
-  await store.add({ ...TEST_RECORDING, id: 'old chat message' });
-  now = 6 * day;
-  await store.add({ ...recording('gate:recent'), id: 'recent' });
+test('two dictations join a field in the order they were spoken', async () => {
+  const { store } = createTestVoiceClips();
+  await store.add({ ...recording('gate:1'), id: 'first' });
+  await store.add({ ...recording('gate:1'), id: 'second' });
+  await flush();
+  const [first, second] = store.getSnapshot();
+  assert.ok(first && second);
+  assert.equal(nextVoiceClipToDeliver([{ ...first, stage: 'uploading' }, second]), undefined);
+  assert.equal(nextVoiceClipToDeliver([first, second])?.id, 'first');
+});
+
+test('only recordings of forms that dropped their text are deleted', async () => {
+  const { store } = createTestVoiceClips();
+  await store.add({ ...recording('gate:open'), id: 'gate' });
+  await store.add({ ...TEST_RECORDING, id: 'chat message' });
   await store.add({ ...recording(unnamedField()), id: 'unnamed' });
   await flush();
-  discardForgottenFieldClips(store, 8 * day);
+  discardForgottenFieldClips(store);
   assert.deepEqual(
     store.getSnapshot().map(({ id }) => id),
-    ['old chat message', 'recent'],
+    ['gate', 'chat message'],
   );
 });

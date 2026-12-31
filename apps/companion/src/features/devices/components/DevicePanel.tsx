@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
 import {
   canBootSimulator,
@@ -13,8 +13,8 @@ import {
   UNMANAGED_DEVICE_NOTICE,
 } from '@farmslot/protocol';
 
+import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import { showConfirm } from '../../../lib/feedback';
-import { colors } from '../../../lib/theme';
 import { quarantineReason } from '../device-fleet-model';
 import { deviceStyles as styles } from '../styles/device-styles';
 import { BOOT_SIMULATOR } from '../use-device-control';
@@ -93,11 +93,12 @@ function ControlBar({
         ) : (
           <>
             {asks ? (
-              <TextInput
+              <VoiceTextInput
+                voiceField={`device:${device.id}:reason`}
+                containerStyle={{ flex: 1 }}
                 testID="device-control-reason"
                 accessibilityLabel="Reason for taking control"
                 placeholder={`Reason (${DEFAULT_REASON})`}
-                placeholderTextColor={colors.textMuted}
                 value={reason}
                 onChangeText={setReason}
                 style={styles.input}

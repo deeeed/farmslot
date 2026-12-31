@@ -13,9 +13,9 @@ import { publicationGateColors } from '@farmslot/theme';
 import { openSourceLink } from '../lib/open-source-link';
 import { fonts } from '../lib/theme';
 
+import { ReviewVoiceInput } from './ReviewVoiceInput';
 import { useViewState } from './view-state';
 import { VisualClaimJudgment } from './VisualClaimJudgment';
-import { VoiceTextInput } from './VoiceTextInput';
 
 function ClaimState({
   claim,
@@ -228,7 +228,8 @@ export function AcceptanceClaimList({
                 </Text>
               ) : null}
               {claim.draft ? (
-                <VoiceTextInput
+                <ReviewVoiceInput
+                  about={`note:${claim.id}`}
                   testID={`criterion-note-${claim.id}`}
                   accessibilityLabel={claim.draft.choice === 'skip' ? 'Skip reason' : 'Note'}
                   value={claim.draft.note}
@@ -252,6 +253,7 @@ export function AcceptanceClaimList({
           ) : null}
           {!drafts && claim.judgment && claim.judgment.claim.status?.proofMode !== 'state' ? (
             <VisualClaimJudgment
+              place={testIDPrefix}
               row={claim.judgment}
               onRecord={onRecord}
               disabled={disabled || busy || submitting}

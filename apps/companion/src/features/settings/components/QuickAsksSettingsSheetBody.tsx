@@ -294,7 +294,6 @@ export function QuickAsksSettingsSheetBody() {
             placeholderTextColor={colors.textMuted}
           />
           <VoiceTextInput
-            voiceField="quick-ask:new"
             testID="companion-quick-asks-new-prompt"
             style={[styles.input, styles.textArea]}
             maxLength={QUICK_ASK_MAX_PROMPT_LENGTH}

@@ -7,7 +7,19 @@ import { publicationGateColors } from '@farmslot/theme';
 
 import { visualJudgmentAvailable } from '../lib/visual-claim-review';
 
-import { VoiceTextInput } from './VoiceTextInput';
+import { ReviewVoiceInput, type ReviewVoiceInputProps } from './ReviewVoiceInput';
+
+function JudgmentReason(input: ReviewVoiceInputProps) {
+  const palette = publicationGateColors[useColorScheme() === 'light' ? 'light' : 'dark'];
+  return (
+    <ReviewVoiceInput
+      placeholder="Reason"
+      placeholderTextColor={palette.secondary}
+      multiline
+      {...input}
+    />
+  );
+}
 
 /** Shared by the gate and Compare by AC. Only Issue asks a person for prose. */
 export function VisualClaimJudgment({
@@ -15,11 +27,13 @@ export function VisualClaimJudgment({
   onRecord,
   disabled = false,
   onBusyChange,
+  place = 'compare',
 }: {
   row: EvidenceReviewJudgmentRow;
   onRecord?: (id: string, verdict: 'confirmed' | 'rejected', reason?: string) => Promise<void>;
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  place?: string; // Tells apart the lists of one screen that show the same criterion.
 }) {
   const appearance = useColorScheme();
   const palette = publicationGateColors[appearance === 'light' ? 'light' : 'dark'];
@@ -80,14 +94,12 @@ export function VisualClaimJudgment({
       ) : row.reviewKind || row.pending ? (
         <>
           {issue || delegated ? (
-            <VoiceTextInput
+            <JudgmentReason
+              about={`${place}:judgment:${row.claim.id}`}
               accessibilityLabel={`Issue reason for ${row.claim.id}`}
-              placeholder="Reason"
-              placeholderTextColor={palette.secondary}
               value={reason}
               onChangeText={setReason}
               editable={!busy && !disabled}
-              multiline
               style={{ ...buttonStyle, color: palette.text, minHeight: 60 }}
             />
           ) : null}

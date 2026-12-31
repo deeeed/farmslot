@@ -67,8 +67,8 @@ export function NativeSessionSetup({
     <View testID="companion-native-setup" style={styles.card}>
       <Text style={styles.heading}>What would you like to work on?</Text>
       <VoiceTextInput
-        voiceField="new-chat"
         testID="companion-native-prompt"
+        accessibilityLabel="First message"
         style={[styles.input, { minHeight: 160, textAlignVertical: 'top' }]}
         multiline
         value={prompt}

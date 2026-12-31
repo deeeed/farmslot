@@ -54,8 +54,9 @@ function csv(value: string): string[] | undefined {
   return entries.length ? [...new Set(entries)] : undefined;
 }
 
+/** A new item has no name yet: what was dictated for one must not end up in another. */
 const voiceField = (item: BacklogItem | undefined, name: string) =>
-  `backlog:${item?.id ?? 'new'}:${name}`;
+  item && `backlog:${item.id}:${name}`;
 
 export function BacklogCreateForm({
   item,

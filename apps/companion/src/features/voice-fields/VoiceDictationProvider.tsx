@@ -10,7 +10,7 @@ import { VoiceFieldDictation } from './VoiceFieldDictation';
 export function VoiceDictationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     voiceClips.restore().then(
-      () => discardForgottenFieldClips(voiceClips, Date.now()),
+      () => discardForgottenFieldClips(voiceClips),
       (cause) => console.warn('[voice-fields] Could not read saved recordings:', cause),
     );
   }, []);

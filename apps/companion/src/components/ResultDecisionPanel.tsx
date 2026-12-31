@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -25,9 +25,11 @@ export function ResultDecisionPanel({
   disabled?: boolean;
   onAction: (actionId: ResultDecisionActionView['id'], reason: string) => void;
 }) {
-  const [reason, setReason] = useState('');
+  // Kept with its decision: another decision starts empty, without an effect that would also
+  // clear what a finished recording has just put in.
+  const [draft, setDraft] = useState({ decisionId: view.decisionId, reason: '' });
+  const reason = draft.decisionId === view.decisionId ? draft.reason : '';
   const [showDetail, setShowDetail] = useState(true);
-  useEffect(() => setReason(''), [view.decisionId]);
   return (
     <View testID="companion-result-decision">
       <Text style={styles.reason}>{view.reason}</Text>
@@ -69,7 +71,7 @@ export function ResultDecisionPanel({
                 accessibilityLabel="Why accept this result"
                 placeholder="Why accept this result"
                 value={reason}
-                onChangeText={setReason}
+                onChangeText={(text) => setDraft({ decisionId: view.decisionId, reason: text })}
                 multiline
                 style={styles.input}
               />

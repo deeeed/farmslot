@@ -1,5 +1,11 @@
-import { type ComponentType, createContext, type ReactNode, useContext } from 'react';
-import { type StyleProp, TextInput, type TextInputProps, type ViewStyle } from 'react-native';
+import { type ComponentType, createContext, type ReactNode, type Ref, useContext } from 'react';
+import {
+  type StyleProp,
+  TextInput,
+  type TextInputInstance,
+  type TextInputProps,
+  type ViewStyle,
+} from 'react-native';
 
 import { colors } from '../lib/theme';
 
@@ -20,6 +26,7 @@ export interface VoiceFieldProps {
 export const VoiceFieldContext = createContext<ComponentType<VoiceFieldProps> | null>(null);
 
 export interface VoiceTextInputProps extends Omit<TextInputProps, 'value' | 'onChangeText'> {
+  ref?: Ref<TextInputInstance>;
   value: string;
   onChangeText: (value: string) => void;
   /**
