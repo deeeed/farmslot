@@ -6,4 +6,3 @@ import '../shared/global-filter-bar.js';
 import '../shared/hydrating-placeholder.js';
 import '../shared/ui-update-pill.js';
 import '../shared/notification-tray.js';
-import '../runs/run-pipeline-mini.js';

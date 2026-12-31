@@ -177,6 +177,10 @@ farm-app .fa-pinned-run-pipeline {
   width: 100%;
   padding-top: 1px;
 }
+/* The step bar's own resting height, held until its lazy chunk defines it. */
+farm-app .fa-pinned-run-pipeline:not(:defined) {
+  min-height: 42px;
+}
 farm-app .fa-pinned-item live-subagents {
   padding: 4px 0 2px 8px;
 }
