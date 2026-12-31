@@ -245,6 +245,30 @@ const BLIND_PARITY = {
   ],
 };
 
+/** The parity rows of the host's policy, or of its runtime pairs when it has none. */
+function resolveParity(
+  policy: ReviewCommandOptions,
+  input: { runtime: string; target: string; hasParityGuide: boolean },
+) {
+  const parity = policy.parityRuntimeIds?.[input.runtime];
+  const hostParity = policy.parity?.(input);
+  const needsReference = hostParity
+    ? Boolean(hostParity.reference ?? hostParity.referenceMissing)
+    : Boolean(parity);
+  const projectParity: typeof hostParity =
+    needsReference && blindEval() ? BLIND_PARITY : hostParity;
+  if (projectParity)
+    return { parity, projectParity, referenceMissing: projectParity.referenceMissing };
+  const reference = parity
+    ? process.env[`${harnessHost().envPrefix}_REF_${parity.toUpperCase()}`]
+    : undefined;
+  return {
+    parity,
+    reference,
+    referenceMissing: parity && !reference ? `no ${parity} checkout found` : undefined,
+  };
+}
+
 /** Review uses the host's authorized library composition without a private resolver. */
 export async function handleReview(
   argv: string[],
@@ -331,22 +355,11 @@ export async function handleReview(
   const hasParityGuide = Boolean(
     library && fs.existsSync(path.join(library.root, 'review/parity.md')),
   );
-  const parity = policy.parityRuntimeIds?.[runtime];
-  const hostParity = policy.parity?.({ runtime, target, hasParityGuide });
-  const needsReference = hostParity
-    ? Boolean(hostParity.reference ?? hostParity.referenceMissing)
-    : Boolean(parity);
-  const projectParity: ReturnType<NonNullable<ReviewCommandOptions['parity']>> | undefined =
-    needsReference && blindEval() ? BLIND_PARITY : hostParity;
-  const reference =
-    !projectParity && parity
-      ? process.env[`${harnessHost().envPrefix}_REF_${parity.toUpperCase()}`]
-      : undefined;
-  const referenceMissing = projectParity
-    ? projectParity.referenceMissing
-    : parity && !reference
-      ? `no ${parity} checkout found`
-      : undefined;
+  const { parity, projectParity, reference, referenceMissing } = resolveParity(policy, {
+    runtime,
+    target,
+    hasParityGuide,
+  });
   const lines = [
     `# Review checklist — ${domain ? `${domain} (${runtime})` : runtime}`,
     '',
