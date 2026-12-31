@@ -84,23 +84,30 @@ function mountAtEnd(os = 'android') {
   );
   const render = (input: typeof params) => hook.render(input) as FollowScroll;
   let scroll = render(params);
-  let pins = 0;
-  const pin = () => (pins += 1);
+  /** The offsets the hook scrolled to. */
+  let pinnedTo: number[] = [];
   scroll.listRef.current = {
-    scrollToEnd: pin,
-    scrollToOffset: pin,
+    // FlashList's own scrollToEnd moves frames later, on a reader who may have left by then.
+    scrollToEnd: () => assert.fail('scrolls to the end at once'),
+    scrollToOffset: ({ offset, animated }: { offset: number; animated: boolean }) => {
+      assert.equal(animated, false);
+      pinnedTo.push(offset);
+    },
   };
   scroll.onLayout({ nativeEvent: { layout: { height: 500 } } });
   scroll.onContentSizeChange(0, 1000);
   scroll.onScroll(scrollAt(500));
   scroll = render(params);
-  pins = 0;
+  pinnedTo = [];
   return {
     get scroll() {
       return scroll;
     },
     get pins() {
-      return pins;
+      return pinnedTo.length;
+    },
+    get pinnedTo() {
+      return pinnedTo.at(-1);
     },
     rerender: () => (scroll = render(params)),
     /** Adds an entry, as one new event of the session does. */
@@ -281,4 +288,33 @@ test('scrolling back to the end or jumping to latest follows again', () => {
   assert.equal(list.pins, 2);
   list.scroll.onContentSizeChange(0, 1200);
   assert.equal(list.pins, 3);
+  assert.equal(list.pinnedTo, 700);
+});
+
+test('a turn that folds under a reader at rest does not make them follow', () => {
+  const list = mountAtEnd();
+  scrollUp(list);
+  // Android reports a fling after every drag, even one that ends still.
+  list.scroll.scrollGestures.onMomentumScrollBegin();
+  list.scroll.onContentSizeChange(0, 820);
+  list.scroll.scrollGestures.onMomentumScrollEnd(scrollAt(300, 820));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, false);
+  list.scroll.onContentSizeChange(0, 900);
+  assert.equal(list.pins, 0);
+});
+
+test('the end iOS reports for a scroll the list made is not the reader', () => {
+  const list = mountAtEnd('ios');
+  scrollUp(list);
+  list.scroll.onContentSizeChange(0, 820);
+  list.scroll.scrollGestures.onMomentumScrollEnd(scrollAt(310, 820));
+  list.rerender();
+  assert.equal(list.scroll.follow.following, false);
+
+  const dragged = mountAtEnd('ios');
+  dragged.scroll.scrollGestures.onScrollBeginDrag();
+  dragged.scroll.scrollGestures.onMomentumScrollEnd(scrollAt(500));
+  dragged.scroll.onContentSizeChange(0, 1100);
+  assert.equal(dragged.pins, 0, 'the finger still holds the list');
 });

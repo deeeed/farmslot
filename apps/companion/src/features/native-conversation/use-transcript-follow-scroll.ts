@@ -70,11 +70,13 @@ function useReaderScrollHold(
       onMomentumScrollBegin: () => hold(NATIVE_FLING_HOLD_MS),
       // Android can drop the last scroll event of a fling (scrollEventThrottle).
       onMomentumScrollEnd: (event) => {
-        release();
-        onScroll(event, true);
+        // iOS also sends one when the list scrolls itself: that is no reader, and ends no drag.
+        const byReader = holding();
+        if (!byReader || holdMs.current !== NATIVE_DRAG_HOLD_MS) release();
+        onScroll(event, byReader);
       },
     }),
-    [hold, onDragStart, onScroll, release],
+    [hold, holding, onDragStart, onScroll, release],
   );
   // Each scroll event of a drag or fling is a sign of motion: the hold lasts while it moves.
   const onReaderScroll = useCallback(
@@ -166,6 +168,15 @@ function useScrollToLatest(
   return { autoScrolling, scrollToLatest };
 }
 
+/** Whether the reader just opened or closed a cell, so the next height change is their doing. */
+function useDisclosed() {
+  const disclosedRef = useRef(false);
+  const disclose = useCallback(() => {
+    disclosedRef.current = true;
+  }, []);
+  return { disclosedRef, disclose };
+}
+
 /** FlashList follow/auto-scroll tracking: new output keeps a reader at the end in view. */
 export function useTranscriptFollowScroll(params: {
   cardSessionScope: string;
@@ -180,14 +191,11 @@ export function useTranscriptFollowScroll(params: {
   );
   const { viewport, distanceFromEnd } = useViewport();
   const layoutHeight = useRef(0);
-  const disclosedRef = useRef(false);
+  const { disclosedRef, disclose } = useDisclosed();
   const { autoScrolling, scrollToLatest } = useScrollToLatest(listRef, viewport);
   const reportRef = useRef(params.reportFollow);
   reportRef.current = params.reportFollow;
 
-  const disclose = useCallback(() => {
-    disclosedRef.current = true;
-  }, []);
   const reportFollow = useCallback(
     (state: NativeFollow) =>
       reportRef.current({ ...state, distanceFromEnd: distanceFromEnd(viewport.current.content) }),
@@ -198,6 +206,7 @@ export function useTranscriptFollowScroll(params: {
   const onScroll = useCallback(
     (event: ScrollEvent, byReader: boolean) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const towardEnd = contentOffset.y > viewport.current.offset;
       // Content height comes only from onContentSizeChange; Android can deliver older scroll sizes late.
       viewport.current = {
         ...viewport.current,
@@ -210,9 +219,10 @@ export function useTranscriptFollowScroll(params: {
         reportFollow(followRef.current);
         return;
       }
-      // The list also moves on its own: it corrects its offset as rows above are measured, and is cut
-      // short when a turn folds. Only a reader who scrolls to the end, on both known heights, follows.
-      const returned = byReader && !nativeAwayFromEnd(distanceFromEnd(contentSize.height));
+      // The list also moves on its own as rows above are measured, and a folding turn brings its end
+      // up to a reader who rests. Only a reader who moves to the end, on both known heights, follows.
+      const returned =
+        byReader && towardEnd && !nativeAwayFromEnd(distanceFromEnd(contentSize.height));
       if (nativeAwayFromEnd(distance) || returned)
         changeFollow((current) => nativeFollowScrolled(current, distance));
       reportFollow(followRef.current);

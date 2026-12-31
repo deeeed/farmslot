@@ -133,7 +133,7 @@ export function NativeInteractiveCard({
   cardRef.current = card;
 
   // A card that scrolls out of the transcript unmounts; what was entered in it waits in the draft.
-  const { draft, updateDraft, clearDraft } = useCardDraft(cardIdentity);
+  const { draft, readDraft, updateDraft, clearDraft } = useCardDraft(cardIdentity);
   const { selectedOptions, customInputs, gateNote = '', confirmNote = '' } = draft;
   const { submitting = false, error = '' } = draft;
   const { project, task, flow, machine, slot } = dispatchFields(
@@ -194,12 +194,13 @@ export function NativeInteractiveCard({
     onDismiss?.();
   };
 
-  const emitReply = async (replyText: string, summary: string): Promise<boolean> => {
+  const emitReply = async (replyText: string, summary: string): Promise<boolean | 'queued'> => {
     const submitLocked =
       card.kind === 'visual'
         ? disabled || submitting || phase === 'dismissed' || phase === 'queued'
         : locked;
-    if (submitLocked) return false;
+    // The draft, not this render: a second press can come before the first one renders.
+    if (submitLocked || readDraft().submitting) return false;
     const originIdentity = cardIdentity;
     updateDraft({ submitting: true, error: '' });
     try {
@@ -222,7 +223,7 @@ export function NativeInteractiveCard({
             : { phase: 'submitted', summary },
         );
       }
-      return true;
+      return queued ? 'queued' : true;
     } catch (cause) {
       updateDraft({
         submitting: false,

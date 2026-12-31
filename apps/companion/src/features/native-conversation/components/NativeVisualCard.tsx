@@ -21,7 +21,9 @@ import {
 import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import {
   draftWithoutSent,
+  hasUnsentPins,
   type PendingVisualSelection,
+  settleQueuedPins,
   type TrackedVisualAnnotation,
   useCardDraft,
   visualDraft,
@@ -36,7 +38,10 @@ export interface NativeVisualCardProps {
   submitting?: boolean;
   error?: string;
   receipt?: InteractiveCardReceipt;
-  onSendAnnotations?: (replyText: string, summary: string) => Promise<boolean> | boolean;
+  onSendAnnotations?: (
+    replyText: string,
+    summary: string,
+  ) => Promise<boolean | 'queued'> | boolean | 'queued';
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
 }
@@ -124,6 +129,18 @@ export function NativeVisualCard({
     modalWebViewRef.current?.injectJavaScript(script);
   };
 
+  // The draft also changes from outside this card: a send started before its cell was recycled ends.
+  useEffect(() => {
+    syncWebViews(annotateMode, annotations, pendingSelection);
+  }, [annotateMode, annotations, pendingSelection]);
+
+  const freshRef = useRef(true);
+  useEffect(() => {
+    const settled = settleQueuedPins(draft, receipt?.phase, freshRef.current);
+    freshRef.current = false;
+    if (settled) updateDraft(settled);
+  }, [draft, receipt?.phase, updateDraft]);
+
   const handleToggleAnnotate = () => {
     if (!card.annotatable) return;
     const next = !annotateMode;
@@ -133,7 +150,6 @@ export function NativeVisualCard({
       pendingSelection: nextPending,
       pendingNote: next ? pendingNote : '',
     });
-    syncWebViews(next, annotations, nextPending);
   };
 
   const handleWebViewMessage = (event: WebViewMessageEvent, fromInline: boolean) => {
@@ -176,18 +192,15 @@ export function NativeVisualCard({
       pendingSelection: null,
       pendingNote: '',
     });
-    syncWebViews(annotateMode, nextList, null);
   };
 
   const handleRemoveAnnotation = (index: number) => {
     const nextList = annotations.filter((_, idx) => idx !== index);
     updateDraft({ annotations: nextList });
-    syncWebViews(annotateMode, nextList, pendingSelection);
   };
 
   const handleClearAnnotations = () => {
     updateDraft({ annotations: [], pendingSelection: null, pendingNote: '' });
-    syncWebViews(annotateMode, [], null);
   };
 
   const handleSendFeedback = async () => {
@@ -200,13 +213,14 @@ export function NativeVisualCard({
     });
     const summary = summarizeVisualAnnotations(snapshot);
     const ok = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
-    if (ok !== false) {
-      const { unsent, ...rest } = draftWithoutSent(readDraft(), sentIds);
-      updateDraft(rest);
-      if (seededIdentityRef.current !== cardIdentity) return;
-      if (!unsent) setExpanded(false);
-      syncWebViews(rest.annotateMode, rest.annotations, rest.pendingSelection);
-    }
+    if (ok === false) return;
+    if (seededIdentityRef.current === cardIdentity && !hasUnsentPins(readDraft(), sentIds))
+      setExpanded(false);
+    updateDraft((latest) =>
+      ok === 'queued'
+        ? { queuedPins: { ids: sentIds, shown: false } }
+        : draftWithoutSent(latest, sentIds),
+    );
   };
 
   const renderAnnotationControls = (scope: 'inline' | 'modal') => {
@@ -251,7 +265,6 @@ export function NativeVisualCard({
                 style={styles.ghostButton}
                 onPress={() => {
                   updateDraft({ pendingSelection: null, pendingNote: '' });
-                  syncWebViews(annotateMode, annotations, null);
                 }}
               >
                 <Text style={styles.ghostButtonText}>Cancel</Text>

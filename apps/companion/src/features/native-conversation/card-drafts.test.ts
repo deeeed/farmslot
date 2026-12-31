@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test, { mock, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-import React, { act, type ReactNode, useLayoutEffect } from 'react';
+import React, { act, type ReactNode, type Ref, useImperativeHandle, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type {
+  InteractiveCardReceipt,
   NativeInteractiveCard as InteractiveCard,
   NativeSessionEvent,
 } from '@farmslot/protocol';
@@ -45,9 +46,16 @@ const primitives = {
 };
 mock.module('react-native', { namedExports: primitives });
 let postToCard: ((data: string) => void) | undefined;
+/** The last script the card on screen ran in its page. */
+let injected = '';
+interface WebViewProps {
+  ref?: Ref<{ injectJavaScript: (script: string) => void }>;
+  onMessage: (event: unknown) => void;
+}
 mock.module('react-native-webview', {
   namedExports: {
-    WebView: ({ onMessage }: { onMessage: (event: unknown) => void }) => {
+    WebView: ({ ref, onMessage }: WebViewProps) => {
+      useImperativeHandle(ref, () => ({ injectJavaScript: (script) => (injected = script) }));
       postToCard = (data) => onMessage({ nativeEvent: { data } });
       return null;
     },
@@ -79,7 +87,8 @@ const press = (testID: string) =>
 const type = (testID: string, text: string) =>
   act(async () => element(testID).onChangeText?.(text));
 
-type Submit = (reply: string, summary: string) => Promise<{ status: 'submitted' | 'failed' }>;
+type Outcome = { status: 'submitted' | 'failed' } | { status: 'queued'; commandId: string };
+type Submit = (reply: string, summary: string) => Promise<Outcome>;
 
 /** One card in a transcript whose list can take its cell away and bring it back. */
 async function mountCard(t: TestContext, card: InteractiveCard, submit?: Submit) {
@@ -91,6 +100,7 @@ async function mountCard(t: TestContext, card: InteractiveCard, submit?: Submit)
     await act(async () => root.unmount());
     restore();
   });
+  let receipt: InteractiveCardReceipt | undefined;
   const Transcript = ({ scope, visible }: { scope: string; visible: boolean }) =>
     React.createElement(
       CardDraftsProvider,
@@ -101,6 +111,7 @@ async function mountCard(t: TestContext, card: InteractiveCard, submit?: Submit)
             card,
             cardKey: 'k',
             onSubmitReply: submit,
+            receipt,
           })
         : null,
     );
@@ -108,7 +119,12 @@ async function mountCard(t: TestContext, card: InteractiveCard, submit?: Submit)
     act(async () => root.render(React.createElement(Transcript, { scope, visible })));
   await render(true);
   return {
+    container,
     render,
+    settle: (next: InteractiveCardReceipt | undefined, visible = true) => {
+      receipt = next;
+      return render(visible);
+    },
     /** Scrolls the card far away, so its cell is recycled, and back. */
     recycle: async () => {
       await render(false);
@@ -190,6 +206,21 @@ test('a send stays locked across a recycled cell, and clears the answers once se
   assert.equal(selected(0, 'Fleet'), false);
 });
 
+test('two presses before a render send once', async (t) => {
+  let sends = 0;
+  await mountCard(t, choice, () => {
+    sends += 1;
+    return new Promise(() => {});
+  });
+  await answerChoice();
+  const submit = element('companion-interactive-submit-k');
+  await act(async () => {
+    submit.onPress?.();
+    submit.onPress?.();
+  });
+  assert.equal(sends, 1);
+});
+
 test('dismissing a card clears its answers', async (t) => {
   const card = await mountCard(t, choice);
   await answerChoice();
@@ -247,40 +278,70 @@ test('a confirm note survives a recycled cell', async (t) => {
   assert.equal(element('companion-interactive-confirm-note-k').value, 'After lunch');
 });
 
-test('a visual card keeps its pins, and drops only the sent ones', async (t) => {
-  let settle: ((outcome: { status: 'submitted' }) => void) | undefined;
-  const card = await mountCard(
-    t,
-    { kind: 'visual', id: 'v', title: 'Mock', html: '<p>Hi</p>', annotatable: true },
-    () => new Promise((resolve) => (settle = resolve)),
+const visual: InteractiveCard = {
+  kind: 'visual',
+  id: 'v',
+  title: 'Mock',
+  html: '<p>Hi</p>',
+  annotatable: true,
+};
+const selectElement = (selector: string) =>
+  act(async () =>
+    postToCard?.(
+      JSON.stringify({
+        type: 'farmslot-visual:select',
+        cardId: 'v',
+        selector,
+        tagName: 'P',
+        textSnippet: 'Hi',
+      }),
+    ),
   );
-  const pin = async (note: string) => {
-    await act(async () =>
-      postToCard?.(
-        JSON.stringify({
-          type: 'farmslot-visual:select',
-          cardId: 'v',
-          selector: 'p',
-          tagName: 'P',
-          textSnippet: 'Hi',
-        }),
-      ),
-    );
-    await type('companion-visual-note-input-inline-k', note);
-  };
+async function pin(selector: string, note: string) {
+  await selectElement(selector);
+  await type('companion-visual-note-input-inline-k', note);
+  await press('companion-visual-pin-inline-k');
+}
+
+test('a visual card keeps its pins, and drops only the sent ones', async (t) => {
+  let settle: ((outcome: Outcome) => void) | undefined;
+  const card = await mountCard(t, visual, () => new Promise((resolve) => (settle = resolve)));
+  const text = () => card.container.textContent ?? '';
   await press('companion-visual-annotate-k');
-  await pin('Bigger');
+  await selectElement('#a');
+  await type('companion-visual-note-input-inline-k', 'Bigger');
   await card.recycle();
   assert.equal(element('companion-visual-note-input-inline-k').value, 'Bigger');
   await press('companion-visual-pin-inline-k');
   await press('companion-visual-send-inline-k');
   await card.recycle();
-  await pin('Bolder');
-  await press('companion-visual-pin-inline-k');
-  assert.ok(shown.has('companion-visual-annotation-inline-k-1'));
+  await pin('#b', 'Bolder');
+  assert.match(injected, /#a.*#b/);
   await act(async () => settle?.({ status: 'submitted' }));
-  assert.ok(shown.has('companion-visual-annotation-inline-k-0'), 'the later pin stays');
-  assert.equal(shown.has('companion-visual-annotation-inline-k-1'), false, 'the sent one is gone');
+  assert.match(text(), /Bolder/);
+  assert.doesNotMatch(text(), /Bigger/);
+  assert.match(injected, /#b/);
+  assert.doesNotMatch(injected, /#a/, 'the page on screen drops the sent pin too');
+});
+
+test('queued pins stay until their reply is delivered', async (t) => {
+  const queued = { phase: 'queued', commandId: 'c', summary: 's' } as const;
+  const card = await mountCard(t, visual, async () => ({ status: 'queued', commandId: 'c' }));
+  const text = () => card.container.textContent ?? '';
+  await press('companion-visual-annotate-k');
+  await pin('#a', 'Bigger');
+  // An older reply of this card was delivered before.
+  await card.settle({ phase: 'submitted', summary: 'older' });
+  await press('companion-visual-send-inline-k');
+  assert.match(text(), /Bigger/);
+  await card.settle(queued);
+  await card.settle(undefined);
+  assert.match(text(), /Bigger/, 'an undelivered reply gives its pins back');
+
+  await press('companion-visual-send-inline-k');
+  await card.settle(queued, false);
+  await card.settle({ phase: 'submitted', summary: 's' });
+  assert.doesNotMatch(text(), /Bigger/, 'delivered while the card was away');
 });
 
 test('answers to a runner question survive a recycled cell', async (t) => {

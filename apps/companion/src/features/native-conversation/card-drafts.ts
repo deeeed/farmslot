@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import type {
+  InteractiveCardReceipt,
   InteractiveDispatchCard,
   NativeSessionEvent,
   VisualCardAnnotation,
@@ -45,6 +46,8 @@ export interface CardDraft {
   annotations?: readonly TrackedVisualAnnotation[];
   /** The number the last pinned annotation got. */
   lastAnnotationId?: number;
+  /** Annotations in a queued reply, kept until it is delivered; `shown` once the card showed it queued. */
+  queuedPins?: { ids: ReadonlySet<number>; shown: boolean };
   submitting?: boolean;
   error?: string;
 }
@@ -206,10 +209,37 @@ export function requestAnswers(
   );
 }
 
+/** A visual card still holds pins or a selection that `sentIds` does not cover. */
+export function hasUnsentPins(draft: CardDraft, sentIds: ReadonlySet<number>): boolean {
+  const { annotations, pendingSelection } = visualDraft(draft);
+  return pendingSelection !== null || annotations.some(({ localId }) => !sentIds.has(localId));
+}
+
 /** A visual card's draft once some pins were sent: later pins stay, and annotating with them. */
-export function draftWithoutSent(draft: CardDraft, sentIds: ReadonlySet<number>) {
-  const { pendingSelection, annotateMode, ...rest } = visualDraft(draft);
-  const annotations = rest.annotations.filter(({ localId }) => !sentIds.has(localId));
-  const unsent = annotations.length > 0 || pendingSelection !== null;
-  return { annotations, pendingSelection, annotateMode: unsent && annotateMode, unsent };
+export function draftWithoutSent(draft: CardDraft, sentIds: ReadonlySet<number>): CardDraft {
+  const { annotations, annotateMode } = visualDraft(draft);
+  return {
+    annotations: annotations.filter(({ localId }) => !sentIds.has(localId)),
+    annotateMode: annotateMode && hasUnsentPins(draft, sentIds),
+    queuedPins: undefined,
+  };
+}
+
+/**
+ * What a card's receipt does to its queued pins: a delivered reply drops them, one that came back
+ * undelivered leaves them to send again. A draft changes ahead of the receipt, so an older receipt
+ * counts only on a card that just appeared (`fresh`), or once the queued one was shown.
+ */
+export function settleQueuedPins(
+  { queuedPins, ...draft }: CardDraft,
+  phase: InteractiveCardReceipt['phase'] | undefined,
+  fresh: boolean,
+): CardDraft | undefined {
+  if (!queuedPins) return undefined;
+  if (phase === 'queued')
+    return queuedPins.shown ? undefined : { queuedPins: { ...queuedPins, shown: true } };
+  if (!fresh && !queuedPins.shown) return undefined;
+  return phase === 'submitted'
+    ? draftWithoutSent(draft, queuedPins.ids)
+    : { queuedPins: undefined };
 }
