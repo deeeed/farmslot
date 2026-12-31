@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { startRecordingErrorCode, useAudioRecorder } from '@siteed/audio-studio';
+import type { WaveformPoint } from '@siteed/audio-ui';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -83,7 +84,7 @@ export interface LocalVoiceDictationController {
   downloadProgress: number | null;
   canDownloadInline: boolean;
   elapsedMs: number;
-  waveformBars: number[];
+  waveformBars: WaveformPoint[];
   modelName: string | null;
   active: boolean;
   showBar: boolean;
