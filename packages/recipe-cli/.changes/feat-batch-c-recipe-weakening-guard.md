@@ -1,0 +1,2 @@
+- `run` flags a check that failed in an earlier attempt of the same task and was then removed, edited or skipped. The finding is in the report, `summary.json` and the JSON result as `weakenedChecks`; the run's status does not change.
+- `recipe artifacts` and `recipe validate-artifacts` repeat these findings as warnings, and the generated PR Markdown shows them above the folded output.

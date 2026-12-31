@@ -27,6 +27,8 @@ export interface TaskArtifactsMarkdownInput {
   artifactDir?: string;
   /** Invocation displayed above the retained run log. */
   command?: string;
+  /** What a reviewer must check in the selected attempt, shown above its folded output. */
+  warnings?: readonly string[];
   /** Put the selected attempt's transcript above its full output. */
   transcript?: boolean;
 }
@@ -210,6 +212,7 @@ export async function renderTaskArtifactsMarkdown(
       LOGS_HEADING,
       [
         ...(provenance.length ? [provenance.join('\n\n'), ''] : []),
+        ...(input.warnings ?? []).flatMap((warning) => [`> ⚠️ ${escapeHtml(warning)}`, '']),
         ...(input.command ? ['Command:', '', markdownFence(input.command, 'bash'), ''] : []),
         ...(transcript ? ['Transcript:', '', markdownFence(transcript.trimEnd()), ''] : []),
         `<details><summary>${summary}</summary>`,
@@ -398,6 +401,7 @@ export async function renderRetainedArtifactsMarkdown(
         taskDir,
         artifactDir,
         command: input.command,
+        warnings: checked?.warnings,
         transcript: input.transcript,
       })
     : undefined;

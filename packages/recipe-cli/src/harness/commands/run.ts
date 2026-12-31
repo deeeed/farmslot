@@ -730,7 +730,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
         if (stream.enabled) {
           stream.complete('fail', violation.exitCode, {
             ...(fallbacks.length > 0 ? { fallbacks } : {}),
-            ...(report ? { reportPath: report.path } : {}),
+            ...(report ? report.fields : {}),
           });
         }
         return emitHealViolation(
@@ -760,7 +760,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
         }
         stream.complete(result.status, exitCode, {
           adapter,
-          reportPath: report.path,
+          ...report.fields,
           summaryPath: result.summaryPath,
           tracePath: result.tracePath,
           artifactManifestPath: result.artifactManifestPath,
@@ -780,7 +780,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
               exitCode,
               recovered: state.recovered,
               mutations: state.mutations,
-              reportPath: report.path,
+              ...report.fields,
               ...(fallbacks.length > 0 ? { fallbacks } : {}),
               result,
               ...(result.status === 'fail'
