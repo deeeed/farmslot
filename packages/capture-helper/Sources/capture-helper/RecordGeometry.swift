@@ -48,6 +48,7 @@ func encodableRecordingProfile(
     maxFps: Int32,
     encodes: ([String: Any], URL) async -> Bool = encodesRecordingFrame
 ) async throws -> H264Profile {
+    try assertCreatable(outputURL)
     for profile in H264Profile.preferenceOrder
     where await encodes(recordingVideoSettings(width: width, height: height, maxFps: maxFps, profile: profile), outputURL) {
         return profile
@@ -55,9 +56,20 @@ func encodableRecordingProfile(
     throw CaptureError.recordFailed("the encoder accepts no H.264 profile (high/main/baseline) at \(width)x\(height)")
 }
 
+/// A path that cannot be written is the recording's error, not a profile the encoder refused.
+private func assertCreatable(_ url: URL) throws {
+    let descriptor = open(url.path, O_CREAT | O_EXCL | O_WRONLY, S_IRUSR | S_IWUSR)
+    guard descriptor >= 0 else {
+        throw CaptureError.recordFailed("cannot create \(url.path): \(String(cString: strerror(errno)))")
+    }
+    close(descriptor)
+    unlink(url.path)
+}
+
 /// Writes one blank frame with these settings, then removes the file.
 func encodesRecordingFrame(_ settings: [String: Any], at url: URL) async -> Bool {
-    defer { try? FileManager.default.removeItem(at: url) }
+    // Unlike removeItem, unlink never deletes a directory someone else put at this path.
+    defer { unlink(url.path) }
     guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4),
           writer.canApply(outputSettings: settings, forMediaType: .video),
           let width = settings[AVVideoWidthKey] as? Int,
@@ -112,6 +124,27 @@ func recordGeometryInputs(for window: SCWindow, cropMode: CropMode) -> GeometryI
         bundleIdentifier: bundleIdentifier,
         windowFrame: window.frame
     )
+}
+
+/// Finds the device screen before recording starts. A window that has just opened, moved or resized
+/// can miss a lookup or two, and the file keeps its first frame size, so one miss would leave the
+/// whole recording uncropped. Updates the window frame in `inputs`.
+func settledRecordGeometry(
+    _ inputs: inout GeometryInputs,
+    attempts: Int = 16,
+    interval: Duration = .milliseconds(100),
+    windowFrame: () -> CGRect?,
+    lookup: (GeometryInputs) -> SlotGeometry
+) async throws -> SlotGeometry {
+    var geometry = lookup(inputs)
+    for _ in 1..<attempts {
+        // Waiting does not grant a missing permission.
+        if geometry.trusted || geometry.untrustedReason == DoctorCode.accessibilityNotTrusted { break }
+        try await Task.sleep(for: interval)
+        if let frame = windowFrame() { inputs.windowFrame = frame }
+        geometry = lookup(inputs)
+    }
+    return geometry
 }
 
 /// Whether a new lookup replaces the crop in use. After a resize the old crop points at the wrong

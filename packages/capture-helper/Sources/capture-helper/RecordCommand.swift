@@ -138,8 +138,12 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     let outH: Int
     if let resolved = resolvedTarget {
         let window = try await prepareRecordingWindow(resolved)
-        let inputs = recordGeometryInputs(for: window, cropMode: config.recordCropMode ?? .content)
-        let geometry = resolveSlotGeometry(inputs: inputs, windowID: window.windowID, maxLongEdge: config.maxSize)
+        var inputs = recordGeometryInputs(for: window, cropMode: config.recordCropMode ?? .content)
+        let geometry = try await settledRecordGeometry(
+            &inputs,
+            windowFrame: { currentWindowFrame(window.windowID) },
+            lookup: { resolveSlotGeometry(inputs: $0, windowID: window.windowID, maxLongEdge: config.maxSize) }
+        )
         outW = geometry.outputWidth
         outH = geometry.outputHeight
         source = .window(window, inputs, geometry)

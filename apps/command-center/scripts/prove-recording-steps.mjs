@@ -31,7 +31,8 @@ const STATE = `const viewer=all.find(e=>e.tagName==='MEDIA-LIGHTBOX'&&e.open);
     duration:(video?.duration??0)*1000,video:box(video),
     marks:ids('video-bookmark').map(e=>({trace:e.dataset.traceIndex,label:e.title,failed:e.classList.contains('failed'),active:e.classList.contains('active')})),
     subtitle:text(subtitle),subtitleTrace:subtitle?.dataset.traceIndex??'',subtitleFailed:Boolean(subtitle?.classList.contains('failed')),
-    subtitleBox:box(subtitle),subtitleShown:onScreen(subtitle),videoShown:onScreen(video),
+    subtitleBox:box(subtitle),body:box(viewer?.shadowRoot.querySelector('.ml-body')),bookmarksBox:box(ids('video-bookmark')[0]?.parentElement),
+    subtitleShown:onScreen(subtitle),videoShown:onScreen(video),
     choices:ids('video-step-choice').map(e=>e.dataset.traceIndex),focused:viewer?.shadowRoot.activeElement?.dataset.testid??'',
     problem:text(viewer).match(/No verified recording timeline[^.]*/)?.[0]??''};`;
 
@@ -51,6 +52,20 @@ async function assertReadable(drive) {
   assert.ok(contains(s.subtitleShown, s.subtitleBox), `whole subtitle on screen: ${seen}`);
   const height = (box) => box.bottom - box.top;
   assert.ok(height(s.videoShown) > height(s.video) / 2, `picture on screen: ${seen}`);
+}
+
+/** Without scrolling, a desktop viewer shows the whole picture, its subtitle and the bookmarks. */
+async function assertFits(drive) {
+  const s = await drive
+    .read(
+      `all.find(e=>e.tagName==='MEDIA-LIGHTBOX'&&e.open).shadowRoot.querySelector('.ml-body').scrollTop=0;return true;`,
+    )
+    .then(drive.state);
+  const seen = JSON.stringify({ body: s.body, video: s.video, bookmarks: s.bookmarksBox });
+  assert.ok(contains(s.body, s.video), `whole picture in view: ${seen}`);
+  assert.ok(contains(s.body, s.bookmarksBox), `bookmarks in view: ${seen}`);
+  if (s.subtitleBox)
+    assert.ok(contains(s.video, s.subtitleBox), `subtitle in the picture: ${seen}`);
 }
 
 /** A bookmark whose own middle is covered by its neighbours, and where that middle is. */
@@ -81,6 +96,7 @@ async function proveSteps({ page, drive, runs }, name, width, height, mobile) {
   );
   const loaded = await reach((s) => s.ready && s.marks.length > 1, 'the recording and its steps');
   assert.equal(loaded.problem, '', 'the retained recording keeps its timeline');
+  if (!mobile) await assertFits(drive);
   // Chrome blocks autoplay before the first click and leaves it armed; an explicit play ends that.
   if (loaded.paused) await click(player('Play'));
   await reach((s) => !s.paused, 'playing');
@@ -97,6 +113,7 @@ async function proveSteps({ page, drive, runs }, name, width, height, mobile) {
     mark.label,
   );
   await assertReadable(drive);
+  if (!mobile) await assertFits(drive);
   await shot(`${name}-1-bookmark`);
 
   await click(button('video-next-step'));

@@ -305,7 +305,8 @@ export const mediaLightboxStyles = css`
     min-height: 0;
   }
   .ml-body:has(.ml-md-shell),
-  .ml-body:has(.ml-html-shell) {
+  .ml-body:has(.ml-html-shell),
+  .ml-backdrop:not(.maximized) .ml-body:has(.ml-video-shell) {
     align-items: flex-start;
   }
   .ml-log-body .ml-md-shell {
@@ -373,8 +374,9 @@ export const mediaLightboxStyles = css`
     gap: ${unsafeCSS(spacing.sm)};
     align-items: center;
   }
+  /* Leaves room for the header, the player controls with their bookmarks, and the filmstrip. */
   .ml-video-shell .ml-video {
-    max-height: 68vh;
+    max-height: max(240px, calc(92vh - 345px));
     background: #000;
   }
   .ml-video-markers {

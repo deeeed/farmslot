@@ -471,6 +471,53 @@ final class StreamV2UnitTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    func testEncoderProbeKeepsADirectoryAtTheOutputPath() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let snapshot = directory.appendingPathComponent("frame.png")
+        try Data("snapshot".utf8).write(to: snapshot)
+        let settings = recordingVideoSettings(width: 320, height: 640, maxFps: 30, profile: .high)
+        let encodes = await encodesRecordingFrame(settings, at: directory)
+        XCTAssertFalse(encodes)
+        do {
+            _ = try await encodableRecordingProfile(outputURL: directory, width: 320, height: 640, maxFps: 30)
+            XCTFail("a directory is not a recording path")
+        } catch {
+            XCTAssertTrue("\(error)".contains("cannot create"), "\(error)")
+        }
+        XCTAssertEqual(try Data(contentsOf: snapshot), Data("snapshot".utf8))
+    }
+
+    func testRecordingWaitsForTheDeviceScreenBeforeItStarts() async throws {
+        let moved = CGRect(x: 0, y: 0, width: 550, height: 400)
+        func start(lookups: [String?]) async throws -> (geometry: SlotGeometry, used: Int, frame: CGRect) {
+            var inputs = GeometryInputs(
+                scale: 2, cropMode: .content, udid: nil, device: nil, pid: 0, bundleIdentifier: nil,
+                windowFrame: CGRect(x: 0, y: 0, width: 100, height: 100)
+            )
+            var used = 0
+            let geometry = try await settledRecordGeometry(
+                &inputs, attempts: lookups.count, interval: .zero, windowFrame: { moved }
+            ) { _ in
+                defer { used += 1 }
+                return SlotGeometry.make(
+                    windowPixelWidth: 1100, windowPixelHeight: 800, contentPixels: nil, maxLongEdge: 1440,
+                    untrustedReason: lookups[used]
+                )
+            }
+            return (geometry, used, inputs.windowFrame)
+        }
+        let late = try await start(lookups: ["ax_frame_mismatch", "content_aspect_mismatch", nil, nil])
+        XCTAssertTrue(late.geometry.trusted)
+        XCTAssertEqual(late.used, 3)
+        XCTAssertEqual(late.frame, moved)
+        let never = try await start(lookups: ["ax_frame_mismatch", "ax_frame_mismatch"])
+        XCTAssertEqual(never.geometry.untrustedReason, "ax_frame_mismatch")
+        let denied = try await start(lookups: [DoctorCode.accessibilityNotTrusted, nil])
+        XCTAssertEqual(denied.used, 1)
+    }
+
     func testResizeReplacesTheCropAtOnce() {
         XCTAssertTrue(shouldApplyRecordCrop(changed: true, trusted: false, resized: true, missedLookups: 1))
         // The same relative crop covers other window points once the size changes.

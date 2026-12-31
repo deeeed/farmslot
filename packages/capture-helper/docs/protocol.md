@@ -158,7 +158,7 @@ On macOS, `record` captures at the display's backing resolution, up to `--max-si
 and encodes H.264 High (then Main, then Baseline). A Simulator.app or DeviceHub.app
 window is cropped to the device screen, including in session snapshots. Finding the
 screen needs Accessibility permission; without it, or when the screen cannot be
-identified, the whole window is recorded. `--crop window` always records the whole
+identified within about 1.5 seconds, the whole window is recorded. `--crop window` always records the whole
 window. The crop follows a resize or rotation within about a second, fitted into the
 MP4's first frame size.
 
