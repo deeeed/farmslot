@@ -2,11 +2,14 @@ import {
   type NativeChatAttachmentInput,
   type NativeCommandReceipt,
   nativeMultimodalCapabilities,
+  type NativeSessionAttachmentReadResult,
   type NativeSessionAttachmentUploadResult,
   type NativeSessionResponse,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import { type NativeAttachmentPiece, readStagedAttachment } from '../attachment-read.js';
 import {
   type NativeAttachmentChunkPayload,
   toPublicAttachmentRefs,
@@ -24,6 +27,7 @@ import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import { restoredFilesNote } from './restore-record.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
+import { assertWorkerLease } from './worker-lifecycle.js';
 
 export function uploadSessionAttachment(
   state: ManagerState,
@@ -81,6 +85,44 @@ export function resolveTurnAttachments(
   return resolved;
 }
 
+/** A queued command's attachments: the input as sent, and what each one is for its receipt. */
+export function queuedAttachments(
+  inputs?: NativeChatAttachmentInput[],
+  resolved?: NativeAdapterAttachment[],
+): Pick<StoredCommand, 'attachments' | 'attachmentRefs'> {
+  const refs = toPublicAttachmentRefs(resolved)?.map(({ sha256: _sha256, ...ref }) => ref);
+  return {
+    ...(inputs ? { attachments: inputs } : {}),
+    ...(refs ? { attachmentRefs: refs } : {}),
+  };
+}
+
+/**
+ * One piece of a file the owner's session still holds staged. A worker session passes from task to
+ * task, so there only the current task reads, and only files of its messages still waiting.
+ */
+export function readSessionAttachment(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  piece: NativeAttachmentPiece,
+): NativeSessionAttachmentReadResult {
+  const { info, commands } = ownedRecord(state, owner, id);
+  const { attachmentId, worker } = piece;
+  if (info.workerManaged) {
+    if (!worker) throw new Error('A worker attachment is read through its pinned run context');
+    assertWorkerLease(state, owner, id, worker.generation, worker.leaseId);
+    const waiting = [...commands.queuedValues()].some(
+      (command) =>
+        command.leaseId === worker.leaseId &&
+        isNativeReceiptActivelyQueued(command) &&
+        command.attachments?.some((each) => each.attachmentId === attachmentId),
+    );
+    if (!waiting) throw new Error(`Attachment ${attachmentId} is on no waiting message`);
+  }
+  return readStagedAttachment(state.attachments, info.id, piece);
+}
+
 export function assertCompactionReady(record: SessionRecord): void {
   if (
     record.compacting ||
@@ -130,7 +172,7 @@ export async function sendSessionInput(
   ) {
     const queued: StoredCommand = {
       text,
-      ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+      ...queuedAttachments(normalizedAttachments, resolvedAttachments),
       commandId,
       generation: record.info.generation,
       state: 'pending',

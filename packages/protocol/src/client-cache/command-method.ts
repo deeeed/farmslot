@@ -330,6 +330,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
     Methods.OPERATOR_PINS_GET,
     Methods.OPERATOR_QUICK_ASKS_GET,
   ],
+  /** Bytes of a file attached to a waiting message, held only while its conversation is open. */
+  attachments: [Methods.NATIVE_SESSION_ATTACHMENT_READ],
   /** Repository access can end within minutes, and a saved copy would outlive it; re-read on push. */
   memberWorkspace: [
     Methods.MEMBER_PR_LIST,

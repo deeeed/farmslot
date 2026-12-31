@@ -5,6 +5,7 @@ import {
   nativeMessageShown,
   nativeSteerAvailable,
 } from '../client-cache/index.js';
+import type { NativeChatAttachmentRef } from '../rpc/native-attachment.js';
 import type {
   NativeCommandReceipt,
   NativeSessionEvent,
@@ -30,6 +31,10 @@ export interface NativeQueuedFollowUp {
   text?: string;
   textTruncated: boolean;
   attachmentCount: number;
+  /** What each attachment is; absent when an older host reports only how many there are. */
+  attachments?: readonly NativeChatAttachmentRef[];
+  /** Whether the host described the attachments, and so can give their bytes back. */
+  attachmentsReadable?: boolean;
   deliveryLabel: string;
   cancelable: boolean;
   /** True only when canceling returns the queued message text back to the composer draft. */
@@ -46,7 +51,7 @@ export interface NativeLocalCommand {
   commandId: string;
   generation: string;
   text: string;
-  attachments?: readonly unknown[];
+  attachments?: readonly NativeChatAttachmentRef[];
   origin?: 'composer' | 'card';
 }
 
@@ -161,7 +166,10 @@ export function canSteerAllQueuedFollowUps(
 function resolveQueuedItemText(
   receipt: NativeCommandReceipt,
   local: NativeLocalCommand | undefined,
-): { text?: string; textTruncated: boolean; attachmentCount: number } {
+): Pick<
+  NativeQueuedFollowUp,
+  'text' | 'textTruncated' | 'attachmentCount' | 'attachments' | 'attachmentsReadable'
+> {
   const localText = local?.text;
   // Non-truncated host receipt text is authoritative so cross-client edits appear immediately.
   // For truncated (>4 KiB) receipts, keep the untruncated local text only while it still matches
@@ -179,8 +187,16 @@ function resolveQueuedItemText(
     text = receipt.text;
     textTruncated = Boolean(receipt.textTruncated);
   }
-  const attachmentCount = local ? (local.attachments?.length ?? 0) : (receipt.attachmentCount ?? 0);
-  return { text, textTruncated, attachmentCount };
+  const attachments = local ? local.attachments : receipt.attachmentRefs;
+  const attachmentCount = local ? (attachments?.length ?? 0) : (receipt.attachmentCount ?? 0);
+  return {
+    text,
+    textTruncated,
+    attachmentCount,
+    ...(attachments?.length
+      ? { attachments, attachmentsReadable: receipt.attachmentRefs !== undefined }
+      : {}),
+  };
 }
 
 function buildNativeQueuedFollowUp(
@@ -191,7 +207,7 @@ function buildNativeQueuedFollowUp(
   isFirst: boolean,
 ): NativeQueuedFollowUp {
   const isLocal = local !== undefined;
-  const { text, textTruncated, attachmentCount } = resolveQueuedItemText(receipt, local);
+  const { text, textTruncated, ...files } = resolveQueuedItemText(receipt, local);
   // Worker-managed sessions can contain gateway-issued instructions that reject cancellation,
   // so only expose cancel for non-local queued receipts on standalone sessions.
   const cancelable =
@@ -216,7 +232,7 @@ function buildNativeQueuedFollowUp(
     commandId: receipt.commandId,
     ...(text !== undefined ? { text } : {}),
     textTruncated,
-    attachmentCount,
+    ...files,
     deliveryLabel: nativeDeliveryLabel(receipt),
     cancelable,
     editable,

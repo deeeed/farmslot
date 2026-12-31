@@ -99,6 +99,14 @@ test('summarizeNativeQueuedFollowUp and attachment count formatting handle text,
   assert.equal(formatNativeQueuedAttachmentCount(2), '2 attachments');
 });
 
+const imageRef = (attachmentId: string) => ({
+  attachmentId,
+  filename: `${attachmentId}.png`,
+  mimeType: 'image/png' as const,
+  kind: 'image' as const,
+  byteLength: 4,
+});
+
 test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and attachmentCount while preferring local text', () => {
   const session = makeSession();
   const receipts: NativeCommandReceipt[] = [
@@ -112,6 +120,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
       text: 'Verify PR #42 checks\nand report any flakes',
       textTruncated: true,
       attachmentCount: 2,
+      attachmentRefs: [imageRef('r1'), imageRef('r2')],
     },
     {
       generation: 'gen-1',
@@ -140,7 +149,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
       commandId: 'cmd-local',
       generation: 'gen-1',
       text: 'Full local prompt text',
-      attachments: [{ id: 'a1' }, { id: 'a2' }],
+      attachments: [imageRef('a1'), imageRef('a2')],
     },
     receipts,
     events: [],
@@ -152,6 +161,8 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     text: 'Verify PR #42 checks\nand report any flakes',
     textTruncated: true,
     attachmentCount: 2,
+    attachments: [imageRef('r1'), imageRef('r2')],
+    attachmentsReadable: true,
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: false,
@@ -164,6 +175,9 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     text: 'Full local prompt text',
     textTruncated: false,
     attachmentCount: 2,
+    attachments: [imageRef('a1'), imageRef('a2')],
+    // This receipt names no files: an older host, which cannot give them back either.
+    attachmentsReadable: false,
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: true,

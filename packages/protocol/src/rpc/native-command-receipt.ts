@@ -1,5 +1,7 @@
 import type { NativeStructuredResult } from '../recipe/pipeline-visual-judgments.js';
 
+import type { NativeChatAttachmentRef } from './native-attachment.js';
+
 export type NativeCommandState = 'pending' | 'unknown' | 'accepted' | 'failed' | 'completed';
 
 export interface NativeCommandReceipt {
@@ -25,4 +27,9 @@ export interface NativeCommandReceipt {
   textTruncated?: boolean;
   /** Count of queued attachments (> 0), populated only while actively queued and unsubmitted. */
   attachmentCount?: number;
+  /**
+   * What each queued attachment is, at most `NATIVE_ATTACHMENT_MAX_COUNT`, populated with
+   * `attachmentCount`. Absent on older hosts. The bytes come from `native.session.attachment.read`.
+   */
+  attachmentRefs?: NativeChatAttachmentRef[];
 }

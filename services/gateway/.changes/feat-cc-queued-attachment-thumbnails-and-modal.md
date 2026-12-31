@@ -1,0 +1,1 @@
+- Route `native.session.attachment.read` to the node that holds the session, for its owner or a pinned worker view.

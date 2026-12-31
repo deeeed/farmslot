@@ -58,7 +58,12 @@ export function splitNativeText(text: string): string[] {
 }
 
 function stripQueuedReceiptPreview(receipt: NativeCommandReceipt): NativeCommandReceipt {
-  const { text: _text, textTruncated: _textTruncated, ...compact } = receipt;
+  const {
+    text: _text,
+    textTruncated: _textTruncated,
+    attachmentRefs: _attachmentRefs,
+    ...compact
+  } = receipt;
   return compact;
 }
 
@@ -96,7 +101,7 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
   };
   const pendingRequests = take(pageMetadata.pendingRequests);
   const commands = take(pageMetadata.commands, (receipt) =>
-    isNativeReceiptActivelyQueued(receipt) && receipt.text !== undefined
+    isNativeReceiptActivelyQueued(receipt) && (receipt.text ?? receipt.attachmentRefs) !== undefined
       ? stripQueuedReceiptPreview(receipt)
       : undefined,
   );

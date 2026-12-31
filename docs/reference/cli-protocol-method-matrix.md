@@ -379,6 +379,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.workspace.diff`      | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.session.workspace.resolve`   | rpc-only      |                                                |     | Find which file relative chat paths name on the session's node; available through farmslot rpc.          |
 | `native.session.turn.diff`           | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.attachment.read`     | rpc-only      |                                                |     | Read one piece of a file staged for an owned native session.                                             |
 | `native.session.subagent.read`       | rpc-only      |                                                |     | Subagent activity page.                                                                                  |
 | `native.session.work.read`           | rpc-only      |                                                |     | Work Inspector detail.                                                                                   |
 

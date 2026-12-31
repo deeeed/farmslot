@@ -210,6 +210,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.profile.list': { classification: 'native-owner' },
   'native.profile.remove': { classification: 'native-owner' },
   'native.profile.status': { classification: 'native-owner' },
+  'native.session.attachment.read': { classification: 'native-owner' },
   'native.session.attachment.upload': { classification: 'native-owner' },
   'native.session.cancel': { classification: 'native-owner' },
   'native.session.cardReceipts.get': { classification: 'native-owner' },

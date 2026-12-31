@@ -10,6 +10,7 @@ import {
   type PrivacyTier,
 } from '@farmslot/protocol';
 
+import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { parseSessionModelTarget } from './session-model-target.js';
 import { NATIVE_WORKER_CLOSE } from './worker-launch.js';
@@ -116,6 +117,23 @@ export function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInpu
     const entry = objectValue(item);
     return { attachmentId: nonemptyString(entry, 'attachmentId') };
   });
+}
+
+export function decodeAttachmentPiece(entry: Record<string, unknown>): NativeAttachmentPiece {
+  if (typeof entry.chunkIndex !== 'number') throw new Error('Invalid IPC attachment chunk');
+  const worker = entry.worker === undefined ? undefined : objectValue(entry.worker);
+  return {
+    attachmentId: nonemptyString(entry, 'attachmentId'),
+    chunkIndex: entry.chunkIndex,
+    ...(worker
+      ? {
+          worker: {
+            leaseId: nonemptyString(worker, 'leaseId'),
+            generation: nonemptyString(worker, 'generation'),
+          },
+        }
+      : {}),
+  };
 }
 
 export function decodeAttachmentChunk(value: unknown): NativeAttachmentChunkPayload {
