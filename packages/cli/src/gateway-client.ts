@@ -105,6 +105,8 @@ export interface GatewayConnection {
   onEvent(handler: (event: EventFrame) => void): () => void;
   /** Fires once when the socket closes for any reason; returns an unsubscribe. */
   onClose(handler: () => void): () => void;
+  /** Credentials for the gateway's HTTP endpoints, refreshed like those of this socket. */
+  currentCredentials?(): ReturnType<GatewayClient['currentCredentials']>;
   close(): void;
 }
 
@@ -353,6 +355,7 @@ export class GatewayClient {
     const timeout = this.timeout;
     const metrics = this.performance;
     const connection: GatewayConnection = {
+      currentCredentials: () => this.currentCredentials(),
       call<T = unknown>(
         method: string,
         params: unknown = {},
@@ -551,11 +554,7 @@ export class GatewayClient {
         if (frame.id !== reqId) return;
         received?.(Buffer.byteLength(String(evt.data)));
 
-        if (frame.ok) {
-          finish(() => resolve(frame.payload as T));
-        } else {
-          finish(() => reject(rpcFailure(frame.error)));
-        }
+        finish(() => (frame.ok ? resolve(frame.payload as T) : reject(rpcFailure(frame.error))));
       });
 
       ws.addEventListener('error', (event) => {

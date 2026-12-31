@@ -15,6 +15,7 @@
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
     "quality": "yarn format:check && eslint \"src/**/*.ts\" && tsc --noEmit && yarn test",
     "test": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json src",
+    "test:voice-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test src/tui/voice/voice.live.ts",
     "test:paths-migrate-gateway-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test src/commands/paths-migrate-gateway.live.ts"
   },
   "dependencies": {

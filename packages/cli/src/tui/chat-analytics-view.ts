@@ -407,6 +407,7 @@ export const SIMPLE_CHAT_SLASH_ACTIONS: Readonly<Record<string, ChatSlashAction>
   '/diff': { kind: 'diff' },
   '/stats': { kind: 'stats' },
   '/cost': { kind: 'stats' },
+  '/voice': { kind: 'voice' },
 };
 
 /** Handle pure local notice slash actions (`/help`, `/stats`, `/cost`, parse errors) without RPCs. */

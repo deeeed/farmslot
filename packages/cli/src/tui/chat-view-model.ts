@@ -52,6 +52,7 @@ export const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandSpec[] = [
   { name: 'verbose', description: 'Show thinking preview, tool outputs, and changed files' },
   { name: 'steer', description: 'Steer the currently running turn', argumentHint: '<message>' },
   { name: 'steer-queued', description: 'Steer all queued follow-ups into the running turn' },
+  { name: 'voice', description: 'Dictate into the composer (Alt+V; Enter stops, Esc cancels)' },
   { name: 'interrupt', description: 'Interrupt the active turn' },
   { name: 'stop', description: 'Alias for /interrupt' },
   { name: 'start', description: 'Start a stopped Co-Pilot session in safe mode' },
@@ -117,6 +118,7 @@ export type ChatSlashAction =
   | { kind: 'diff' }
   | { kind: 'model'; arg: string }
   | { kind: 'stats' }
+  | { kind: 'voice' }
   | { kind: 'detach' }
   | { kind: 'sessions' }
   | { kind: 'help' }
