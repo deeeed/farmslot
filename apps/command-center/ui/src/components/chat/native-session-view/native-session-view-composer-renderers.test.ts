@@ -215,6 +215,22 @@ test('unfocused compact tiles hide focus hint and quiet delivery badges while ke
   assert.match(focusedHtml, /data-testid="native-focus-hint"/);
 });
 
+test('receipts from an earlier generation do not put a notice above the composer', () => {
+  const baseline = renderComposerHtml({ receipts: [] });
+  for (const state of ['pending', 'unknown', 'accepted'] as const) {
+    const receipt: NativeCommandReceipt = {
+      commandId: `cmd-${state}`,
+      generation: 'gen-0',
+      state,
+      submitted: true,
+      accepted: state === 'accepted',
+    };
+    const html = renderComposerHtml({ receipts: [receipt] });
+    assert.doesNotMatch(html, /unconfirmed outcome|not replayed on resume/, state);
+    assert.equal(html, baseline, state);
+  }
+});
+
 test('terminal pane header renders monochrome terminal glyph, compact workspace-pin, and fast non-stacking tooltips', () => {
   const html = litText(
     renderTerminalHeader({
