@@ -311,6 +311,31 @@ final class StreamV2UnitTests: XCTestCase {
         XCTAssertNil(selectContentRect([content], viewer: .deviceHub, windowSize: window, expectedAspect: 4.0 / 3.0))
     }
 
+    /// Frames read from live Device Hub windows (Xcode 27.3 "mm-1", Xcode 27.2 "iPhone 18 Pro").
+    func testDeviceHubReportsAStoppedDeviceAsMissingScreen() {
+        func resolve(_ candidates: [ContentCandidate], _ window: CGSize, aspect: Double? = nil) -> ContentLocateResult {
+            resolveContent(candidates, viewer: .deviceHub, windowSize: window, expectedAspect: aspect)
+        }
+        // Shut down: a phone icon, the device name and a Start button, but no screen group.
+        let compact = CGSize(width: 296, height: 620)
+        XCTAssertEqual(resolve([
+            ContentCandidate(rect: CGRect(origin: .zero, size: compact), subrole: "AXHostingView"),
+            ContentCandidate(rect: CGRect(x: 56, y: 175, width: 184, height: 200)),
+        ], compact), .untrusted("device_screen_not_found"))
+        let full = CGSize(width: 1100, height: 800)
+        XCTAssertEqual(resolve([
+            ContentCandidate(rect: CGRect(origin: .zero, size: full), subrole: "AXHostingView"),
+            ContentCandidate(rect: CGRect(x: 0, y: 0, width: 240, height: 800), subrole: "AXHostingView"),
+            ContentCandidate(rect: CGRect(x: 578, y: 243, width: 184, height: 200)),
+        ], full), .untrusted("device_screen_not_found"))
+        // The same "mm-1" window once booted.
+        let screen = CGRect(x: 27.3, y: 65.6, width: 279.4, height: 609.3)
+        let booted = [ContentCandidate(rect: screen, subrole: "iOSContentGroup")]
+        XCTAssertEqual(resolve(booted, CGSize(width: 334, height: 739)), .located(screen))
+        // A screen of the wrong shape is still an aspect mismatch.
+        XCTAssertEqual(resolve(booted, CGSize(width: 334, height: 739), aspect: 4.0 / 3.0), .untrusted("content_aspect_mismatch"))
+    }
+
     func testSimulatorContentPrefersTheLabelledDisplayThenTheLargest() {
         let window = CGSize(width: 450, height: 950)
         let large = ContentCandidate(rect: CGRect(x: 20, y: 60, width: 393, height: 852))

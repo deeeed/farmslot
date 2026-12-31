@@ -1,0 +1,1 @@
+- A Device Hub window with no device screen, such as a shut down simulator, reports `untrustedReason: "device_screen_not_found"` instead of `content_aspect_mismatch`.

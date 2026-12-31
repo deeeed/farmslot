@@ -56,6 +56,23 @@ func selectContentRect(
         .first?.rect
 }
 
+/// The trusted device screen among a window's Accessibility elements, or why there is none.
+func resolveContent(
+    _ candidates: [ContentCandidate],
+    viewer: SimulatorViewer,
+    windowSize: CGSize,
+    expectedAspect: Double?
+) -> ContentLocateResult {
+    if let content = selectContentRect(candidates, viewer: viewer, windowSize: windowSize, expectedAspect: expectedAspect) {
+        return .located(content)
+    }
+    // Device Hub shows no screen group while a device is shut down or still connecting.
+    if viewer == .deviceHub, !candidates.contains(where: { $0.subrole == deviceHubScreenSubrole }) {
+        return .untrusted("device_screen_not_found")
+    }
+    return .untrusted("content_aspect_mismatch")
+}
+
 private let axTimeoutSeconds: Float = 0.5
 
 /// Reads the device name and screen aspect for a simulator UDID via `xcrun simctl` (off the hot path),
@@ -145,10 +162,7 @@ func locateSimulatorContent(
     }
 
     let candidates = axDescendants(axWindow, windowOrigin: axFrame.origin, maxDepth: 8, maxNodes: 300)
-    guard let content = selectContentRect(candidates, viewer: viewer, windowSize: axFrame.size, expectedAspect: device?.screenAspect) else {
-        return .untrusted("content_aspect_mismatch")
-    }
-    return .located(content)
+    return resolveContent(candidates, viewer: viewer, windowSize: axFrame.size, expectedAspect: device?.screenAspect)
 }
 
 private func axAttribute<T>(_ element: AXUIElement, _ name: String) -> T? {
