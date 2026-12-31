@@ -9,8 +9,8 @@ const EVENT_BYTES = 80;
 const MAX_FRAME_CHARACTERS = 32 * 1024;
 
 /**
- * Appends the longest next part of `data` that stays within the limit as it is sent, and returns
- * it. Ordinary output fits at once; characters that grow in JSON take a shorter part.
+ * Appends the next part of `data`, halved until it stays within the limit as it is sent, and
+ * returns it. Ordinary output fits at once; characters that grow in JSON take a shorter part.
  */
 export function appendNextFrame<Payload>(
   journal: NodeLinkReplay<Payload>,

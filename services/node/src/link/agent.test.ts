@@ -351,6 +351,10 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
   const policy: NodeLinkGrant = {
     ...grant(root, longId),
     target: { nodeId: 'fixture', resourceId: longId },
+    authority: {
+      ...grant(root, longId).authority,
+      lease: { runId: longId, contextId: longId, leaseId: longId, generation: longId },
+    },
     operations: ['process.run'],
     process: proc,
   };
