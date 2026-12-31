@@ -12,6 +12,7 @@ import type {
 import { isRecord } from '@farmslot/protocol';
 
 import { escapeHtml } from './escape.js';
+import { player, PLAYER_SCRIPT, PLAYER_STYLES } from './run-player.js';
 
 /** One run in the history beside the page. */
 export interface RunEvidenceHistoryEntry {
@@ -102,20 +103,6 @@ const header: RunEvidenceSection = {
   <p class="counts">${view.summary.total} criteria ${counts}</p>
   <nav class="modes" aria-label="View"><a href="#story" data-mode-link="story">Story</a><a href="#" data-mode-link="evidence">Evidence</a></nav>
 </header>`;
-  },
-};
-
-const player: RunEvidenceSection = {
-  id: 'player',
-  render(view, context) {
-    if (!view.videos.length)
-      return `<section class="player"><p class="empty">${view.run?.status === 'running' ? 'The recording appears when the run ends.' : 'This run kept no recording.'}</p></section>`;
-    return `<section class="player">${view.videos
-      .map(
-        (video) =>
-          `<figure><video controls preload="metadata" data-video-path="${context.escape(video.path)}" src="${context.escape(context.fileUrl(video.path))}"></video>${video.measured ? '' : '<figcaption>No measured timeline: it plays, but no claim or step seeks into it.</figcaption>'}</figure>`,
-      )
-      .join('')}</section>`;
   },
 };
 
@@ -232,7 +219,7 @@ const STYLES = `
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1d1d1b;--fg:#ecece6;--muted:#9a9a92;--line:#33332f;--ok:#4ade80;--bad:#f87171;--wait:#fbbf24;--live:#60a5fa}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1280px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
-@media (min-width:1000px){main{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}.run-header,.issues,.timeline,.history{grid-column:1/-1}.player{position:sticky;top:16px;align-self:start}}
+@media (min-width:1000px){main{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}.run-header,.issues,.timeline,.history{grid-column:1/-1}}
 html[data-mode=story] .criteria,html[data-mode=story] .timeline,html:not([data-mode=story]) .story{display:none}
 .modes{display:flex;gap:4px;margin-top:12px}.modes a{font-size:13px;padding:2px 12px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:var(--muted)}
 html:not([data-mode=story]) [data-mode-link=evidence],html[data-mode=story] [data-mode-link=story]{color:var(--fg);border-color:var(--fg);font-weight:600}
@@ -290,9 +277,9 @@ function shell(
     ? ` data-live="1" data-version-url="${escapeHtml(live.versionUrl)}" data-version="${escapeHtml(live.version)}"`
     : '';
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)}</title><script>${MODE_SCRIPT}</script><style>${STYLES}${template?.styles ?? ''}</style></head>
-<body${liveAttributes}><main>${body}</main><p id="viewer-status" role="status" hidden></p><script>${SCRIPT}</script></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,">
+<title>${escapeHtml(title)}</title><script>${MODE_SCRIPT}</script><style>${STYLES}${PLAYER_STYLES}${template?.styles ?? ''}</style></head>
+<body${liveAttributes}><main>${body}</main><p id="viewer-status" role="status" hidden></p><script>${SCRIPT}${PLAYER_SCRIPT}</script></body></html>
 `;
 }
 
