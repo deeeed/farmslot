@@ -92,6 +92,18 @@ function callOwnedPaths(summary: unknown, manifest: unknown): string[] {
     .filter((name) => PACKAGE_DOCUMENTS.has(name));
 }
 
+/** Read what says who owns each file, and the paths left to read as the engine's own documents. */
+async function readPackageIndex(
+  io: RecordedEvidencePackageReadIO,
+  availablePaths: readonly string[],
+) {
+  const summary = await readArtifactJsonIfPresent(io, 'summary.json');
+  const manifest = await readArtifactJsonIfPresent(io, 'artifact-manifest.json');
+  const owned = new Set(callOwnedPaths(summary.value, manifest.value));
+  const artifactPathSet = new Set(availablePaths.filter((file) => !owned.has(file)));
+  return { summary, manifest, artifactPathSet };
+}
+
 /** Read retained files and hash actual bytes before canonical package validation. */
 export async function readRecordedEvidencePackage(
   artifactDir: string,
@@ -110,16 +122,12 @@ async function readPackage(
 ): Promise<RecordedEvidencePackageReadResult> {
   const checks: RecordedEvidencePackageReadCheck[] = [];
   const availablePaths = await io.listPaths();
-  const artifactPathSet = new Set(availablePaths);
+  const { summary, manifest, artifactPathSet } = await readPackageIndex(io, availablePaths);
   const consumedPaths = new Set(['artifact-manifest.json']);
-  const summaryRead = await readArtifactJsonIfPresent(io, 'summary.json');
-  const manifestRead = await readArtifactJsonIfPresent(io, 'artifact-manifest.json');
-  for (const owned of callOwnedPaths(summaryRead.value, manifestRead.value))
-    artifactPathSet.delete(owned);
   const reads = {
-    summary: summaryRead,
+    summary,
     trace: await readArtifactJsonIfPresent(io, 'trace.json'),
-    manifest: manifestRead,
+    manifest,
     recipe: artifactPathSet.has('recipe.json')
       ? await readArtifactJsonIfPresent(io, 'recipe.json')
       : { value: undefined },
