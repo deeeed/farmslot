@@ -60,7 +60,6 @@ import { withRunSessionUsageContext } from '../../runtime/run-session-usage-cont
 import { schedulerTick } from '../../work-graph/store.js';
 import { slotRelease, slotReleasePreflight } from '../slot/release.js';
 
-import { purgeRunArchives } from './archive-purge.js';
 import { cleanGatewayReviewCaches } from './retention-schedule.js';
 
 type Emit = (event: string, payload: unknown) => void;
@@ -352,8 +351,7 @@ export async function runCleanup(
     ),
   );
   const cacheDirsRemoved = await cleanGatewayReviewCaches(dryRun);
-  const archivePurge = await purgeRunArchives({ dryRun });
-  return { ...result, cacheDirsRemoved, archivePurge };
+  return { ...result, cacheDirsRemoved };
 }
 
 export interface RunBackfillSummariesParams {

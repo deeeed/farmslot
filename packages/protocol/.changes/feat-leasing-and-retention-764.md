@@ -1,1 +1,1 @@
-- `run.delete` and `run.bulkDelete` accept `collectBundles` and report the bundle space freed; bulk deletion names the deleted and skipped runs, and `run.cleanup` reports expired archives.
+- `run.delete` and `run.bulkDelete` accept `collectBundles` and report the bundle space freed and links that could not be updated; bulk deletion names the deleted and skipped runs.

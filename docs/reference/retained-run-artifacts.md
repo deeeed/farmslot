@@ -148,15 +148,13 @@ legacy layout. A bundle-store migration rewrites the same file.
     "maxStoreBytes": 25769803776,
     "metadataReserveBytes": 536870912,
     "mediaRetentionDays": 30,
-    "runRetentionDays": 7,
-    "archiveRetentionDays": 0
+    "runRetentionDays": 7
   }
 }
 ```
 
 This example explicitly sets a 24 GiB store budget; the default remains 20 GiB.
-`runRetentionDays` sets the settled-run retention age and `archiveRetentionDays`
-how long archived storage is kept (see below).
+`runRetentionDays` sets the settled-run retention age (see below).
 Inventory existing gateway acquisition trees before rollout and set the deployment
 budget against their full physical size and available disk headroom. Historical
 copies remain charged, including preserved unique media of deleted runs. Do not
@@ -284,8 +282,7 @@ follow the age rule again. A follow-up dispatched later than that reads the bund
 every family member with a live run record: the root, the parent and the others.
 Members whose record was archived are skipped. If any live member's storage is
 archived, writing its task fails and dispatch is refused until the storage of every
-such member is restored from its archive manifest (below). Storage purged by
-[archive expiry](#archive-expiry) cannot be restored, so that dispatch stays refused.
+such member is restored from its archive manifest (below).
 
 Eligible task directories, task pins, session archives, local review workspaces,
 local native sessions and run bundles MUST move to `FARMSLOT_RUN_ARCHIVE_ROOT`.
@@ -308,34 +305,7 @@ Gateway startup and capture MUST NOT invoke destructive bundle/media GC. Capacit
 admission retains its current budget checks. Another node's storage and slot
 checkouts remain outside this pass. Automated restore is not part of this change.
 
-### Archive expiry
-
-ADR-039 Amendment 13 (Proposed). When enabled, each hourly turn, after the run pass, MUST delete
-run storage and orphan slot scaffolding archived more than
-`runBundleRetention.archiveRetentionDays` ago. The default is `0`, which keeps
-archives forever, including for `run.cleanup`; set a positive number such as 30 to enable it; any other value below 0 makes every reader of the file refuse. `run.cleanup`
-runs the same purge, and its `dryRun` lists what would go (`archivePurge.purged`, with
-bytes) and why the rest stays (`archivePurge.held`):
-
-```sh
-farmslot rpc run.cleanup '{"dryRun":true}'
-```
-
-The deletion is permanent. An expired archive MUST stay while:
-
-- its run is held by the rules above: unsettled, `keep` tag, open or unknown PR, read
-  by an unsettled run, or holding its slot. This is decided under the
-  admission locks, in one step with taking the storage out of the archive;
-- another run held by those rules, or holding its slot, references the same storage; or
-- the run store has no record of its run, unless `run.delete` removed that run and left
-  a `run-deleted` note beside the manifest.
-
-The manifest MUST stay, with each purged entry marked `purged` and `purgedAt`. Paths are
-built from the archive root in use, never from a recorded destination. A run's own archive includes the
-usage and availability records of its bundles, and they expire with it. Archives keyed by
-something other than a run or slot (`run-bundle-media`, `bundle-records-<UTC hour>`, housekeeping
-and native journals) MUST NOT be touched.
-Sandbox gateways and isolated test run stores never purge.
+### Deleting a run
 
 `farmslot run delete <runId...>` removes ended runs that are not archived, and the retained
 bundles only they used. `--dry-run` lists them and changes nothing; without a terminal it

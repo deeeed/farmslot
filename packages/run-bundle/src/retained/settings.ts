@@ -8,7 +8,6 @@ import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { statsStamp } from './io.js';
 import {
-  DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_RUN_BUNDLE_RETENTION,
   DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
   DEFAULT_RUN_RETENTION_DAYS,
@@ -86,18 +85,6 @@ export function runBundleRetentionSettings(home: string): RunBundleRetentionSett
     runRetentionDays <= 0
   )
     throw new Error('Invalid runBundleRetention.runRetentionDays: a positive number of days.');
-  const archiveRetentionDays =
-    settings.archiveRetentionDays === undefined
-      ? DEFAULT_ARCHIVE_RETENTION_DAYS
-      : settings.archiveRetentionDays;
-  if (
-    typeof archiveRetentionDays !== 'number' ||
-    !Number.isFinite(archiveRetentionDays) ||
-    archiveRetentionDays < 0
-  )
-    throw new Error(
-      'Invalid runBundleRetention.archiveRetentionDays: a number of days, or 0 to keep archives forever.',
-    );
   const maxSpoolBytes = settings.maxSpoolBytes ?? DEFAULT_RUN_BUNDLE_SPOOL_BYTES;
   if (
     typeof maxSpoolBytes !== 'number' ||
@@ -108,7 +95,6 @@ export function runBundleRetentionSettings(home: string): RunBundleRetentionSett
   return {
     policy,
     runRetentionDays,
-    archiveRetentionDays,
     maxSpoolBytes,
     ...(settings.storeRoot === undefined
       ? {}

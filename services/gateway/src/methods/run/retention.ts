@@ -182,7 +182,7 @@ export async function retentionContext(
 type ReadWindow = Pick<RunRetentionContext, 'now' | 'ageMs'>;
 
 /** Index the family and explicit prior references made by runs that may still read them. */
-export function indexActiveSources(live: readonly Run[], window: ReadWindow) {
+function indexActiveSources(live: readonly Run[], window: ReadWindow) {
   const followUps = new Map<string, Set<string>>();
   const reviewPriors = new Map<string, string>();
   for (const run of live) {
@@ -226,7 +226,7 @@ export function activeSourceHolds(
  * The hold right before a candidate moves: the pass's context, plus what runs dispatched since
  * the pass started now read.
  */
-export function currentRetentionHold(
+function currentRetentionHold(
   run: Run,
   context: RunRetentionContext,
   snapshot?: ReturnType<typeof indexActiveSources>,
