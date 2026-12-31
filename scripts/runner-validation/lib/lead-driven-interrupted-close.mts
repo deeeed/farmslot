@@ -314,7 +314,7 @@ async function proveInterruptedClose(proof: CrashProof): Promise<RunCloseRecord>
   const run = await getRun();
   assert.equal(run.status, 'done');
   await proof.idle(proof.run.slotId!);
-  assert.equal(await fenceOf(), null, 'the slot is free again');
+  assert.equal((await fenceOf()) ?? null, null, 'the slot is free again');
   const patch = await saved(run, record.patchPath);
   for (const line of [/\+loose/, /\+stuck/, /\+\{"name":"edited"\}/]) assert.match(patch, line);
   assert.match(await saved(run, record.stagedPatchPath), /\+only-staged/);
