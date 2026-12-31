@@ -231,24 +231,26 @@ export function nativeHostRunsCurrentRuntime(
 export interface NativeHostMetadata {
   hostRuntimeBuild?: string;
   hostEvalCapsuleVersion?: number;
-  /**
-   * True when this host, on another runtime, must not run a native eval trial: its protocol is
-   * incompatible, or its eval capsule version differs or predates the field.
-   */
+  /** True when a native eval trial must not start on it: another protocol or eval capsule version. */
   hostEvalCapsuleIncompatible: boolean;
   hostUpdatePending?: true;
   hostRuntimeVersion?: string;
 }
 
-export function nativeHostMetadata(host: HostIdentity): NativeHostMetadata {
+/** Without a running host, the next launch starts one on this runtime. */
+export function nativeHostMetadata(host: HostIdentity | undefined): NativeHostMetadata {
+  if (!host)
+    return {
+      hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+      hostEvalCapsuleIncompatible: false,
+    };
   const pending = !nativeHostRunsCurrentRuntime(host);
   return {
     hostRuntimeBuild: host.runtimeBuild,
     hostEvalCapsuleVersion: host.evalCapsuleVersion,
     hostEvalCapsuleIncompatible:
-      pending &&
-      (!nativeHostIsProtocolCompatible(host) ||
-        host.evalCapsuleVersion !== NATIVE_HOST_EVAL_CAPSULE_VERSION),
+      !nativeHostIsProtocolCompatible(host) ||
+      host.evalCapsuleVersion !== NATIVE_HOST_EVAL_CAPSULE_VERSION,
     ...(pending ? { hostUpdatePending: true, hostRuntimeVersion: host.runtimeVersion } : {}),
   };
 }

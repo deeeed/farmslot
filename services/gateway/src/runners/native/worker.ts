@@ -1141,7 +1141,7 @@ export async function dispatchNativeWorker(input: {
       reasoningReceipt: undefined,
     },
   );
-  await recordTrialNativeHost(run.id, input.role, binding);
+  await recordTrialNativeHost(run.id, input.role, info);
   if (!binding.acceptedAt) {
     try {
       const existing = (await routeNativeExecution(

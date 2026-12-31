@@ -320,14 +320,15 @@ export function isReplacedNodeSocket(ws: WebSocket): boolean {
   return replacedSockets.has(ws);
 }
 
-/** The host fields of a node or a report; a host that isn't skewed has none. */
+/** The host fields of a node or a report; a host that isn't skewed has only its capsule version. */
 function nativeHostState(state: NodeNativeHostState): NodeNativeHostState {
-  if (state.nativeHostSkew !== true) return {};
+  const { nativeHostEvalCapsuleVersion } = state;
+  if (state.nativeHostSkew !== true) return { nativeHostEvalCapsuleVersion };
   return {
     nativeHostSkew: true,
     nativeHostRuntimeVersion: state.nativeHostRuntimeVersion,
     nativeHostRuntimeBuild: state.nativeHostRuntimeBuild,
-    nativeHostEvalCapsuleVersion: state.nativeHostEvalCapsuleVersion,
+    nativeHostEvalCapsuleVersion,
     nativeHostEvalCapsuleIncompatible: state.nativeHostEvalCapsuleIncompatible,
   };
 }
@@ -371,7 +372,17 @@ export function getAllNodes(): NodeInfo[] {
     ...(node.buildSha ? { buildSha: node.buildSha } : {}),
     ...(node.builtAt ? { builtAt: node.builtAt } : {}),
     ...(node.runtimeBuild ? { runtimeBuild: node.runtimeBuild } : {}),
-    ...nativeHostState(node),
+    ...(node.nativeHostEvalCapsuleVersion
+      ? { nativeHostEvalCapsuleVersion: node.nativeHostEvalCapsuleVersion }
+      : {}),
+    ...(node.nativeHostSkew
+      ? {
+          nativeHostSkew: true,
+          nativeHostRuntimeVersion: node.nativeHostRuntimeVersion,
+          nativeHostRuntimeBuild: node.nativeHostRuntimeBuild,
+          nativeHostEvalCapsuleIncompatible: node.nativeHostEvalCapsuleIncompatible,
+        }
+      : {}),
     ...node.freshness,
     ...(node.execCancellation ? { execCancellation: true } : {}),
     ...(node.taskRuntime === 1 ? { taskRuntime: 1 } : {}),

@@ -65,9 +65,6 @@ interface NodeConnectParams {
   runtimeBuild?: unknown;
   nativeHostRuntimeVersion?: unknown;
   nativeHostSkew?: unknown;
-  nativeHostRuntimeBuild?: unknown;
-  nativeHostEvalCapsuleVersion?: unknown;
-  nativeHostEvalCapsuleIncompatible?: unknown;
   resolvesSimulatorViewer?: unknown;
 }
 

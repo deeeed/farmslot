@@ -12,7 +12,7 @@ export interface NodeNativeHostState {
   nativeHostSkew?: boolean;
   /** Content hash of the runtime code a skewed native host loaded. */
   nativeHostRuntimeBuild?: string;
-  /** Eval capsule version a skewed native host loaded; absent on hosts from before it existed. */
+  /** Eval capsule version its native host runs, or would start on; absent from older ones. */
   nativeHostEvalCapsuleVersion?: number;
   /** A skewed host must not run native eval trials; older nodes omit it, which reads as true. */
   nativeHostEvalCapsuleIncompatible?: boolean;

@@ -438,18 +438,25 @@ recorded when it started:
   incompatible protocol: trials that could land there are refused with
   `EVAL_NATIVE_HOST_STALE`, naming the machine and the host's runtime version.
 
+The gateway compares the version with its own, so a node on another release is refused
+too when the versions differ, even if its host needs no refresh. The node then checks
+the host each blind launch or resume reaches, since that can be another host than the
+one admitted. It refuses with `NATIVE_HOST_VERSION_SKEW` before anything starts, and
+the launch waits for the refresh within its usual budget. A worker the host already has
+is reconciled there.
+
 `farmslot doctor --nodes` warns about both. Bump `NATIVE_HOST_EVAL_CAPSULE_VERSION`
 (`packages/agent-runtime/src/native/ipc.ts`) in any change to the host's side of the
 capsule, its sandbox or the blind boundary that makes trials on older hosts invalid or
 not comparable. Nothing else detects such a change: without the bump, trials keep
 running on hosts that lack it.
 
-Once the worker has started or resumed, the trial records the host it is on in
-`engineState.evalExperiment.blind.nativeHost`: `hostRuntimeBuild`,
-`hostEvalCapsuleVersion`, and `hostUpdatePending`, whether the host was waiting to
-refresh then. It is read after the launch because a launch can itself refresh an idle
-host. A node from before these fields reports only `hostUpdatePending`; the record is
-absent when the host could not be read.
+The reply to a launch or resume names the host that served it, and the trial records it
+in `engineState.evalExperiment.blind.nativeHost`: `workerGeneration`, the worker process
+it describes, `hostRuntimeBuild`, `hostEvalCapsuleVersion`, and `hostUpdatePending`,
+whether the host was waiting to refresh then. Reconciling the same process keeps the
+record; a resume replaces it. The record is absent when no reply named the host, as from
+a node older than these fields.
 
 ## Trial browser routing
 

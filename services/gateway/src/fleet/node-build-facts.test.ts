@@ -71,6 +71,10 @@ test('native host facts report skew with a release, or nothing', () => {
     host,
   );
   assert.deepEqual(nodeMetadataHostFacts({ hostRuntimeBuild: DIGEST }), {});
+  // The gateway compares the version even when the node's own runtime matches its host.
+  assert.deepEqual(nodeNativeHostFacts({ ...host, nativeHostSkew: undefined }), {
+    nativeHostEvalCapsuleVersion: 1,
+  });
   for (const value of [undefined, null, 'skew', {}, { nativeHostSkew: 'true' }])
     assert.deepEqual(nodeNativeHostFacts(value), {});
 });

@@ -62,7 +62,10 @@ let stopStack: (() => Promise<string[]>) | undefined;
 let receipt: Record<string, unknown> = { status: 'fail' };
 const cleanup = cleanupOnExit(async () => {
   const errors = (await stopStack?.()) ?? [];
-  if (!errors.length) reaper.done();
+  if (errors.length) {
+    receipt.status = 'fail';
+    process.exitCode = 1;
+  } else reaper.done();
   await writeFile(
     path.join(evidence, 'receipt.json'),
     JSON.stringify({ ...receipt, cleanupErrors: errors }, null, 2),
@@ -242,6 +245,8 @@ try {
   };
   const nativeHost = (run: Run): EvalTrialNativeHost | undefined =>
     run.engineState?.evalExperiment?.blind?.nativeHost;
+  const workerGeneration = (run: Run) =>
+    run.agentContexts?.find((item) => item.nativeSession)?.nativeSession?.generation;
 
   const refusals: Record<string, string> = {};
   for (const [name, change] of Object.entries({
@@ -264,6 +269,7 @@ try {
   const drifted = await dispatched('drifted', trialSlots[0]!);
   await log('admitted on the draining host', { nativeHost: nativeHost(drifted) });
   assert.deepEqual(nativeHost(drifted), {
+    workerGeneration: workerGeneration(drifted),
     hostRuntimeBuild: OLD_BUILD,
     hostEvalCapsuleVersion: 1,
     hostUpdatePending: true,
@@ -286,6 +292,7 @@ try {
   const fresh = await dispatched('fresh', trialSlots[1]!);
   await log('admitted on the refreshed host', { nativeHost: nativeHost(fresh) });
   assert.deepEqual(nativeHost(fresh), {
+    workerGeneration: workerGeneration(fresh),
     hostRuntimeBuild: refreshed.runtimeBuild,
     hostEvalCapsuleVersion: 1,
     hostUpdatePending: false,

@@ -2,6 +2,7 @@
 // incompatible protocol or eval capsule. Other build drift is allowed: the trial records the build
 // it ran on (trial-native-host.ts), and the host still refreshes once it is idle.
 import { NATIVE_HOST_VERSION_SKEW } from '@farmslot/agent-runtime/native/host-unavailable';
+import { NATIVE_HOST_EVAL_CAPSULE_VERSION } from '@farmslot/agent-runtime/native/ipc';
 import {
   findBuiltInHarnessProfile,
   Methods,
@@ -51,14 +52,17 @@ function pendingHost(executionNodeId: string) {
 }
 
 /**
- * The older runtime an execution node's native host still runs when a trial must not start on it,
- * or undefined. A skewed host is refused unless it was reported compatible: a node or host from
- * before the eval capsule version cannot say so.
+ * The runtime an execution node's native host runs when a trial must not start on it, or undefined.
+ * The node judged the host against its own release, which can differ from this gateway's, so its
+ * eval capsule version is compared here too. A skewed host is refused unless it was reported
+ * compatible: a node or host from before the eval capsule version cannot say so.
  */
 function staleRuntime(executionNodeId: string): string | undefined {
   const { pending, runtime, capsule, incompatible } = pendingHost(executionNodeId);
-  if (!pending || (incompatible === false && capsule !== undefined)) return undefined;
-  return `${runtime ?? 'of an older build'} (eval capsule version ${capsule ?? 'unknown'})`;
+  const matches = capsule === NATIVE_HOST_EVAL_CAPSULE_VERSION;
+  if (pending ? matches && incompatible === false : matches || capsule === undefined)
+    return undefined;
+  return `${runtime ?? 'of another build'} (eval capsule version ${capsule ?? 'unknown'})`;
 }
 
 /** Why a native trial must not start on one of `hosts` now, or undefined when it may. */
@@ -75,8 +79,8 @@ function staleHostRefusal(
     ([machine, version]) => `${machine} still runs native/host.js runtime ${version}`,
   );
   return {
-    message: `Native eval trial refused: ${named.join('; ')}, from before its last deploy, with an incompatible protocol or eval capsule.`,
-    userAction: `Let the native sessions on ${[...stale.keys()].join(', ')} go idle so the host refreshes, or limit slotId or allowedSlots to other machines.`,
+    message: `Native eval trial refused: ${named.join('; ')}, with an incompatible protocol or eval capsule (this gateway needs version ${NATIVE_HOST_EVAL_CAPSULE_VERSION}).`,
+    userAction: `Let the native sessions on ${[...stale.keys()].join(', ')} go idle so the host refreshes, deploy this gateway's release there if it runs another, or limit slotId or allowedSlots to other machines.`,
   };
 }
 
@@ -92,8 +96,8 @@ function assertNativeHostsCurrent(slots: readonly SlotHost[]): void {
 }
 
 /**
- * Dispatch: refuses a native trial worker that would start fresh on a stale host. Such a
- * host can still accept the launch, so nothing after this check refuses it.
+ * Dispatch: refuses a native trial worker that would start fresh on a stale host. The node checks
+ * the host its launch reaches again (agent-runtime blind-worker-host.ts), against its own release.
  */
 export async function assertTrialWorkerHostCurrent(run: Run, slot: SlotHost): Promise<void> {
   const binding = selectAgentContext(run, {

@@ -1,1 +1,1 @@
-- Report a skewed native host's runtime build, eval capsule version and eval compatibility to the gateway.
+- Report the native host's eval capsule version to the gateway, and a skewed host's runtime build and eval compatibility.

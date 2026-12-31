@@ -19,8 +19,10 @@ export interface EvalTrialIsolation {
   probe?: { path: string; sha256: string; probedAt: string };
 }
 
-/** The native host a trial's worker runs on. A node from before these facts reports only the drift. */
+/** The native host that started a trial's worker process. */
 export interface EvalTrialNativeHost {
+  /** The worker process it describes; a resume starts another, maybe on another host. */
+  workerGeneration: string;
   hostRuntimeBuild?: string;
   hostEvalCapsuleVersion?: number;
   /** The host ran an older, eval-compatible runtime and was waiting to refresh. */

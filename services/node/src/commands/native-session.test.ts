@@ -77,6 +77,8 @@ test('native target metadata reports its actual home and refuses an old ready ho
     homeDirectory: os.homedir(),
     supportsStandaloneDelegation: true,
     supportsWorkerCompaction: true,
+    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleIncompatible: false,
   });
   assert.throws(() => service.metadata('other'), /not owned/);
   const hostRoot = path.join(root, 'nodes/fixture-machine');
@@ -260,12 +262,16 @@ test('a host refresh during the node.connect round trip is pushed when observati
   });
   skewed = false;
   await start();
-  assert.deepEqual(pushed, [{}], 'the refresh the gateway missed is reported');
+  assert.deepEqual(
+    pushed,
+    [{ nativeHostEvalCapsuleVersion: 1 }],
+    'the refresh the gateway missed is reported',
+  );
 
   // A reconnect declares the current state, so an unchanged host sends nothing more.
   service.registration();
   await start();
-  assert.deepEqual(pushed, [{}]);
+  assert.deepEqual(pushed, [{ nativeHostEvalCapsuleVersion: 1 }]);
 });
 
 test('drain-on-idle retires the stale host once idle and immediately re-warms the fresh host', async (t) => {

@@ -158,7 +158,7 @@ export class NativeNodeSessions {
             nativeHostEvalCapsuleVersion: metadata.hostEvalCapsuleVersion,
             nativeHostEvalCapsuleIncompatible: metadata.hostEvalCapsuleIncompatible,
           }
-        : {};
+        : { nativeHostEvalCapsuleVersion: metadata.hostEvalCapsuleVersion };
     } catch (error) {
       // A host in transition reports no metadata; its next arm or disarm reports the state again.
       if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')

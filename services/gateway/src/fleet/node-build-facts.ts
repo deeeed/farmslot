@@ -39,33 +39,23 @@ export function nodeBuildFacts(value: {
   };
 }
 
-/** The runtime build and eval capsule version a native host reported, when well-formed. */
-export function nativeHostBuildFacts(build: unknown, evalCapsuleVersion: unknown) {
-  return {
-    build: matching(DIGEST, build),
-    evalCapsuleVersion:
-      typeof evalCapsuleVersion === 'number' &&
-      Number.isSafeInteger(evalCapsuleVersion) &&
-      evalCapsuleVersion > 0
-        ? evalCapsuleVersion
-        : undefined,
-  };
-}
-
 /** A node's native host state, from `node.connect` or its `node.native.host` push. */
 export function nodeNativeHostFacts(value: unknown): NodeNativeHostState {
-  if (!isRecord(value) || value.nativeHostSkew !== true) return {};
+  if (!isRecord(value)) return {};
+  const reported = value.nativeHostEvalCapsuleVersion;
+  const capsule =
+    typeof reported === 'number' && Number.isSafeInteger(reported) && reported > 0
+      ? { nativeHostEvalCapsuleVersion: reported }
+      : {};
+  if (value.nativeHostSkew !== true) return capsule;
   const version = matching(RELEASE, value.nativeHostRuntimeVersion);
-  const { build, evalCapsuleVersion } = nativeHostBuildFacts(
-    value.nativeHostRuntimeBuild,
-    value.nativeHostEvalCapsuleVersion,
-  );
+  const build = matching(DIGEST, value.nativeHostRuntimeBuild);
   const incompatible = value.nativeHostEvalCapsuleIncompatible;
   return {
     nativeHostSkew: true,
     ...(version ? { nativeHostRuntimeVersion: version } : {}),
     ...(build ? { nativeHostRuntimeBuild: build } : {}),
-    ...(evalCapsuleVersion ? { nativeHostEvalCapsuleVersion: evalCapsuleVersion } : {}),
+    ...capsule,
     ...(typeof incompatible === 'boolean'
       ? { nativeHostEvalCapsuleIncompatible: incompatible }
       : {}),

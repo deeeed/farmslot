@@ -153,6 +153,14 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
     });
     await assert.rejects(start({ slotId: 'beta-1' }), stale);
   }
+  // A node on another release than this gateway judges its host compatible by its own version.
+  for (const skewed of [true, false]) {
+    skew('beta', skewed, { ...compatible, nativeHostEvalCapsuleVersion: 2 });
+    await assert.rejects(start({ slotId: 'beta-1' }), {
+      code: 'EVAL_NATIVE_HOST_STALE',
+      message: /eval capsule version 2.*this gateway needs version 1/u,
+    });
+  }
   // Build drift alone: admitted while the host still waits to refresh.
   skew('beta', true, compatible);
   await assert.rejects(start({ trialId: 'drifted', slotId: 'beta-1' }), admitted);
@@ -168,6 +176,8 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
     ...current,
     hostUpdatePending: true,
     hostRuntimeVersion: '0.52.0',
+    hostEvalCapsuleVersion: undefined,
+    hostEvalCapsuleIncompatible: true,
   }));
   await assert.rejects(start({ slotId: 'alpha-1' }), {
     code: 'EVAL_NATIVE_HOST_STALE',
@@ -256,6 +266,8 @@ test('a host that went stale after admission is refused at dispatch, a worker it
     ...current,
     hostUpdatePending: true,
     hostRuntimeVersion: '0.52.0',
+    hostEvalCapsuleVersion: undefined,
+    hostEvalCapsuleIncompatible: true,
   }));
   for (const saved of [{}, { launchDigest: 'digest' }])
     await assert.rejects(dispatch(reserved(saved), local), (error: unknown) => {
@@ -297,7 +309,7 @@ test('a host that went stale after admission is refused at dispatch, a worker it
   skew('alpha', false);
 });
 
-test('a trial records the host its worker started on, and keeps it while that host stays', async (t) => {
+test('a trial records the host that started its worker process', async () => {
   const blind: EvalBlindTrial = {
     version: 1,
     baseSha: 'a'.repeat(40),
@@ -324,42 +336,35 @@ test('a trial records the host its worker started on, and keeps it while that ho
       },
     },
   });
-  const host = {
-    ...nativeSessionManager.metadata(),
-    hostRuntimeBuild: BUILD,
-    hostEvalCapsuleVersion: 1,
-    hostEvalCapsuleIncompatible: false,
-    hostUpdatePending: true as const,
-  };
-  const metadata = t.mock.method(nativeSessionManager, 'metadata', () => host);
-  const route = { executionNodeId: 'local', ownerPrincipalId: 'operator' };
   const role = primaryRoleForFlow('dev');
   const recorded = () => getRun(seed.id)?.engineState?.evalExperiment?.blind?.nativeHost;
+  const reply = (generation: string, hostUpdatePending: boolean) => ({
+    generation,
+    nativeHost: {
+      workerGeneration: generation,
+      hostRuntimeBuild: BUILD,
+      hostEvalCapsuleVersion: 1,
+      hostUpdatePending,
+    },
+  });
+  const launched = reply('one', true);
 
-  await recordTrialNativeHost(seed.id, 'review', route);
+  await recordTrialNativeHost(seed.id, 'review', launched);
   assert.equal(recorded(), undefined, 'only the trial worker is recorded');
-  await recordTrialNativeHost(seed.id, role, route);
-  const launched = { hostRuntimeBuild: BUILD, hostEvalCapsuleVersion: 1, hostUpdatePending: true };
-  assert.deepEqual(recorded(), launched);
+  await recordTrialNativeHost(seed.id, role, launched);
+  assert.deepEqual(recorded(), launched.nativeHost);
 
-  const { hostUpdatePending: _, ...settled } = host;
-  metadata.mock.mockImplementation(() => settled);
-  await recordTrialNativeHost(seed.id, role, route);
-  assert.deepEqual(recorded(), launched, 'the same host: what held at launch stands');
+  // The same worker process, reconciled: what held when it started stands.
+  await recordTrialNativeHost(seed.id, role, reply('one', false));
+  await recordTrialNativeHost(seed.id, role, { generation: 'one' });
+  assert.deepEqual(recorded(), launched.nativeHost);
 
-  // The worker resumed on a refreshed host.
-  metadata.mock.mockImplementation(() => ({ ...settled, hostRuntimeBuild: 'c'.repeat(64) }));
-  await recordTrialNativeHost(seed.id, role, route);
-  assert.deepEqual(recorded(), {
-    hostRuntimeBuild: 'c'.repeat(64),
-    hostEvalCapsuleVersion: 1,
-    hostUpdatePending: false,
-  });
+  // Resumed after a refresh that kept the build, as for an environment change.
+  const resumed = reply('two', false);
+  await recordTrialNativeHost(seed.id, role, resumed);
+  assert.deepEqual(recorded(), resumed.nativeHost);
 
-  // A host that cannot be read leaves no record, and does not fail the launch.
-  metadata.mock.mockImplementation(() => {
-    throw new Error('Native host metadata is unavailable');
-  });
-  await recordTrialNativeHost(seed.id, role, route);
+  // Another process on a host nobody named: no record, rather than the previous host.
+  await recordTrialNativeHost(seed.id, role, { generation: 'three' });
   assert.equal(recorded(), undefined);
 });

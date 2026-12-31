@@ -412,7 +412,7 @@ test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint, supports build-
   );
 });
 
-test('a drifted host is eval-incompatible on another protocol or eval capsule version, not on build drift', () => {
+test('a host is eval-incompatible on another protocol or eval capsule version, not on build drift', () => {
   const current: HostIdentity = {
     runtimeVersion: RUNTIME_VERSION,
     runtimeBuild: currentRuntimeBuild(),
@@ -446,6 +446,12 @@ test('a drifted host is eval-incompatible on another protocol or eval capsule ve
     assert.equal(metadata.hostEvalCapsuleIncompatible, true, JSON.stringify(change));
     assert.equal(metadata.hostUpdatePending, true);
   }
+  const other = { ...current, evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION + 1 };
+  assert.equal(nativeHostMetadata(other).hostEvalCapsuleIncompatible, true, 'the version alone');
+  assert.deepEqual(nativeHostMetadata(undefined), {
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    hostEvalCapsuleIncompatible: false,
+  });
 });
 
 test('checkNativeHostCompatibility allows non-breaking drift and refuses only declared protocol breaks', () => {

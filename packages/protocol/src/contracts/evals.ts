@@ -336,7 +336,7 @@ export interface EvalBlindTrial extends EvalFixTurnState {
   reviewInput?: EvalReviewInput;
   forbiddenInputs: string[];
   isolation?: EvalTrialIsolation;
-  /** The native host that runs the worker, read once it launched; absent for terminal workers. */
+  /** The native host that started the worker; absent for terminal workers and older nodes. */
   nativeHost?: EvalTrialNativeHost;
   /** A capsule worker launched, and no dispatch before the latest one delivered a prompt. */
   unprompted?: true;

@@ -595,7 +595,7 @@ async function resumeNativeWorkerExclusive(
     throw new Error(
       'Native recovery has not produced a live session; inspect its recorded state before retrying',
     );
-  await recordTrialNativeHost(runId, context.role, binding);
+  await recordTrialNativeHost(runId, context.role, snapshot.session);
   await admit();
   if (intent.resumeOnly) {
     await save({ recovery: undefined });

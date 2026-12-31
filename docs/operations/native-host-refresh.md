@@ -2,7 +2,7 @@
 
 A native host is the detached supervisor and host process that runs native runner sessions. It keeps running across gateway and node restarts. After a deploy it can be left on the previous runtime. When the running host's IPC protocol (`protocolVersion` / `minSupportedProtocolVersion`) is still compatible with the node, non-breaking version, build-hash, or environment drift logs a warning (recording both versions and builds) and allows new launches to continue while idle refresh upgrades the host once no sessions are busy. New launches, resumes and transfers fail with `NATIVE_HOST_VERSION_SKEW` ("Native host runtime version skew: node X, host Y") only on a declared breaking protocol incompatibility (or when the host lacks a required capability for the launch, or is mid-upgrade fence). Existing sessions stay readable.
 
-Native eval trials have one more rule. They start on a drifted host only when its `evalCapsuleVersion` also matches, and are otherwise refused with `EVAL_NATIVE_HOST_STALE` until it refreshes. A host without `evalCapsuleVersion` predates the field and is refused. A trial that starts on a drifted host records that host's build. See [blind trial environment](../../services/gateway/src/evals/blind-environment.md).
+Native eval trials have one more rule. They start on a drifted host only when its `evalCapsuleVersion` also matches, and are otherwise refused with `EVAL_NATIVE_HOST_STALE` until it refreshes. A host without `evalCapsuleVersion` predates the field and is refused. Launches and resumes check the host they reach again. A trial that starts on a drifted host records that host's build. See [blind trial environment](../../services/gateway/src/evals/blind-environment.md).
 
 ## Where hosts live
 

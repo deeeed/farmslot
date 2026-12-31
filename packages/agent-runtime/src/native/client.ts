@@ -36,13 +36,13 @@ import type { SwitchSessionProfileTarget } from './manager/profile-switch.js';
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
+import { missingHostSupport, withBlindWorkerHost } from './blind-worker-host.js';
 import {
   NATIVE_ADMISSION_METHODS,
   NATIVE_REFRESH_BUSY_REUSE_MS,
   NATIVE_WORK_METHODS,
 } from './client-methods.js';
 import { subscribeHost } from './conversation-ipc.js';
-import { missingNativeHostCapability } from './host-capabilities.js';
 import {
   annotateSkewedConversationUpdate,
   annotateSkewedReadOrList,
@@ -212,7 +212,7 @@ export class NativeSessionClient {
       homeDirectory: homedir(),
       supportsStandaloneDelegation: !running || running.supportsStandaloneDelegation === true,
       supportsWorkerCompaction: !running || running.supportsWorkerCompaction === true,
-      ...(running && nativeHostMetadata(running)),
+      ...nativeHostMetadata(running),
     };
   }
   workerStateDirectory(owner: string, sessionId: string): string {
@@ -663,7 +663,7 @@ export class NativeSessionClient {
       host = await this.host();
       if (!nativeHostRunsCurrentRuntime(host)) {
         const compat = checkNativeHostCompatibility(host);
-        const missing = missingNativeHostCapability(request, host);
+        const missing = await missingHostSupport(request, host);
         if (policy) {
           if (requestPolicy && waited) {
             if (!compat.compatible || missing) throw this.skew(host, [STALE_RELEASE_LIST], missing);
@@ -678,7 +678,7 @@ export class NativeSessionClient {
         }
         if (!nativeHostRunsCurrentRuntime(host)) {
           const after = checkNativeHostCompatibility(host);
-          const afterMissing = missingNativeHostCapability(request, host);
+          const afterMissing = await missingHostSupport(request, host);
           if (!after.compatible || afterMissing) throw this.skew(host, busy, afterMissing);
         }
       }
@@ -708,7 +708,7 @@ export class NativeSessionClient {
     host: HostIdentity,
     busy: readonly string[],
   ): Promise<T> {
-    const missing = missingNativeHostCapability(request, host);
+    const missing = await missingHostSupport(request, host);
     if (NATIVE_ADMISSION_METHODS.includes(request.method) && !nativeHostRunsCurrentRuntime(host)) {
       const compat = checkNativeHostCompatibility(host);
       if (!compat.compatible || missing) throw this.skew(host, busy, missing);
@@ -727,7 +727,8 @@ export class NativeSessionClient {
       )
         throw new Error('Native host returned a different account profile binding');
     }
-    return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
+    const reported = withBlindWorkerHost(request, host, result);
+    return annotateSkewedReadOrList(request.method, reported, !nativeHostRunsCurrentRuntime(host));
   }
   continueWorker(request: WorkerContinuation) {
     return this.call<NativeSessionInfo & { reused?: boolean }>(request);
