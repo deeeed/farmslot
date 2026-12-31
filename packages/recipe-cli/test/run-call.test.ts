@@ -5262,31 +5262,35 @@ describe('call artifacts', () => {
         'recipe-invocation.json',
         'acceptance-status.json',
       ];
-      const manifest = read(artifacts, 'artifact-manifest.json');
-      assert.ok(Array.isArray(manifest.artifacts));
-      manifest.artifacts = manifest.artifacts.filter(
-        (entry: { path: string }) => !claimFiles.includes(entry.path),
-      );
-      for (const file of claimFiles) fs.rmSync(path.join(artifacts, file), { force: true });
-      const summary = read(artifacts, 'summary.json');
-      delete summary.recipeSelection;
-      for (const call of [
-        {},
-        { action: 'shop.ping' },
-        { action: 'shop.ping', timings: { wallMs: 1 } },
-      ]) {
+      const provenance = ['execution-provenance.json', 'evidence-manifest.json'];
+      const { recipeSelection: _selection, ...summary } = read(artifacts, 'summary.json');
+      const untimed = { action: 'shop.ping' };
+      const timed = { ...untimed, timings: { wallMs: 1 } };
+      for (const [stripped, call] of [
+        [claimFiles, {}],
+        [claimFiles, untimed],
+        [claimFiles, timed],
+        // With no run record left, only the missing call timings tell it from a call.
+        [provenance, untimed],
+      ] as const) {
+        const manifest = read(artifacts, 'artifact-manifest.json');
+        assert.ok(Array.isArray(manifest.artifacts));
+        manifest.artifacts = manifest.artifacts.filter(
+          (entry: { path: string }) => !stripped.includes(entry.path),
+        );
+        for (const file of stripped) fs.rmSync(path.join(artifacts, file), { force: true });
+        fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
         fs.writeFileSync(
           path.join(artifacts, 'summary.json'),
           JSON.stringify({ ...summary, call }),
         );
-        fs.writeFileSync(path.join(artifacts, 'artifact-manifest.json'), JSON.stringify(manifest));
         const validation = await validateRecipeArtifactDirectory(artifacts, {});
         assert.ok(
           validation.recipe.findings.some(
             (finding) =>
               finding.severity === 'error' && /retained claim package/u.test(finding.message),
           ),
-          JSON.stringify(call),
+          JSON.stringify({ stripped, call }),
         );
       }
     });
@@ -5339,6 +5343,28 @@ describe('call artifacts', () => {
       }
     });
   }
+
+  test('an evidence page shows a trim that lands while it reads the run state', async (t) => {
+    const { dir } = await loggedCall('shop.ping', ['mode=fast']);
+    const manifest = path.join(dir, 'artifact-manifest.json');
+    const summary = path.join(dir, 'summary.json');
+    const readFileSync = fs.readFileSync;
+    let landed = false;
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
+      const body = readFileSync(...args);
+      if (args[0] === summary && !landed) {
+        landed = true;
+        const closing = readFileSync(manifest);
+        fs.rmSync(manifest);
+        fs.writeFileSync(summary, JSON.stringify({ ...JSON.parse(String(body)), durationMs: 7 }));
+        fs.writeFileSync(manifest, closing);
+      }
+      return body;
+    });
+    const { view } = await readRunEvidencePageSnapshot(dir);
+    assert.ok(landed, 'the trim landed during the read');
+    assert.equal(view.run?.durationMs, 7);
+  });
 
   test('a failing call also keeps its diagnostics, without naming the dropped log', async () => {
     const { call, envelope, dir } = await loggedCall('command', ['cmd=exit 3']);
