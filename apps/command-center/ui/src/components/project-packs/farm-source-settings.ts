@@ -13,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { frontDoorStyles } from '../front-door/front-door-styles.js';
@@ -88,72 +89,96 @@ export class FarmSourceSettings extends LitElement {
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (!changed.has('project')) return;
+    this.busy = '';
     this.error = '';
     this.exporting = false;
     this.archive = undefined;
   }
 
-  private async act(busy: typeof this.busy, work: () => Promise<void>): Promise<void> {
+  /** Ask the gateway, then `finish` with the answer unless this shows another project or farm now. */
+  private async act<T>(
+    busy: typeof this.busy,
+    ask: () => Promise<T>,
+    finish: (answer: T) => unknown,
+  ): Promise<void> {
     if (this.busy) return;
+    const { project } = this;
+    const workspace = getResourceWorkspaceKey();
+    const current = () =>
+      this.isConnected && this.project === project && workspace === getResourceWorkspaceKey();
     this.busy = busy;
     this.error = '';
     try {
-      await work();
+      const answer = await ask();
+      if (current()) await finish(answer);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      if (current()) this.error = error instanceof Error ? error.message : String(error);
     } finally {
-      this.busy = '';
+      if (current()) this.busy = '';
     }
   }
 
   private checkNow = () =>
-    this.act('check', async () => {
-      await gateway.request<ProjectSourceStatusResult>(
-        Methods.PROJECT_CHECK_UPDATES,
-        { project: this.project },
-        CHECK_TIMEOUT_MS,
-      );
-      await this.sources.reread();
-    });
+    this.act(
+      'check',
+      () =>
+        gateway.request<ProjectSourceStatusResult>(
+          Methods.PROJECT_CHECK_UPDATES,
+          { project: this.project },
+          CHECK_TIMEOUT_MS,
+        ),
+      () => this.sources.reread(),
+    );
 
   private save(preferences: PackPreferences) {
-    return this.act('save', async () => {
-      await gateway.request<ProjectSourceStatusResult>(
-        Methods.PROJECT_CHECK_UPDATES,
-        { project: this.project, preferences },
-        CHECK_TIMEOUT_MS,
-      );
-      await this.sources.reread();
-    });
+    return this.act(
+      'save',
+      () =>
+        gateway.request<ProjectSourceStatusResult>(
+          Methods.PROJECT_CHECK_UPDATES,
+          { project: this.project, preferences },
+          CHECK_TIMEOUT_MS,
+        ),
+      () => this.sources.reread(),
+    );
   }
 
-  private reviewUpdate = () =>
-    this.act('review', async () => {
-      const { project } = this;
-      const { operationId } = await gateway.request<ProjectOperation>(Methods.PROJECT_UPDATE, {
-        step: 'plan',
-        operationId: newOperationId(),
-        project,
-      });
-      navigateHash(`#import?${new URLSearchParams({ project, operation: operationId })}`);
-    });
+  private reviewUpdate = () => {
+    const { project } = this;
+    return this.act(
+      'review',
+      () =>
+        gateway.request<ProjectOperation>(Methods.PROJECT_UPDATE, {
+          step: 'plan',
+          operationId: newOperationId(),
+          project,
+        }),
+      ({ operationId }) =>
+        navigateHash(`#import?${new URLSearchParams({ project, operation: operationId })}`),
+    );
+  };
 
   private build(event: SubmitEvent) {
     event.preventDefault();
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
     const form = new FormData(event.currentTarget);
-    void this.act('export', async () => {
-      this.archive = undefined;
-      this.archive = await gateway.request<ProjectExportResult>(
-        Methods.PROJECT_EXPORT,
-        {
-          project: this.project,
-          wholePack: form.has('wholePack'),
-          includeLearnings: form.has('includeLearnings'),
-        },
-        EXPORT_TIMEOUT_MS,
-      );
-    });
+    this.archive = undefined;
+    void this.act(
+      'export',
+      () =>
+        gateway.request<ProjectExportResult>(
+          Methods.PROJECT_EXPORT,
+          {
+            project: this.project,
+            wholePack: form.has('wholePack'),
+            includeLearnings: form.has('includeLearnings'),
+          },
+          EXPORT_TIMEOUT_MS,
+        ),
+      (archive) => {
+        this.archive = archive;
+      },
+    );
   }
 
   private download({ name, contentBase64 }: ProjectExportResult) {

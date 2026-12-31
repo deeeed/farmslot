@@ -206,6 +206,29 @@ test("a new import keeps the pack's own updater off until it is allowed", async 
   assert.deepEqual(projectSourceStatus(farm.ws)[0].preferences, farm.pack().preferences);
 });
 
+test('a source whose pack changed its name cannot be installed beside the old pack', async (t) => {
+  const { farm, pack } = await installed(t);
+  const { 'pack.json': manifest, ...files } = packFiles('https://example.test/acme/product.git');
+  const renamed = Object.fromEntries(
+    Object.entries(files).map(([rel, content]) => [rel.replace('app-farm', 'crew-farm'), content]),
+  );
+  pack.push({
+    ...renamed,
+    'projects/crew-farm/project.json': { ...PROJECT_JSON, name: 'crew-farm', repo_url: '' },
+    'pack.json': {
+      ...(manifest as object),
+      name: 'crew',
+      projects: [{ dir: 'projects/crew-farm', platform: 'cli', slots: 1, short: 'crew' }],
+    },
+  });
+  const shown = await plan(farm, { kind: 'import', source: pack.url });
+  assert.match(shown.blockers.join(), /installed as pack 'team' and now calls itself 'crew'/);
+  await assert.rejects(
+    applyPackOperation({ ...shown, noSetup: true }, farm.ws, farm.progress),
+    failsWith('NAME_TAKEN'),
+  );
+});
+
 test('a pack installed before the choice existed keeps its updater through an import', async (t) => {
   const { farm, pack } = await installed(t);
   pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });

@@ -158,3 +158,12 @@ export const operationTitle = ({ kind, source, plan }: ProjectOperation): string
   kind === 'update'
     ? `Update ${source.project ?? plan?.pack.name ?? 'farm'}`
     : `Import ${plan?.pack.name ?? 'a farm'}`;
+
+export async function base64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = '';
+  // One call takes a limited number of arguments.
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}

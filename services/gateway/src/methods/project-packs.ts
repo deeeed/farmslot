@@ -196,7 +196,7 @@ export async function projectCheckUpdates(value: unknown): Promise<ProjectSource
       PREFERENCES_TIMEOUT_MS,
       () => publishConfigurationResources(),
     );
-  } else await packUpdateChecks().check([project]);
+  } else await packUpdateChecks().check(project);
   return projectSourceStatus();
 }
 

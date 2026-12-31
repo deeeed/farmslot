@@ -44,12 +44,8 @@ function isolatedEnv(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 async function signIn(view: ProofPage, token: string): Promise<void> {
-  await view.until('sign-in form', () =>
-    view.evaluate(`return Boolean(document.querySelector('.auth-secret'));`),
-  );
-  await view.evaluate(
-    `const field=document.querySelector('.auth-secret');field.value=${JSON.stringify(token)};field.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.auth-card').requestSubmit();`,
-  );
+  await view.type('.auth-secret', token);
+  await view.press('Enter');
   await view.until('release notes', () =>
     view.evaluate(
       `const button=walk('button.primary',document.querySelector('farm-app')?.shadowRoot?.querySelector('whats-new-modal')?.shadowRoot??document.querySelector('whats-new-modal')?.shadowRoot??new DocumentFragment());button?.click();return Boolean(button);`,
@@ -192,12 +188,16 @@ try {
   await capture(view, 'import-done', 'project-import-panel');
   const state = () =>
     readJson(path.join(fixture.workspace, 'state.json')) as {
-      packs: Record<string, { preferences?: Json; origin?: Json }>;
+      packs: Record<string, { slots: string[]; preferences?: Json; origin?: Json }>;
     };
   const installed = () => state().packs['example-app'];
-  assert.deepEqual(installed().preferences, { autoCheckUpdates: true, allowAutoUpdateHook: false });
+  assert.deepEqual(installed().preferences, { allowAutoUpdateHook: false });
   await goto('#fleet');
   await until('import card gone', async () => (await text('farm-import-card')) === null);
+  const [slot] = installed().slots;
+  await until(`slot ${slot} on Fleet`, () =>
+    evaluate(`return Boolean(walk('[data-slot-id=${JSON.stringify(slot)}]'));`),
+  );
   step(`imported with live steps (${seen.join(', ')})`);
 
   // The operator's own settings, and a local edit of a file the pack also changes.

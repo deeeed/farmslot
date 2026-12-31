@@ -70,6 +70,23 @@ test('the child plans, applies, checks and exports, and reports each through its
   assert.deepEqual(result?.type === 'applied' && result.result.projects, ['app-farm']);
   assert.ok(applied.events.some(({ type }) => type === 'step'));
 
+  // A slot somebody pointed at another repository, with a token in its URL.
+  const [slot] = farm.pool().slots;
+  git(slot.repo, 'remote', 'set-url', 'origin', 'https://bot:hunter2@example.test/acme/other.git');
+  const again = await operate(t, farm, {
+    kind: 'plan',
+    operationId,
+    request: { kind: 'import', source: pack.url },
+  });
+  const replanned = again.events.at(-1);
+  assert.ok(replanned?.type === 'planned', again.log);
+  const { planId } = replanned.plan;
+  const partial = await operate(t, farm, { kind: 'apply', operationId, planId, noSetup: true });
+  const failed = partial.events.at(-1);
+  assert.ok(failed?.type === 'applied' && failed.result.failures.length === 1, partial.log);
+  assert.match(failed.result.failures[0], /example\.test\/acme\/other/);
+  assert.doesNotMatch(JSON.stringify(partial.events), /hunter2/);
+
   const next = pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
   await operate(t, farm, { kind: 'check', projects: ['app-farm'] });
   const checks = readFileSync(join(farm.root, 'home/state/pack-update-checks.json'), 'utf-8');

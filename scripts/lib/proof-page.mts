@@ -9,8 +9,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import WebSocket from 'ws';
 
-/** `find(testId)` returns the first visible match, through shadow roots. */
-const HELPERS = `const walk=(selector,root=document)=>{for(const e of root.querySelectorAll('*')){if(e.matches(selector)&&e.getClientRects().length)return e;if(e.shadowRoot){const hit=walk(selector,e.shadowRoot);if(hit)return hit;}}return null;};const find=(testId)=>walk('[data-testid="'+testId+'"]');`;
+/**
+ * `find(testId)` returns the first visible match, through shadow roots. A name that starts with a
+ * dot is a class instead, for a page without test ids.
+ */
+const HELPERS = `const walk=(selector,root=document)=>{for(const e of root.querySelectorAll('*')){if(e.matches(selector)&&e.getClientRects().length)return e;if(e.shadowRoot){const hit=walk(selector,e.shadowRoot);if(hit)return hit;}}return null;};const find=(name)=>walk(name.startsWith('.')?name:'[data-testid="'+name+'"]');`;
 
 interface CdpReply {
   id?: number;
@@ -141,6 +144,11 @@ export async function openProofPage(options: {
       await click(testId);
       await evaluate(`find(${JSON.stringify(testId)}).select();`);
       await page.call('Input.insertText', { text: value });
+    },
+    async press(key: 'Enter') {
+      const event = { key, code: key, windowsVirtualKeyCode: 13, text: '\r' };
+      for (const type of ['keyDown', 'keyUp'])
+        await page.call('Input.dispatchKeyEvent', { type, ...event });
     },
     goto: (hash: string) => evaluate(`location.hash=${JSON.stringify(hash)};`),
     reload: () => page.call('Page.reload'),

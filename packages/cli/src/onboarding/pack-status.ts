@@ -181,12 +181,14 @@ export async function checkPackUpdates(ws: Workspace, projects?: readonly string
     ([, pack]) => !projects || projects.some((name) => pack.projects.includes(name)),
   );
   const checks = readPackChecks();
+  mkdirSync(dirname(packChecksFile()), { recursive: true });
   for (const [name, pack] of packs) {
     const check = await checkPack(ws, name, pack, checks[name]);
-    if (check) checks[name] = check;
+    if (!check) continue;
+    checks[name] = check;
+    // Each answer counts, also when a later pack is slow enough to end the whole check.
+    writeJsonAtomic(packChecksFile(), { version: 1, packs: checks });
   }
-  mkdirSync(dirname(packChecksFile()), { recursive: true });
-  writeJsonAtomic(packChecksFile(), { version: 1, packs: checks });
 }
 
 export function shortVersion(origin: PackOrigin | undefined): string {

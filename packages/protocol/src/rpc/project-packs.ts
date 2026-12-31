@@ -56,7 +56,7 @@ export type ProjectOperationState =
   | 'planned'
   | 'applying'
   | 'done'
-  /** Installed, but some slots failed; importing the same source again repeats only those. */
+  /** Installed, but some slots failed; importing the same source again repairs them. */
   | 'partial'
   | 'failed';
 
@@ -77,7 +77,7 @@ export interface ProjectOperation {
   activity?: string;
   plan?: ProjectPlan;
   result?: { pack: string; projects: string[]; slots: string[]; failures: string[] };
-  /** With state `planned`: why the last apply stopped. The plan is still there to retry. */
+  /** With state `planned`: the project was busy, nothing changed, and the plan can be tried again. */
   error?: ProjectOperationError;
   startedAt: string;
   updatedAt: string;

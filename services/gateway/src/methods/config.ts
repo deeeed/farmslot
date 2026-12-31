@@ -38,7 +38,6 @@ import {
   readSourceRuntimeSettings,
   slotOverridesProblems,
   usesRuntimeSettings,
-  withPoolFileLock,
   writeSourceRuntimeSettings,
 } from '@farmslot/slot-config';
 
@@ -68,7 +67,6 @@ import {
 import { gatewayGitHubAccounts } from '../integrations/github-accounts.js';
 import { publishConfigurationResources } from '../resources/configuration-changes.js';
 import type { GitHubAccountsReadInterest } from '../resources/github-account-observation.js';
-import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import {
   configuredExecutionTemplateOptions,
   projectUsesExecutionTemplateCatalog,
@@ -78,6 +76,7 @@ import { listWorkerTemplateOptions } from '../tasks/worker-template-options.js';
 import { FLOW_TO_TEMPLATE, generateTaskSchema } from '../tasks/writer.js';
 
 import { normalizeAutoRecoveryUpdate } from './config-auto-recovery.js';
+import { savePoolFile } from './config-pool-file.js';
 
 /** Only client-facing configuration replies omit credentials; webhook owners keep the source config. */
 function clientProjectConfig(project: ProjectConfig): ProjectConfig {
@@ -394,12 +393,6 @@ function canonicalStringMap(map: unknown): string {
   return JSON.stringify(Object.fromEntries(entries));
 }
 
-/** Back up and replace a pool file. An import adds slots to it from another process, under one lock. */
-const savePoolFile = (file: string, content: () => Promise<string>): Promise<string> =>
-  saveWithConfigBackup('pool', path.basename(file), file, () =>
-    withPoolFileLock(file, async () => atomicWriteTextFile(file, await content())),
-  );
-
 // ─── Slot enable/disable (Phase 3) ───
 
 export async function configSlotUpdate(
@@ -514,7 +507,7 @@ export async function configSlotUpdate(
 export async function configPoolUpdate(
   params: ConfigPoolUpdateParams,
 ): Promise<ConfigPoolUpdateResult> {
-  const { machine, content } = params;
+  const { machine, content, expectedContent } = params;
 
   // Validate JSON
   let parsed: any;
@@ -548,8 +541,10 @@ export async function configPoolUpdate(
   const poolFilePath = await loadMachinePoolFile(machine);
 
   // Backup + write
-  const backupPath = await savePoolFile(poolFilePath, async () =>
-    content.endsWith('\n') ? content : content + '\n',
+  const backupPath = await savePoolFile(
+    poolFilePath,
+    async () => (content.endsWith('\n') ? content : content + '\n'),
+    expectedContent,
   );
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));

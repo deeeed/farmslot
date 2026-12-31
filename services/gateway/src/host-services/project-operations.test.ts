@@ -1,5 +1,6 @@
 // Real child processes: FARMSLOT_CLI points at a small script that writes the events a CLI would.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,12 +13,16 @@ process.env.FARMSLOT_HOME = home;
 process.env.FARMSLOT_GATEWAY_TOKEN = 'gateway-secret';
 const cli = path.join(home, 'cli.sh');
 process.env.FARMSLOT_CLI = cli;
+const poolDir = path.join(home, 'pool');
+process.env.FARMSLOT_POOL_DIR = poolDir;
+fs.mkdirSync(poolDir);
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
-const [{ ProjectOperations }, { projectsDueForCheck }, methods] = await Promise.all([
+const [{ ProjectOperations }, { projectsDueForCheck }, methods, farm] = await Promise.all([
   import('./project-operations.js'),
   import('./pack-update-checks.js'),
   import('../methods/project-packs.js'),
+  import('./farm-packs.js'),
 ]);
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -33,6 +38,7 @@ const plan: ProjectPlan = {
   blockers: [],
   claimable: [],
   autoUpdateHook: false,
+  choices: { autoCheckUpdates: true, allowAutoUpdateHook: false },
   notes: [],
   upToDate: false,
 };
@@ -128,6 +134,74 @@ test('a restarted gateway follows a running child, and reports one that vanished
   const crashed = second.find(id(4));
   assert.equal(crashed?.state, 'failed');
   assert.match(crashed?.error?.message ?? '', /exit 7/);
+});
+
+test('a process group that took the id of an ended child is left alone', async (t) => {
+  const stranger = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  t.after(() => stranger.kill());
+  const { manager } = operations(t, 'reused');
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  const operation = { operationId: id(7), kind: 'import', state: 'applying', source, steps: [] };
+  const dir = path.join(home, 'reused', id(7));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), '');
+  fs.writeFileSync(
+    path.join(dir, 'record.json'),
+    JSON.stringify({
+      operation: { ...operation, startedAt: at, updatedAt: at },
+      child: { pgid: stranger.pid, startedAt: at, deadline: at },
+    }),
+  );
+  manager.start();
+  assert.equal(manager.find(id(7))?.state, 'failed');
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(stranger.signalCode, null);
+});
+
+test('a child that cannot start leaves nothing running', async (t) => {
+  const { manager } = operations(t, 'launch');
+  const blocked = path.join(home, 'launch', id(8), 'request.json');
+  fs.mkdirSync(blocked, { recursive: true });
+  const operation = { operationId: id(8), kind: 'import', source } as const;
+  assert.throws(() => manager.plan(operation, request), { code: 'EISDIR' });
+  assert.equal(manager.active, undefined);
+  fs.rmdirSync(blocked);
+  nextChild(emit({ type: 'planned', plan }));
+  manager.plan(operation, request);
+  await until(() => manager.find(id(8))?.state === 'planned', 'the second try');
+});
+
+test('an apply holds the slots its pool file names, and a crashed one needs a new review', async (t) => {
+  fs.writeFileSync(
+    path.join(poolDir, 'node.json'),
+    JSON.stringify({
+      machine: 'node',
+      slots: [
+        { id: 'fresh', project: 'app-farm' },
+        { id: 'elsewhere', project: 'other-farm' },
+      ],
+    }),
+  );
+  farm.initFarmPacks({
+    broadcast: () => {},
+    scheduleChecks: false,
+    refreshFleet: async () => {},
+    dispatchQueued: () => {},
+  });
+  t.after(farm.stopFarmPacks);
+  const manager = farm.projectOperations();
+  nextChild(emit({ type: 'planned', plan }));
+  manager.plan({ operationId: id(9), kind: 'import', source }, request);
+  await until(() => manager.find(id(9))?.state === 'planned', 'the plan');
+  farm.assertFarmAdmissionOpen({ slotId: 'fresh' });
+  nextChild('sleep 0.3\nexit 7');
+  manager.apply(id(9), { planId: plan.planId });
+  // No fleet refresh has seen this slot: only the pool file knows its project.
+  assert.throws(() => farm.assertFarmAdmissionOpen({ slotId: 'fresh' }), { code: 'FARM_UPDATING' });
+  farm.assertFarmAdmissionOpen({ slotId: 'elsewhere' });
+  await until(() => !manager.active, 'the crash');
+  assert.equal(manager.find(id(9))?.state, 'failed');
+  farm.assertFarmAdmissionOpen({ slotId: 'fresh' });
 });
 
 test('the request boundary refuses what must not reach the child, without repeating it', () => {

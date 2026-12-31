@@ -25,7 +25,10 @@ async function runRequest(
     }
     case 'apply': {
       const { pack, projects, slots, failures } = await applyPackOperation(request, ws, progress);
-      return { type: 'applied', result: { pack, projects, slots, failures } };
+      return {
+        type: 'applied',
+        result: { pack, projects, slots, failures: failures.map(withoutCredentialsIn) },
+      };
     }
     case 'check':
       await checkPackUpdates(ws, request.projects);
@@ -63,7 +66,12 @@ export async function runProjectOperation(requestFile: string): Promise<boolean>
   const { GIT_TERMINAL_PROMPT, GIT_SSH_COMMAND } = unattendedGitEnv();
   Object.assign(process.env, { GIT_TERMINAL_PROMPT, GIT_SSH_COMMAND });
   const progress: AddProgress = {
-    step: ({ label, detail }) => emit({ type: 'step', label, ...(detail ? { detail } : {}) }),
+    step: ({ label, detail }) =>
+      emit({
+        type: 'step',
+        label: withoutCredentialsIn(label),
+        ...(detail ? { detail: withoutCredentialsIn(detail) } : {}),
+      }),
     info: (message) => emit({ type: 'info', message: withoutCredentialsIn(message) }),
     childOutputToStderr: true,
   };
@@ -74,7 +82,9 @@ export async function runProjectOperation(requestFile: string): Promise<boolean>
     return true;
   } catch (error) {
     // The stack belongs in the child's log; the operator gets the message.
-    console.error(error);
+    console.error(
+      withoutCredentialsIn(error instanceof Error ? (error.stack ?? error.message) : String(error)),
+    );
     emit(toError(error));
     return false;
   }

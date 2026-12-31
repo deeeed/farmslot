@@ -9,16 +9,15 @@ export interface ReviewChoices {
   accepted: boolean;
   /** Conflicting files to take from the pack. */
   replace: ReadonlySet<string>;
-  autoCheck: boolean;
-  allowHook: boolean;
+  /** Undefined until the operator changes it: the plan says what applies. */
+  autoCheck?: boolean;
+  allowHook?: boolean;
   setupNow: boolean;
 }
 
 export const FRESH_CHOICES: ReviewChoices = {
   accepted: false,
   replace: new Set(),
-  autoCheck: true,
-  allowHook: false,
   setupNow: true,
 };
 
@@ -225,7 +224,7 @@ function renderOptions(plan: ProjectPlan, choices: ReviewChoices, actions: Revie
     ${git
       ? renderTick({
           testId: 'plan-auto-check',
-          checked: choices.autoCheck,
+          checked: choices.autoCheck ?? plan.choices.autoCheckUpdates,
           label: 'Check for updates automatically',
           hint: 'It only looks. You review and install each update.',
           change: (autoCheck) => actions.choose({ autoCheck }),
@@ -234,7 +233,7 @@ function renderOptions(plan: ProjectPlan, choices: ReviewChoices, actions: Revie
     ${plan.autoUpdateHook
       ? renderTick({
           testId: 'plan-allow-hook',
-          checked: choices.allowHook,
+          checked: choices.allowHook ?? plan.choices.allowAutoUpdateHook,
           label: 'Let this pack update itself',
           hint: 'Runs the pack’s own hooks.auto_update script on a schedule, without a review.',
           change: (allowHook) => actions.choose({ allowHook }),
@@ -276,8 +275,8 @@ export function applyParams(plan: ProjectPlan, choices: ReviewChoices) {
       ? {
           noSetup: !choices.setupNow,
           preferences: {
-            autoCheckUpdates: choices.autoCheck,
-            ...(plan.autoUpdateHook ? { allowAutoUpdateHook: choices.allowHook } : {}),
+            ...(choices.autoCheck === undefined ? {} : { autoCheckUpdates: choices.autoCheck }),
+            ...(choices.allowHook === undefined ? {} : { allowAutoUpdateHook: choices.allowHook }),
           },
         }
       : {}),
@@ -320,7 +319,10 @@ export function renderResult({ kind, state, result }: ProjectOperation) {
       ? html`<ul>
             ${failures.map((failure) => html`<li class="error">${failure}</li>`)}
           </ul>
-          <p>Import the same source again to repeat only the failed slots.</p>`
+          <p>
+            Import the same source again to repair it. Setup then runs again for every slot of the
+            import.
+          </p>`
       : nothing}
     <p>
       ${slots.length > 0 ? `Slots: ${slots.join(', ')}. ` : ''}Settings:

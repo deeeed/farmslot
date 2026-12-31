@@ -10,7 +10,7 @@ import type { ProjectOperations } from './project-operations.js';
 const MINUTE = 60_000;
 const CHECK_EVERY_MS = 6 * 60 * MINUTE;
 const LOOK_EVERY_MS = 15 * MINUTE;
-/** Ten seconds per remote, two at a time, at most 21 remotes per pack. */
+/** Per pack: ten seconds per remote, two at a time, at most 21 remotes. */
 const CHECK_TIMEOUT_MS = 5 * MINUTE;
 
 /** One project of each pack whose last attempt is older than `everyMs`. */
@@ -62,24 +62,27 @@ export class PackUpdateChecks {
 
   private async checkDue(): Promise<void> {
     const due = projectsDueForCheck(installedPacks(), readPackChecks(), Date.now(), this.everyMs);
-    if (due.length > 0) await this.check(due);
+    // One child per pack: a slow pack costs its own answer, not those of the others.
+    for (const project of due)
+      await this.check(project).catch((error: unknown) =>
+        console.error(`[pack-update-checks] check of ${project} failed:`, error),
+      );
   }
 
-  /** Ask now. A check of the same projects already on its way answers both callers. */
-  check(projects: string[]): Promise<void> {
-    const key = projects.join('\n');
-    const known = this.inFlight.get(key);
+  /** Ask now. A check of the same project already on its way answers both callers. */
+  check(project: string): Promise<void> {
+    const known = this.inFlight.get(project);
     if (known) return known;
     const run = () =>
       this.operations.run(
-        () => ({ kind: 'check', projects }),
+        () => ({ kind: 'check', projects: [project] }),
         CHECK_TIMEOUT_MS,
         () => this.onChecked(),
       );
-    const checked = this.tail.then(run, run).finally(() => this.inFlight.delete(key));
+    const checked = this.tail.then(run, run).finally(() => this.inFlight.delete(project));
     // The next check starts whether this one succeeded or not; its callers see a failure.
     this.tail = checked;
-    this.inFlight.set(key, checked);
+    this.inFlight.set(project, checked);
     return checked;
   }
 }

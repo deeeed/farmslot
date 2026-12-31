@@ -3,3 +3,4 @@
 - Run a pack's `hooks.auto_update` only when the operator allows it. Packs installed before keep running theirs.
 - Refuse new runs, slot prepares and reservations for a project while it is being imported or updated.
 - Report an empty fleet, not an unreadable one, on a farm without machines.
+- Refuse a pool edit when the file changed since it was opened, so an import's new slots are not lost.

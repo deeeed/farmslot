@@ -457,11 +457,12 @@ What shipped, and where it differs from the text above.
 What shipped, and where it differs from the text above.
 
 - **The contract is `packages/protocol/src/rpc/project-packs.ts`.** `project.export`, `project.checkUpdates` and `project.sourceStatus` answer with their result. Only import and update are operations with steps. An archive travels as base64 in both directions, 10 MiB at most.
-- **One operation covers plan and apply.** Its state is `planning`, `planned`, `applying`, then `done`, `partial` or `failed`. An apply that was refused goes back to `planned` with the error, so it can be tried again. `PLAN_STALE` ends it. Operations are kept for 24 hours under `$FARMSLOT_HOME/state/project-operations/`.
+- **One operation covers plan and apply.** Its state is `planning`, `planned`, `applying`, then `done`, `partial` or `failed`. An apply refused because the project is busy goes back to `planned`, so it can be tried again. Any other failure needs a new review, because the apply may have used up the plan's content. Operations are kept for 24 hours under `$FARMSLOT_HOME/state/project-operations/`.
 - **Choices are stored in `state.json` as `preferences`:** `autoCheckUpdates` and `allowAutoUpdateHook`. Absent means yes for both. `project import` writes `allowAutoUpdateHook: false` for a new pack before its first hook runs, unless the operator allows it. `project add` writes nothing, so packs added that way keep the old behaviour.
-- **Background checks run about every six hours**, one pack at a time, and only for packs with a Git origin and checks switched on. The first starts a few minutes after the gateway does.
+- **Background checks run about every six hours**, one pack and one process at a time, and only for packs with a Git origin and checks switched on. The first starts a few minutes after the gateway does.
 - **An apply holds its projects.** Run creation, slot prepare and manual reservation are refused with `FARM_UPDATING` until it ends. An apply is refused while one of its slots is being prepared, and a pack's own updater and an import never run together.
-- **Gateway pool writers take the pool file lock.** `config.slot.update` and `config.pool.update` wait for an import that is adding a slot.
+- **Gateway pool writers take the pool file lock.** `config.slot.update` and `config.pool.update` wait for an import that is adding a slot. The pool editor also sends the text it opened, and a file that changed since is refused with `POOL_CONFIG_CONFLICT`.
+- **A repository holds one pack.** If a pack renames itself, importing it again is blocked until the old one is removed, and its updater does not run under the old pack's permission.
 - **`localEdits` is CLI only.** It compares every file of a pack, which is too much for a status read that three screens make.
 - **A farm without machines has an empty fleet.** The gateway used to report it as unreadable, because nothing wrote the fleet status file until the first pool existed.
 - **A link that does not name a usable repository opens an empty form.** Its value is dropped from the address and not shown, because it may hold a token.

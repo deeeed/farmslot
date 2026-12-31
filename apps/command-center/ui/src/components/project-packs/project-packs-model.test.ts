@@ -32,6 +32,7 @@ const plan: ProjectPlan = {
   blockers: [],
   claimable: [],
   autoUpdateHook: true,
+  choices: { autoCheckUpdates: true, allowAutoUpdateHook: false },
   notes: [],
   upToDate: false,
 };
@@ -102,7 +103,7 @@ test('every conflict and the scripts need an answer before Import', () => {
   );
 });
 
-test('an import sends automatic checks on and the pack hook off unless chosen', () => {
+test('an import sends only the choices the operator changed', () => {
   const replace = new Set(['projects/demo/project.json', 'projects/other/file']);
   assert.deepEqual(applyParams(plan, { ...FRESH_CHOICES, accepted: true, replace }), {
     step: 'apply',
@@ -111,8 +112,10 @@ test('an import sends automatic checks on and the pack hook off unless chosen', 
     acceptScripts: true,
     overwriteLocal: ['projects/demo/project.json'],
     noSetup: false,
-    preferences: { autoCheckUpdates: true, allowAutoUpdateHook: false },
+    preferences: {},
   });
+  const chosen = applyParams(plan, { ...FRESH_CHOICES, allowHook: true });
+  assert.deepEqual('preferences' in chosen && chosen.preferences, { allowAutoUpdateHook: true });
   assert.equal('preferences' in applyParams({ ...plan, kind: 'update' }, FRESH_CHOICES), false);
 });
 

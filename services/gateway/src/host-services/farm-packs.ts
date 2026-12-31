@@ -1,11 +1,10 @@
 // farm-packs.ts: the one owner of project imports, updates and pack checks in this gateway, and the
 // admission they and the packs' own updaters hold.
-import { invalidateProjectVarsCache, poolDirectory } from '@farmslot/slot-config';
+import { invalidateProjectVarsCache, poolDirectory, readSlotPools } from '@farmslot/slot-config';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
 import { invalidateMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
-import { getCachedFleet } from '../fleet/state.js';
 import { publishConfigurationResources } from '../resources/configuration-changes.js';
 
 import {
@@ -58,13 +57,25 @@ export const projectOperations = (): ProjectOperations => operations;
 export const packUpdateChecks = (): PackUpdateChecks => checks;
 export const isProjectOperationActive = (): boolean => operations.active !== undefined;
 
-const projectOfSlot = (slotId: string) =>
-  getCachedFleet()?.slots.find(({ slot }) => slot === slotId)?.project;
+/** From the pool files: the fleet cache learns about a new slot only after a refresh. */
+function projectsOfSlots(slotIds: readonly string[]): Map<string, string> {
+  const wanted = new Set(slotIds);
+  const slots = readSlotPools().flatMap(({ pool }) =>
+    Array.isArray(pool.slots) ? pool.slots : [],
+  );
+  return new Map(
+    slots.flatMap((slot) =>
+      slot?.project && wanted.has(slot.id) ? [[slot.id, slot.project] as const] : [],
+    ),
+  );
+}
 
 /** Refuse new work while a pack hook updates the farm, or an import replaces this project. */
 export function assertFarmAdmissionOpen(target: { project?: string } | { slotId: string }): void {
   assertPackAutoUpdateAdmissionOpen();
-  const project = 'slotId' in target ? projectOfSlot(target.slotId) : target.project;
+  if (operations.active?.state !== 'applying') return;
+  const project =
+    'slotId' in target ? projectsOfSlots([target.slotId]).get(target.slotId) : target.project;
   if (project !== undefined && operations.holds(project))
     throw new GatewayMethodError(
       'FARM_UPDATING',
@@ -74,8 +85,10 @@ export function assertFarmAdmissionOpen(target: { project?: string } | { slotId:
 
 /** An apply replaces files a slot prepare is reading. Runs are the engine's own check. */
 export function assertNoActivePrepares(projects: readonly string[]): void {
-  const slots = [...activePrepareSlots].filter((slotId) =>
-    projects.includes(projectOfSlot(slotId) ?? ''),
+  if (activePrepareSlots.size === 0) return;
+  const owners = projectsOfSlots([...activePrepareSlots]);
+  const slots = [...owners].flatMap(([slot, project]) =>
+    projects.includes(project) ? [slot] : [],
   );
   if (slots.length > 0)
     throw new GatewayMethodError(

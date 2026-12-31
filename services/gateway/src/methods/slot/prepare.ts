@@ -258,6 +258,8 @@ async function slotPrepareWithSources(
     throw new Error(`Slot ${params.slotId} is already preparing`);
   }
   assertNoNativeWorkerRecovery(params.slotId);
+  // Again: an import that started during the reads above has not seen this prepare.
+  assertFarmAdmissionOpen({ slotId: params.slotId });
   activePrepareSlots.add(params.slotId);
   let settle = () => {};
   const requestId = params.requestId ?? `prepare-${randomUUID()}`;

@@ -94,6 +94,8 @@ function createRunRecordFromPlan(
   expectedQa: QueuedQaExpectation | undefined,
   transportDefault: WorkerTransportDefault | undefined,
 ): Run {
+  // Again: planning and the ticket read took a while, and an import may have started since.
+  assertFarmAdmissionOpen({ project: params.project });
   options.beforeCreate?.();
   // The ticket read awaited after the planner's duplicate check; a replace has archived by now.
   assertDuplicateRunAllowed({ ...params, replaceFailed: false }, listRuns({ active: true }).runs);

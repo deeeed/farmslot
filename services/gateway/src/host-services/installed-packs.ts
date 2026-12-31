@@ -38,10 +38,12 @@ export function installedPacks(): Record<string, InstalledPack> {
 
 /** The `hooks.auto_update` command an installed pack declares now. */
 export function autoUpdateCommand(packDir: string, name: string): string | undefined {
-  const manifest = readPackAutoUpdateJson<{ hooks?: { auto_update?: unknown } }>(
+  const manifest = readPackAutoUpdateJson<{ name?: unknown; hooks?: { auto_update?: unknown } }>(
     path.join(packDir, 'pack.json'),
     (message) => console.warn(`[installed-packs] invalid pack.json (${name}): ${message}`),
   );
+  // A clone that now calls itself something else is not the pack the operator's choice was about.
+  if (typeof manifest?.name === 'string' && manifest.name !== name) return undefined;
   const command = manifest?.hooks?.auto_update;
   return typeof command === 'string' && command.trim() ? command.trim() : undefined;
 }

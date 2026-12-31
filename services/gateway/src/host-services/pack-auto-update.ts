@@ -19,7 +19,13 @@ import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-h
 import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
 import { autoUpdateCommand, installedWorkspace } from './installed-packs.js';
-import { type GuardTiming, packChildEnv, ProcessGroupGuard, writeAtomic } from './process-guard.js';
+import {
+  type GuardTiming,
+  packChildEnv,
+  ProcessGroupGuard,
+  processStartedAt,
+  writeAtomic,
+} from './process-guard.js';
 
 type BroadcastFn = (event: string, payload: unknown) => void;
 const TIMING = { firstMs: 600_000, checkMs: 3_600_000 };
@@ -27,6 +33,8 @@ type Guard = {
   pack: string;
   pgid: number;
   startedAt: string;
+  /** When the hook's process started, as the system reports it. */
+  processStartedAt?: string;
   timeoutAt: string;
   stdoutFile: string;
   statusFile: string | null;
@@ -195,7 +203,7 @@ export class PackAutoUpdateManager {
         ),
       this.opts.timing,
     );
-    this.guard.adopt(Date.parse(active.timeoutAt), this.nowMs);
+    this.guard.adopt(Date.parse(active.timeoutAt), this.nowMs, active.processStartedAt);
   }
 
   private readOutput(g: Guard): proto.ParsedPackAutoUpdateOutput | null {
@@ -339,6 +347,7 @@ export class PackAutoUpdateManager {
       statusFile: this.resolveStatusFileFor(pack.workspaceRoot, pack.name, base.log, packCount),
     };
     if (!child.pid) return this.settleGuard(g, 1, null, false, 'failed to spawn hook');
+    g.processStartedAt = processStartedAt(child.pid);
     this.state.active = g;
     this.persist(pack.name, config);
     this.guard = new ProcessGroupGuard(

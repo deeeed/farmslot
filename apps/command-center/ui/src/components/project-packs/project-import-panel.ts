@@ -15,6 +15,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
+import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import {
   browserViewState,
   PanelViewBindings,
@@ -36,6 +37,7 @@ import {
 import { projectImportStyles } from './project-import-styles.js';
 import {
   applyBlockedBy,
+  base64,
   errorHelp,
   newerOperation,
   newOperationId,
@@ -52,15 +54,6 @@ const REQUEST_TIMEOUT_MS = 60_000;
 type PlanSource =
   | Omit<ProjectImportPlanParams, 'step' | 'operationId'>
   | Omit<ProjectUpdatePlanParams, 'step' | 'operationId'>;
-
-async function base64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let text = '';
-  // One call takes a limited number of arguments.
-  for (let at = 0; at < bytes.length; at += 0x8000)
-    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(text);
-}
 
 /**
  * `#import`: choose a pack, read what it would do, install it. A link only fills the form in; the
@@ -80,7 +73,8 @@ export class ProjectImportPanel extends LitElement {
   @state() private slots = '';
   @state() private operation?: ProjectOperation;
   @state() private choices: ReviewChoices = FRESH_CHOICES;
-  @state() private busy = false;
+  /** The place a request was sent from; its answer counts only there. */
+  @state() private sentFrom?: string;
   @state() private error?: PanelError;
   @state() private linkRefused = false;
   private stops: Array<() => void> = [];
@@ -103,7 +97,7 @@ export class ProjectImportPanel extends LitElement {
       (value) => (this.ref = value),
     ),
   ]);
-  private readonly place = new ViewStateBindings(this, [
+  private readonly step = new ViewStateBindings(this, [
     viewBinding(
       PROJECT_FIELD,
       () => this.project,
@@ -170,23 +164,39 @@ export class ProjectImportPanel extends LitElement {
       this.operation = { ...operation, steps, activity, updatedAt };
   };
 
+  private get place(): string {
+    return JSON.stringify([
+      getResourceWorkspaceKey(),
+      this.isConnected,
+      this.project,
+      this.operationId,
+    ]);
+  }
+
+  private get busy(): boolean {
+    return this.sentFrom === this.place;
+  }
+
   private async send(work: () => Promise<ProjectOperation>): Promise<void> {
     if (this.busy) return;
-    this.busy = true;
+    const { place } = this;
+    this.sentFrom = place;
     this.error = undefined;
     try {
       const operation = await work();
+      if (place !== this.place) return;
       this.operation = newerOperation(this.operation, operation);
       this.operationId = operation.operationId;
     } catch (error) {
-      this.error = panelError(error);
+      if (place === this.place) this.error = panelError(error);
     } finally {
-      this.busy = false;
+      if (this.sentFrom === place) this.sentFrom = undefined;
     }
   }
 
-  private plan(source: PlanSource): Promise<void> {
-    return this.send(() => {
+  private plan(read: () => PlanSource | Promise<PlanSource>): Promise<void> {
+    return this.send(async () => {
+      const source = await read();
       const request = { step: 'plan', operationId: newOperationId() } as const;
       return 'project' in source
         ? gateway.request(Methods.PROJECT_UPDATE, { ...request, ...source }, REQUEST_TIMEOUT_MS)
@@ -194,7 +204,7 @@ export class ProjectImportPanel extends LitElement {
     });
   }
 
-  private async planImport(claim?: string): Promise<void> {
+  private planImport(claim?: string): void {
     const { archive, ref } = this;
     const url = packUrlFromInput(this.typed);
     if (!archive && !url) {
@@ -211,7 +221,7 @@ export class ProjectImportPanel extends LitElement {
     const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
     const [projects, slots] = [words(this.projects), words(this.slots)];
     if (!archive && url) this.pack = url;
-    await this.plan({
+    void this.plan(async () => ({
       source:
         archive || !url
           ? { kind: 'archive', name: archive!.name, contentBase64: await base64(archive!) }
@@ -219,11 +229,12 @@ export class ProjectImportPanel extends LitElement {
       ...(projects.length > 0 ? { projects } : {}),
       ...(slots.length > 0 && !claim ? { slots } : {}),
       ...(claim ? { claim } : {}),
-    });
+    }));
   }
 
-  private planUpdate(ref = this.ref.trim()): Promise<void> {
-    return this.plan({ project: this.project, ...(ref ? { ref } : {}) });
+  private planUpdate(ref = this.ref.trim()): void {
+    const { project } = this;
+    void this.plan(() => ({ project, ...(ref ? { ref } : {}) }));
   }
 
   /** Look at the same source again: the earlier plan is out of date or was refused. */
@@ -231,7 +242,7 @@ export class ProjectImportPanel extends LitElement {
     const { source, kind } = this.operation ?? {};
     if (kind === 'update' && source?.project) {
       this.project = source.project;
-      void this.planUpdate(source.ref ?? '');
+      this.planUpdate(source.ref ?? '');
       return;
     }
     if (source?.url) {
@@ -240,7 +251,7 @@ export class ProjectImportPanel extends LitElement {
       this.archive = undefined;
     }
     if (source?.archive && !this.archive) this.startOver();
-    else void this.planImport(claim);
+    else this.planImport(claim);
   }
 
   private startOver = (): void => {
@@ -278,7 +289,7 @@ export class ProjectImportPanel extends LitElement {
       data-testid="import-form"
       @submit=${(event: SubmitEvent) => {
         event.preventDefault();
-        void this.planImport();
+        this.planImport();
       }}
     >
       <h2>Import a farm</h2>
@@ -345,7 +356,7 @@ export class ProjectImportPanel extends LitElement {
       data-testid="update-form"
       @submit=${(event: SubmitEvent) => {
         event.preventDefault();
-        void this.planUpdate();
+        this.planUpdate();
       }}
     >
       <h2>Update ${this.project}</h2>
@@ -469,6 +480,7 @@ export class ProjectImportPanel extends LitElement {
       type="button"
       class="btn"
       data-testid="import-start-over"
+      ?disabled=${this.busy}
       @click=${this.startOver}
     >
       ${label}

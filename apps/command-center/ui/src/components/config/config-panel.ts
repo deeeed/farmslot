@@ -115,6 +115,8 @@ export class ConfigPanel extends LitElement {
   @state() private _poolViewMode: PoolViewMode = 'structured';
   @state() private _editorContent = '';
   @state() private _editorDirty = false;
+  /** The pool file as the editor's text started, so a save never drops what changed since. */
+  private _editorBase = '';
   @state() private _editorError = '';
   private _editorMachine?: string;
   private _editorWorkspace?: string;
@@ -165,7 +167,7 @@ export class ConfigPanel extends LitElement {
       }
       if (this._selection?.kind !== 'pool' || this._selection.machine !== this._editorMachine)
         return;
-      if (state.data && !this._editorDirty) this._editorContent = state.data.raw;
+      if (state.data && !this._editorDirty) this._editorContent = this._editorBase = state.data.raw;
     },
   );
   private readonly _projectQuery = new ResourceQueryController<ConfigProjectResult>(this, () => {
@@ -499,6 +501,7 @@ export class ConfigPanel extends LitElement {
       const result = (await gateway.request(Methods.CONFIG_POOL_UPDATE, {
         machine,
         content: this._editorContent,
+        expectedContent: this._editorBase,
       })) as ConfigPoolUpdateResult;
       if (result.ok && current()) {
         this._editorDirty = false;

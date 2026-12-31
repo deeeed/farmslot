@@ -19,6 +19,7 @@ import {
   type GroupExit,
   type GuardTiming,
   ProcessGroupGuard,
+  processStartedAt,
   writeAtomic,
 } from './process-guard.js';
 import {
@@ -33,13 +34,14 @@ const MINUTE = 60_000;
 const TIMEOUT_MS = { planning: 15 * MINUTE, applying: 120 * MINUTE } as const;
 /** The engine keeps a plan's content as long. */
 const KEEP_MS = 24 * 60 * MINUTE;
+const SWEEP_EVERY_MS = 60 * MINUTE;
 const RECORD = 'record.json';
 const TASK = 'task-';
 
 interface OperationRecord {
   operation: ProjectOperation;
   /** The running child. */
-  child?: { pgid: number; deadline: string };
+  child?: { pgid: number; startedAt?: string; deadline: string };
 }
 
 export interface ProjectOperationsOptions {
@@ -60,6 +62,7 @@ export class ProjectOperations {
   private readonly records = new Map<string, OperationRecord>();
   private readonly watches = new Map<string, { guard: ProcessGroupGuard; files: fs.FSWatcher }>();
   private readonly root: string;
+  private sweeper: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly options: ProjectOperationsOptions = {}) {
     this.root = options.root ?? path.join(farmslotHome(), 'state', 'project-operations');
@@ -70,6 +73,8 @@ export class ProjectOperations {
   /** Load what an earlier gateway left, and follow a child that is still running. */
   start(): void {
     this.sweep();
+    this.sweeper = setInterval(() => this.sweep(), SWEEP_EVERY_MS);
+    this.sweeper.unref();
     for (const name of fs.existsSync(this.root) ? fs.readdirSync(this.root) : []) {
       const file = path.join(this.dir(name), RECORD);
       if (!fs.existsSync(file)) continue;
@@ -82,12 +87,13 @@ export class ProjectOperations {
         this.options.timing,
       );
       this.watch(record, guard);
-      guard.adopt(Date.parse(record.child.deadline));
+      guard.adopt(Date.parse(record.child.deadline), Date.now, record.child.startedAt);
     }
   }
 
   /** Stop following. Children keep running for the next gateway process. */
   stop(): void {
+    clearInterval(this.sweeper);
     for (const { guard, files } of this.watches.values()) {
       guard.dispose();
       files.close();
@@ -148,8 +154,9 @@ export class ProjectOperations {
         updatedAt: now,
       },
     };
+    const operation = this.launch(record, 'planning', { kind: 'plan', operationId, request });
     this.records.set(operationId, record);
-    return this.launch(record, 'planning', { kind: 'plan', operationId, request });
+    return operation;
   }
 
   apply(
@@ -172,22 +179,38 @@ export class ProjectOperations {
     state: 'planning' | 'applying',
     request: ChildRequest,
   ): ProjectOperation {
-    const { operationId } = record.operation;
+    const before = record.operation;
+    const { operationId } = before;
+    let launched = true;
     const guard = startProjectChild(
       this.dir(operationId),
       request,
       TIMEOUT_MS[state],
-      (exit) => this.settle(record, exit),
+      (exit) => {
+        if (launched) this.settle(record, exit);
+      },
       this.options.timing,
     );
-    record.child = {
-      pgid: guard.pgid,
-      deadline: new Date(Date.now() + TIMEOUT_MS[state]).toISOString(),
-    };
-    const { error: _error, activity: _activity, ...operation } = record.operation;
-    record.operation = { ...operation, state, steps: [] };
-    this.watch(record, guard);
-    this.publish(record);
+    try {
+      const startedAt = processStartedAt(guard.pgid);
+      record.child = {
+        pgid: guard.pgid,
+        ...(startedAt ? { startedAt } : {}),
+        deadline: new Date(Date.now() + TIMEOUT_MS[state]).toISOString(),
+      };
+      const { error: _error, activity: _activity, ...operation } = before;
+      record.operation = { ...operation, state, steps: [] };
+      this.save(record);
+      this.watch(record, guard);
+    } catch (error) {
+      // A child no record names could not be followed after a restart, so it may not run.
+      launched = false;
+      guard.terminate();
+      delete record.child;
+      record.operation = before;
+      throw error;
+    }
+    this.broadcast(record);
     return record.operation;
   }
 
@@ -212,15 +235,15 @@ export class ProjectOperations {
     const { activity: _activity, ...operation } = record.operation;
     delete record.child;
     record.operation = { ...operation, steps, ...outcomeOf(operation, outcome, exit) };
-    this.publish(record);
+    this.save(record);
+    this.broadcast(record);
     // Also after a failure: an apply that stopped halfway has already changed files.
     if (applying) this.options.onFarmChanged?.();
   }
 
-  private publish(record: OperationRecord): void {
+  private save(record: OperationRecord): void {
     record.operation = { ...record.operation, updatedAt: new Date().toISOString() };
     writeAtomic(path.join(this.dir(record.operation.operationId), RECORD), record);
-    this.broadcast(record);
   }
 
   private broadcast({ operation }: OperationRecord): void {
@@ -300,7 +323,8 @@ function outcomeOf(
       result: outcome.result,
     };
   const error = failure(outcome, exit);
-  // The engine keeps the plan's content after a refused apply, so the same plan can be tried again.
-  const retry = state === 'applying' && plan && error.code !== 'PLAN_STALE';
+  // A busy project is refused before anything changes, so the same plan can be tried again. Any
+  // other failure may have used up the plan's content.
+  const retry = state === 'applying' && plan && error.code === 'PROJECT_BUSY';
   return { state: retry ? 'planned' : 'failed', error };
 }

@@ -125,6 +125,8 @@ export interface ProjectPlan {
   claimable: string[];
   /** The pack declares `hooks.auto_update`, which runs its own code on a schedule once allowed. */
   autoUpdateHook: boolean;
+  /** What applies after an import that sends no choices: the pack's saved ones, or the defaults. */
+  choices: Required<PackPreferences>;
   notes: string[];
   /** An update that would install exactly what is installed. */
   upToDate: boolean;

@@ -1,6 +1,6 @@
 // process-guard.ts: follow a detached process group to its end, across timeouts and gateway
 // restarts. Shared by the pack `auto_update` hook and by project imports and updates.
-import type { ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -41,6 +41,26 @@ function signalGroup(pgid: number, sig: NodeJS.Signals | 0): boolean {
     return false;
   }
 }
+
+/** When a process started, or undefined once it is gone. With its pid this names one process. */
+export function processStartedAt(pid: number): string | undefined {
+  try {
+    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf-8',
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5_000,
+    }).trim();
+    return started ? new Date(`${started} UTC`).toISOString() : undefined;
+  } catch (error) {
+    // `ps` exits 1 when no process has this pid; anything else is a real failure.
+    if (error instanceof Error && 'status' in error && error.status === 1) return undefined;
+    throw error;
+  }
+}
+
+/** Linux derives the start time from the boot time, so two reads can differ by a second. */
+const SAME_START_MS = 2_000;
 
 export interface GroupExit {
   /** Null when the group ended without this process seeing its exit code. */
@@ -85,12 +105,29 @@ export class ProcessGroupGuard {
     child.once('error', () => done(1, null));
   }
 
-  /** Follow a group an earlier gateway process started. */
-  adopt(deadlineMs: number, now: () => number = Date.now): void {
-    if (Number.isFinite(deadlineMs) && now() >= deadlineMs) return this.terminate();
+  /**
+   * Follow a group an earlier gateway process started. Its id may name an unrelated group by now,
+   * so `startedAt` of its first process decides: another start time means ours has ended, and a
+   * group whose first process is gone is waited for but never signalled. A record without one was
+   * written by an older gateway.
+   */
+  adopt(deadlineMs: number, now: () => number = Date.now, startedAt?: string): void {
+    const seen = startedAt === undefined ? undefined : processStartedAt(this.pgid);
+    if (
+      startedAt !== undefined &&
+      seen !== undefined &&
+      Math.abs(Date.parse(seen) - Date.parse(startedAt)) > SAME_START_MS
+    )
+      return this.finish({ code: null, signal: null, timedOut: false });
+    this.watchAdopted(deadlineMs, now, startedAt === undefined || seen !== undefined);
+  }
+
+  private watchAdopted(deadlineMs: number, now: () => number, ours: boolean): void {
     if (!signalGroup(this.pgid, 0))
       return this.finish({ code: null, signal: null, timedOut: false });
-    this.after(this.watchMs, () => this.adopt(deadlineMs, now));
+    if (Number.isFinite(deadlineMs) && now() >= deadlineMs)
+      return ours ? this.terminate() : this.finish({ code: null, signal: null, timedOut: true });
+    this.after(this.watchMs, () => this.watchAdopted(deadlineMs, now, ours));
   }
 
   terminate(): void {
