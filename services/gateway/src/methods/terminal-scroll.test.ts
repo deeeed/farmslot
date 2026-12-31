@@ -15,6 +15,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import type { PtyAttachOptions } from '../runtime/pty-stream.js';
 import {
   clearTerminalScrolledScope,
   parseResolvedPaneState,
@@ -43,6 +44,8 @@ let nodeScrollBehavior: 'ok' | 'noop' | 'unknown' | 'error' = 'ok';
 let nodeScrollPaneId: string | undefined = '%10';
 let resolvedSlotTarget: string | null = null;
 const ptyKeys = new Set<string>();
+/** Open terminals that run over the node link. */
+const linkedPtyKeys = new Set<string>();
 const ptyWrites: Array<{ key: string; data: string }> = [];
 const nodeScrollCalls: Array<{ worker: TmuxWorkerRef; direction: string; lines: number }> = [];
 const nativeRequestCalls: Array<{
@@ -58,6 +61,8 @@ let poolLocal = true;
 /** Runs while a request waits, as an edit of the pool file may. */
 let onResolveTarget: (() => void) | null = null;
 let onNativeExec: (() => void) | null = null;
+let onWorkerCheck: (() => void) | null = null;
+let linkTurnedOff = false;
 /** Every terminal opened: the node it runs on, or this machine. */
 const attaches: string[] = [];
 
@@ -149,6 +154,7 @@ mock.module('../fleet/node-link-policy.js', {
   namedExports: {
     ...policyModule,
     usesNodeLink: () => nodeLinkEnabled,
+    nodeLinkTurnedOff: () => linkTurnedOff,
   },
 });
 
@@ -161,6 +167,8 @@ mock.module('../runtime/pty-stream.js', {
       ptyWrites.push({ key, data });
     },
     writeLinkedPty: async () => false,
+    getLinkedPtyTarget: (key: string) =>
+      linkedPtyKeys.has(key) ? { nodeId: pool.machine, session: 's', target: 's' } : undefined,
     reinitTmuxSession: () => attaches.push('local session'),
     subscribePty: async (
       _key: string,
@@ -168,8 +176,9 @@ mock.module('../runtime/pty-stream.js', {
       _handler: unknown,
       _cols: unknown,
       _rows: unknown,
-      options?: { nodeId?: string },
+      options?: PtyAttachOptions,
     ) => {
+      await options?.assertCurrent?.();
       attaches.push(options?.nodeId ?? 'local');
       return { joined: false };
     },
@@ -294,6 +303,7 @@ mock.module('./tmux-workers.js', {
     ...tmuxWorkersModule,
     assertTmuxWorkerControlAllowed: async () => {
       if (workerControlAllowedError) throw workerControlAllowedError;
+      onWorkerCheck?.();
       return { paneId: '%10', window: '0', pane: '0' };
     },
   },
@@ -301,7 +311,8 @@ mock.module('./tmux-workers.js', {
 
 const { terminalInput, terminalReinit, terminalScroll, terminalSubscribe } =
   await import('./terminal.js');
-const { terminalWorkerScroll } = await import('./terminal-worker.js');
+const { terminalWorkerInput, terminalWorkerScroll, terminalWorkerSubscribe } =
+  await import('./terminal-worker.js');
 
 function makeWorkspaceRun(overrides: {
   id: string;
@@ -364,6 +375,7 @@ function resetFixtures() {
   nativeRequestCalls.length = 0;
   nativeExecCalls.length = 0;
   ptyKeys.clear();
+  linkedPtyKeys.clear();
   ptyWrites.length = 0;
   fixtureRuns.clear();
   nextExecResult = { stdout: 'scrolled\t%10\n', stderr: '', exitCode: 0 };
@@ -372,6 +384,8 @@ function resetFixtures() {
   poolLocal = true;
   onResolveTarget = null;
   onNativeExec = null;
+  onWorkerCheck = null;
+  linkTurnedOff = false;
   attaches.length = 0;
   workerControlAllowedError = null;
   nativeOwnerError = null;
@@ -514,8 +528,11 @@ test('a remote terminal never opens on this machine when its link setting change
   fixtureRuns.set('run-flip', makeWorkspaceRun({ id: 'run-flip', executionNodeId: pool.machine }));
   nextExecResult = { stdout: '', stderr: '', exitCode: 0 };
   onNativeExec = () => (nodeLinkEnabled = false);
-  await terminalSubscribe({ slotId: '', runId: 'run-flip', interactive: true }, () => undefined);
-  assert.deepEqual(attaches, [pool.machine]);
+  await assert.rejects(
+    terminalSubscribe({ slotId: '', runId: 'run-flip', interactive: true }, () => undefined),
+    { code: 'NODE_LINK_DISABLED' },
+  );
+  assert.deepEqual(attaches, []);
 
   // The link is off now: nothing about the workspace terminal reaches its node.
   nativeExecCalls.length = 0;
@@ -526,7 +543,51 @@ test('a remote terminal never opens on this machine when its link setting change
     () => terminalScroll({ ...workspace, direction: 'up', lines: 3 }),
   ])
     await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
-  assert.deepEqual([attaches.length, nativeExecCalls.length, nativeRequestCalls.length], [1, 0, 0]);
+  assert.deepEqual([attaches.length, nativeExecCalls.length, nativeRequestCalls.length], [0, 0, 0]);
+
+  // A worker terminal reports the transport it opened on, not the setting at the end.
+  resetFixtures();
+  const worker: TmuxWorkerRef = { nodeId: pool.machine, session: 's', target: '%10' };
+  onWorkerCheck = () => (nodeLinkEnabled = true);
+  const opened = await terminalWorkerSubscribe({ worker }, () => undefined);
+  assert.deepEqual([attaches, opened.inputDelivery], [['local'], 'pty']);
+
+  // The loader rejects this machine's pool file, and the file still turns the link off.
+  resetFixtures();
+  linkTurnedOff = true;
+  await assert.rejects(
+    terminalWorkerScroll({ worker: { ...worker, nodeId: 'rejected' }, direction: 'up', lines: 3 }),
+    { code: 'NODE_LINK_DISABLED' },
+  );
+  assert.equal(nodeScrollCalls.length, 0);
+});
+
+test('an open terminal whose link was turned off refuses input and leaves copy mode alone', async () => {
+  resetFixtures();
+  useRemotePool();
+  const worker: TmuxWorkerRef = { nodeId: pool.machine, session: 's', target: '%10' };
+  fixtureRuns.set('run-open', makeWorkspaceRun({ id: 'run-open', executionNodeId: pool.machine }));
+  const opened = {
+    'slot-1': { slotId: 'slot-1' },
+    'workspace:run-open': { slotId: '', runId: 'run-open' },
+  };
+  for (const [key, target] of Object.entries(opened)) {
+    ptyKeys.add(key);
+    linkedPtyKeys.add(key);
+    await terminalScroll({ ...target, direction: 'up', lines: 3 });
+  }
+  const workerKey = `${worker.nodeId}:${worker.target}`;
+  ptyKeys.add(workerKey);
+  linkedPtyKeys.add(workerKey);
+  await terminalWorkerScroll({ worker, direction: 'up', lines: 3 });
+
+  nodeLinkEnabled = false;
+  for (const attempt of [
+    ...Object.values(opened).map((target) => () => terminalInput({ ...target, data: 'x' })),
+    () => terminalWorkerInput({ worker, data: 'x' }),
+  ])
+    await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
+  assert.deepEqual([execCalls.length, nativeExecCalls.length, ptyWrites.length], [0, 0, 0]);
 });
 
 test('terminalScroll refuses transferred review workspaces and enforces owner authority', async () => {

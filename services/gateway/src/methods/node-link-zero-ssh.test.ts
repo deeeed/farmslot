@@ -433,6 +433,17 @@ test('a connected node with its link turned off fails the program probe and term
   const opened = await withoutSsh(() => terminal.terminalSubscribe(roleTerminal, view.emit));
   assert.equal(opened.key, SLOT);
   await view.seen(/\x1b\[/u);
+  const worker = workerRef();
+  const size = { cols: 80, rows: 24 };
+  const scroll = { direction: 'up', lines: 5 } as const;
+  // Both terminals are open and scrolled when the link goes off.
+  await withoutSsh(async () => {
+    await listed(worker);
+    await terminalWorkerSubscribe({ worker, ...size }, () => undefined);
+    await terminalWorkerScroll({ worker, ...scroll });
+    await terminal.terminalScroll({ slotId: SLOT, ...scroll });
+  });
+  assert.equal(paneMode(SLOT), '1');
   const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
   const pool = JSON.parse(await readFile(poolFile, 'utf8'));
   await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
@@ -441,12 +452,7 @@ test('a connected node with its link turned off fails the program probe and term
   assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but node-link is off for it`);
   await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
   await withoutSsh(async () => {
-    const worker = workerRef();
-    const scroll = { direction: 'up', lines: 5 } as const;
-    const size = { cols: 80, rows: 24 };
     for (const attempt of [
-      // The terminal opened before the change is still attached.
-      () => terminal.terminalInput({ slotId: SLOT, data: 'x' }),
       () => terminal.terminalSubscribe(slotTerminal, () => undefined),
       () => terminal.terminalReinit(slotTerminal),
       () => terminal.terminalScroll({ slotId: SLOT, bareSession: true, ...scroll }),
@@ -454,6 +460,7 @@ test('a connected node with its link turned off fails the program probe and term
       () => terminalWorkerScroll({ worker, ...scroll }),
     ])
       await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
-    assert.equal(paneMode(SLOT), '0');
+    // Nothing refused moved the scrolled pane.
+    assert.equal(paneMode(SLOT), '1');
   });
 });

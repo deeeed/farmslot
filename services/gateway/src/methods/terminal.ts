@@ -97,7 +97,11 @@ import {
   resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
-import { requireTerminalTransport, usableTerminalKey } from './terminal-transport.js';
+import {
+  linkedWorkspacePty,
+  requireTerminalTransport,
+  usableTerminalKey,
+} from './terminal-transport.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 type HasPtyFn = (key: string) => boolean;
@@ -358,22 +362,7 @@ export async function terminalSubscribe(
       ptyHandler,
       params.cols,
       params.rows,
-      linked
-        ? {
-            nodeId: machine,
-            assertCurrent: async () => {
-              const current = await resolveWorkspaceTerminal(params);
-              if (
-                current.run.reviewWorkspace?.workspaceId !== run.reviewWorkspace?.workspaceId ||
-                current.session !== session
-              )
-                throw new GatewayMethodError(
-                  'STALE_AUTHORITY',
-                  'Review workspace terminal changed',
-                );
-            },
-          }
-        : {},
+      linked ? linkedWorkspacePty(run, session, () => resolveWorkspaceTerminal(params)) : {},
     );
     emit('terminal.mode', {
       ...identity,

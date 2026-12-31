@@ -25,7 +25,7 @@ import { execLocal, isLocal } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { poolFileName, resolveMachinePoolConfig } from '../fleet/machine-pool.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { nodeLinkTurnedOff, usesNodeLink } from '../fleet/node-link-policy.js';
 import { nodeLinkOffline } from '../fleet/node-transport-errors.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import {
@@ -71,6 +71,7 @@ import {
 import { terminalDataPayload } from './terminal-frame.js';
 import { isLinkedPtyAuthorityCurrent, linkedPtyMatchesTarget } from './terminal-linked.js';
 import {
+  assertTerminalLinked,
   requireTerminalTransport,
   terminalLinkDisabled,
   usableTerminalKey,
@@ -115,8 +116,15 @@ export function tmuxWorkerFilterHasDynamicRules(
  * keeps full live `assertTmuxWorkerControlAllowed` evaluation on input and output.
  */
 function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): PtyAttachOptions {
+  const live: PtyAttachOptions = {
+    nodeId: worker.nodeId,
+    assertCurrent: async () => {
+      assertTerminalLinked(worker.nodeId);
+      await assertTmuxWorkerControlAllowed(worker);
+    },
+  };
   if (tmuxWorkerFilterHasDynamicRules(pool.tmuxWorkers)) {
-    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+    return live;
   }
   const file = poolFileName(pool);
   const poolPath = file
@@ -127,7 +135,7 @@ function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): P
   const initialEntry = poolPath ? readCachedPoolFile<RawWorkerPoolFile>(poolPath) : undefined;
   const initialNode = getNode(worker.nodeId);
   if (!poolPath || !initialEntry || !initialNode) {
-    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+    return live;
   }
   const initialMachine = pool.machine;
   const initialFilterJson = JSON.stringify(
@@ -202,7 +210,7 @@ export async function terminalWorkerSubscribe(
     params.rows,
     { ...ptyOptions, workerPaneId: pane.paneId, selectTarget },
   );
-  const inputDelivery: TerminalInputDelivery = usesNodeLink(worker.nodeId) ? 'pane' : 'pty';
+  const inputDelivery: TerminalInputDelivery = ptyOptions.nodeId ? 'pane' : 'pty';
   emit('terminal.mode', { worker: params.worker, mode: 'pty', inputDelivery });
   return { key, ptyHandler, joined, inputDelivery };
 }
@@ -335,10 +343,10 @@ export async function terminalWorkerScroll(
     await assertTmuxWorkerControlAllowed(params.worker);
     const { nodeId } = params.worker;
     const linked = usesNodeLink(nodeId);
-    // A node without a pool file has no setting that turns its link off.
+    // A node without a pool file may scroll; one whose file the loader rejects keeps its setting.
     const pool = resolveMachinePoolConfig(await loadPoolConfigs(), nodeId);
     const local = !linked && pool !== null && isLocal(pool.host, pool.machine);
-    if (pool) requireTerminalTransport(nodeId, local, linked);
+    if (pool || nodeLinkTurnedOff(nodeId)) requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;
     if (getNode(nodeId)) {
       try {

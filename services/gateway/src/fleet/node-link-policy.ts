@@ -3,6 +3,11 @@ import { configuredNodeLinkMode, configuredSshHost } from '@farmslot/protocol/no
 
 import { isLocal } from '../core/locality.js';
 
+/** Whether the pool file itself turns the link off, read even from a file the loader rejects. */
+export function nodeLinkTurnedOff(machine: string): boolean {
+  return configuredNodeLinkMode(machine, currentFarmPaths('gateway').pool) === 'off';
+}
+
 /**
  * Whether the gateway reaches this machine's slots over its node link. The pool's own setting wins;
  * without one, every remote machine uses the link. The answer never depends on the connection, so
