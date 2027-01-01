@@ -26,6 +26,12 @@ const isPlainArgument = (argument: string) => !argument.endsWith(';') && !argume
 /** Exact shapes only: other flags of these commands write to a pane or a client. */
 function isTmuxProbe(args: string[]): boolean {
   if (!args.every(isPlainArgument)) return false;
+  if (args[0] === 'capture-pane') {
+    if (args[1] !== '-t' || !args[2] || args[2].startsWith('-') || args[3] !== '-p') return false;
+    return (
+      args.length === 4 || (args.length === 6 && args[4] === '-S' && /^-\d{1,6}$/.test(args[5]!))
+    );
+  }
   const shape = args.map((arg, index) => (index > 0 && !arg.startsWith('-') ? '*' : arg)).join(' ');
   return [
     'has-session -t *',

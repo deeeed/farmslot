@@ -1,0 +1,1 @@
+- Advertise `ephemeralCapture` for read-only `tmux capture-pane -p` probes and skip redundant `pending.json` fsync rewrites when the pending index is unchanged.

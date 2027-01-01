@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
 import {
+  currentProjectSources,
   fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
@@ -19,6 +20,7 @@ import {
 } from '@farmslot/slot-config';
 
 import { assertCleanupCurrent } from '../../core/cleanup-scope.js';
+import { currentSlotCommandExecutor } from '../../core/exec-scope.js';
 import {
   execOnSlot,
   type ExecResult,
@@ -36,8 +38,11 @@ import {
   withMachineEnv,
   withProjectMachineEnv,
 } from '../../core/index.js';
-import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
+import { resolveTmuxSessionState, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { isOptionalFixtureAbsence } from '../../fleet/fixture-absence.js';
+import { inspectNodeLinkPrograms } from '../../fleet/node-link.js';
+import { usesNodeLink } from '../../fleet/node-link-policy.js';
+import { inspectSlotFileExistsThroughNodeLink } from '../../fleet/node-link-process.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { slotFilesReadInProcess } from '../../host-services/slot-files.js';
 import { createSlotSession } from '../../host-services/slot-session.js';
@@ -123,94 +128,98 @@ async function slotCheckWithSources(
   }
 
   if (!aborted) {
-    // ── 2. Repo exists ──
-    const repoStep = await checkRepo(slotVars);
-    checks.push(repoStep);
-    emitStep(emit, repoStep);
-    if (repoStep.status === 'pass') {
-      let prerequisites: CheckStep | null;
-      try {
-        prerequisites = await checkProjectPrerequisites(slotVars, projectJson, projectVars);
-      } catch (err) {
-        prerequisites = { name: 'prerequisites', status: 'fail', detail: (err as Error).message };
+    // Run independent checks concurrently so remote RTTs overlap while preserving
+    // canonical step order in the returned result. Repo-dependent checks wait on checkRepo.
+    const emitAndReturn = async <T extends CheckStep | CheckStep[] | null>(
+      promise: Promise<T>,
+    ): Promise<T> => {
+      const outcome = await promise;
+      if (Array.isArray(outcome)) {
+        for (const step of outcome) emitStep(emit, step);
+      } else if (outcome) {
+        emitStep(emit, outcome);
       }
-      if (prerequisites) {
-        checks.push(prerequisites);
-        emitStep(emit, prerequisites);
+      return outcome;
+    };
+
+    const repoDependentChecks = async (repoStep: CheckStep) => {
+      if (repoStep.status !== 'pass') {
+        return {
+          prerequisites: null as CheckStep | null,
+          branchStep: null as CheckStep | null,
+          signingStep: null as CheckStep | null,
+          runnerSteps: [] as CheckStep[],
+        };
       }
-      const branchStep = await checkDefaultBranch(
-        slotVars,
-        getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH,
-      );
-      checks.push(branchStep);
-      emitStep(emit, branchStep);
-      let signingStep: CheckStep;
-      try {
-        signingStep = await checkCommitSigning(
-          slotVars,
-          loadGitIdentity(undefined, slotVars.projectName),
-        );
-      } catch (err) {
-        signingStep = { name: 'git.signing', status: 'fail', detail: (err as Error).message };
-      }
-      checks.push(signingStep);
-      emitStep(emit, signingStep);
-      // Streams each probe as it completes; pushed here without re-emitting.
-      checks.push(
-        ...(await checkRunnerLaunch(slotVars, projectJson, projectVars, {
+      const [prerequisites, branchStep, signingStep, runnerSteps] = await Promise.all([
+        emitAndReturn(
+          checkProjectPrerequisites(slotVars, projectJson, projectVars).catch(
+            (err): CheckStep => ({
+              name: 'prerequisites',
+              status: 'fail',
+              detail: (err as Error).message,
+            }),
+          ),
+        ),
+        emitAndReturn(
+          checkDefaultBranch(
+            slotVars,
+            getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH,
+          ),
+        ),
+        emitAndReturn(
+          checkCommitSigning(slotVars, loadGitIdentity(undefined, slotVars.projectName)).catch(
+            (err): CheckStep => ({
+              name: 'git.signing',
+              status: 'fail',
+              detail: (err as Error).message,
+            }),
+          ),
+        ),
+        // Streams each probe as it completes; pushed below without re-emitting.
+        checkRunnerLaunch(slotVars, projectJson, projectVars, {
           onProgress: (step) => emitStep(emit, step),
-        })),
-      );
-    }
+        }),
+      ]);
+      return { prerequisites, branchStep, signingStep, runnerSteps };
+    };
 
-    // ── 3. Fixtures ──
-    const fixtureSteps = await checkFixtureSteps(slotVars, projectVars, projectJson);
-    for (const step of fixtureSteps) {
-      checks.push(step);
-      emitStep(emit, step);
-    }
+    const repoBranch = emitAndReturn(checkRepo(slotVars)).then(async (repoStep) => ({
+      repoStep,
+      ...(await repoDependentChecks(repoStep)),
+    }));
 
-    // ── 4. Device ──
-    const deviceStep = await checkDevice(slotVars, projectJson, projectVars);
-    checks.push(deviceStep);
-    emitStep(emit, deviceStep);
+    const [
+      { repoStep, prerequisites, branchStep, signingStep, runnerSteps },
+      fixtureSteps,
+      deviceStep,
+      devSteps,
+      healthStep,
+      cleanStep,
+      tmuxStep,
+    ] = await Promise.all([
+      repoBranch,
+      emitAndReturn(checkFixtureSteps(slotVars, projectVars, projectJson)),
+      emitAndReturn(checkDevice(slotVars, projectJson, projectVars)),
+      emitAndReturn(
+        checkDevServer(slotVars, projectJson, projectVars, devServerName, devServerLog),
+      ),
+      emitAndReturn(
+        checkHealth(slotVars, projectJson, projectVars, readyIndicator, parseHealthCmd, {
+          onProgress: (step) => emitStep(emit, step),
+        }),
+      ),
+      emitAndReturn(checkCleanup(slotVars)),
+      emitAndReturn(checkTmux(slotVars)),
+    ]);
 
-    // ── 5. Dev server ──
-    const devSteps = await checkDevServer(
-      slotVars,
-      projectJson,
-      projectVars,
-      devServerName,
-      devServerLog,
-    );
-    for (const step of devSteps) {
-      checks.push(step);
-      emitStep(emit, step);
-    }
-
-    // ── 6. Health / CDP ──
-    const healthStep = await checkHealth(
-      slotVars,
-      projectJson,
-      projectVars,
-      readyIndicator,
-      parseHealthCmd,
-      { onProgress: (step) => emitStep(emit, step) },
-    );
-    if (healthStep) {
-      checks.push(healthStep);
-      emitStep(emit, healthStep);
-    }
-
-    // ── 7. Cleanup stale files ──
-    const cleanStep = await checkCleanup(slotVars);
-    checks.push(cleanStep);
-    emitStep(emit, cleanStep);
-
-    // ── 8. tmux session ──
-    const tmuxStep = await checkTmux(slotVars);
-    checks.push(tmuxStep);
-    emitStep(emit, tmuxStep);
+    checks.push(repoStep);
+    if (prerequisites) checks.push(prerequisites);
+    if (branchStep) checks.push(branchStep);
+    if (signingStep) checks.push(signingStep);
+    checks.push(...runnerSteps, ...fixtureSteps, deviceStep, ...devSteps);
+    if (healthStep) checks.push(healthStep);
+    checks.push(cleanStep, tmuxStep);
   }
 
   // Reconcile the cached fleet snapshot with the probes above (for the return)
@@ -232,6 +241,12 @@ async function checkNodeLink(vars: SlotVars): Promise<CheckStep> {
     return { name, status: 'pass', detail: `LOCAL (${vars.machine})` };
   }
   try {
+    if (usesNodeLink(vars.machine) && !currentSlotCommandExecutor() && !currentProjectSources()) {
+      const { paths } = await inspectNodeLinkPrograms(vars.machine, ['sh']);
+      if (paths.sh) {
+        return { name, status: 'pass', detail: nodeConnectedDetail(vars.machine) };
+      }
+    }
     const result = await execOnSlot(vars, 'echo ok');
     if (result.exitCode === 0 && result.stdout.trim() === 'ok') {
       return { name, status: 'pass', detail: nodeConnectedDetail(vars.machine) };
@@ -978,11 +993,23 @@ export async function runUnlockHook(
 
 async function checkCleanup(vars: SlotVars): Promise<CheckStep> {
   try {
-    const result = await execOnSlot(
-      vars,
-      `cd ${shellQuote(vars.remoteRepo)} && ls benchmark-report.md 2>/dev/null`,
-    );
-    if (result.stdout.trim()) {
+    let staleExists: boolean | undefined;
+    if (
+      !isLocal(vars.host, vars.machine) &&
+      usesNodeLink(vars.machine) &&
+      !currentSlotCommandExecutor() &&
+      !currentProjectSources()
+    ) {
+      staleExists = await inspectSlotFileExistsThroughNodeLink(vars, 'benchmark-report.md');
+    }
+    if (staleExists === undefined) {
+      const result = await execOnSlot(
+        vars,
+        `cd ${shellQuote(vars.remoteRepo)} && ls benchmark-report.md 2>/dev/null`,
+      );
+      staleExists = Boolean(result.stdout.trim());
+    }
+    if (staleExists) {
       await execOnSlot(
         vars,
         `cd ${shellQuote(vars.remoteRepo)} && rm -f benchmark-report.md 2>/dev/null`,
@@ -997,7 +1024,10 @@ async function checkCleanup(vars: SlotVars): Promise<CheckStep> {
 
 async function checkTmux(vars: SlotVars): Promise<CheckStep> {
   try {
-    const session = await resolveTmuxSession(vars.slotId, vars);
+    const { session, exists } = await resolveTmuxSessionState(vars.slotId, vars);
+    if (exists) {
+      return { name: 'tmux', status: 'pass', detail: `tmux session ${session} exists` };
+    }
     const result = await execOnSlot(
       vars,
       tmuxShellSnippet(`has-session -t ${shellQuote(session)} 2>/dev/null`),

@@ -377,13 +377,13 @@ export class NodeLinkCommands {
     const write = this.indexWrites.then(async (previous) => {
       if (!previous.ok) throw previous.error;
       const index = await this.index();
-      if (
+      const settled =
         isNodeLinkTerminal(receipt.state) &&
-        (receipt.closeoutConfirmed ||
-          (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN'))
-      )
-        index.delete(receipt.commandId);
-      else index.set(receipt.commandId, this.resource(receipt));
+        (receipt.closeoutConfirmed || receipt.error?.code === 'OUTCOME_UNKNOWN');
+      const resource = settled ? undefined : this.resource(receipt);
+      if (settled ? !index.delete(receipt.commandId) : index.get(receipt.commandId) === resource)
+        return;
+      if (resource !== undefined) index.set(receipt.commandId, resource);
       await this.write(path.join(this.root, 'pending.json'), [...index]);
     });
     this.indexWrites = write.then(

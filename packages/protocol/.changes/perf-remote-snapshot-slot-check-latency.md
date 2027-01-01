@@ -1,0 +1,1 @@
+- Add `ephemeralCapture` capability and allow read-only `tmux capture-pane -p` probes on the ephemeral node-link path.

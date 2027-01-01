@@ -1,0 +1,1 @@
+- Reduce remote `terminal.snapshot` and `slot.check` latency over node-link by using ephemeral `capture-pane` / `tmux.capture` and `system.which` / `file.inspect` probes, overlapping post-closeout intent persistence with `node.link.ack` and `node.link.release`, removing duplicate `has-session` checks, and running independent `slot.check` steps concurrently.

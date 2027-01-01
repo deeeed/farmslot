@@ -30,6 +30,8 @@ export interface NodeLinkCapabilities {
   streamWindow?: 1;
   /** Takes a durable command's grant with it, and runs `file.inspect` as an ephemeral read. */
   inlineGrant?: 1;
+  /** Runs read-only `tmux capture-pane -p` probes with a memory-only receipt. */
+  ephemeralCapture?: 1;
   /** Takes private process stdin beside a command, outside its durable record. */
   stdin?: 1;
 }
