@@ -19,29 +19,30 @@ export class ComputerUseRefusedError extends Error {
 export interface ComputerUseHome {
   /** `<code>/tools/cua-driver`: outside the support bundles, whose pruning would drop approvals. */
   toolsDir: string;
+  /** Result of the optional locked-screen test; it is reported and blocks nothing. */
   receiptPath: string;
-  /** What a person types to run the locked-screen test on this Mac. */
-  lockedScreenCommand(app: string, pin: ComputerUseDriverPin): string;
 }
 
 export const driverApp = (home: ComputerUseHome, pin: ComputerUseDriverPin) =>
   path.join(home.toolsDir, pin.executableSha256, 'CuaDriver.app');
 
+/** Information only, so a receipt nobody can read counts as none and never blocks the Mac. */
 export async function readReceipt(
   file: string,
 ): Promise<ComputerUseLockedScreenReceipt | undefined> {
-  let text: string;
   try {
-    text = await readFile(file, 'utf8');
+    const receipt = JSON.parse(
+      await readFile(file, 'utf8'),
+    ) as Partial<ComputerUseLockedScreenReceipt>;
+    const { sha256, osBuild: build, at } = receipt;
+    if (typeof sha256 !== 'string' || typeof build !== 'string' || typeof at !== 'string')
+      throw new Error('not a locked-screen receipt');
+    return { sha256, osBuild: build, at };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      console.warn(`[computer-use] ignoring ${file}: ${(error as Error).message}`);
+    return undefined;
   }
-  const receipt = JSON.parse(text) as Partial<ComputerUseLockedScreenReceipt>;
-  const { sha256, osBuild: build, at } = receipt;
-  if (typeof sha256 !== 'string' || typeof build !== 'string' || typeof at !== 'string')
-    throw new Error(`${file} is not a locked-screen receipt`);
-  return { sha256, osBuild: build, at };
 }
 
 export interface HostReadiness {
@@ -90,10 +91,6 @@ export async function inspectHost(
     blockers.push(`The installed cua-driver is not signed by team ${pin.teamId}.`);
   const trusted = blockers.length === 0;
   const receiptValid = receipt?.sha256 === pin.executableSha256 && receipt.osBuild === build;
-  if (sha256 !== null && !receiptValid)
-    blockers.push(
-      `The locked-screen test has not passed for this driver and macOS ${build}. At the Mac, run: ${home.lockedScreenCommand(app, pin)}`,
-    );
   if (locked) blockers.push('The screen is locked.');
   return {
     app,

@@ -120,21 +120,20 @@ function parseReply(line: string): DriverReply {
   return { ok: true, result: structuredContent, ...(screenshot ? { screenshot } : {}) };
 }
 
-/** One tool call over the driver's private socket (newline-delimited JSON). */
-export function callDriver(
+/** Send one line of JSON to a private socket and read the one line it answers. */
+export function askSocket(
   socketPath: string,
   name: string,
-  args: Record<string, unknown>,
-): Promise<DriverReply> {
+  request: unknown,
+  timeoutMs: number,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const socket = net.connect(socketPath);
-    socket.setTimeout(CALL_TIMEOUT_MS, () => socket.destroy(new Error(`${name} timed out`)));
+    socket.setTimeout(timeoutMs, () => socket.destroy(new Error(`${name} timed out`)));
     socket.once('error', reject);
-    socket.once('connect', () =>
-      socket.write(`${JSON.stringify({ method: 'call', name, args })}\n`),
-    );
+    socket.once('connect', () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on('data', (chunk) => {
       size += chunk.length;
       if (size > REPLY_LIMIT_BYTES) {
@@ -144,15 +143,21 @@ export function callDriver(
       const end = chunk.indexOf(10);
       chunks.push(end < 0 ? chunk : chunk.subarray(0, end));
       if (end < 0) return;
-      try {
-        resolve(parseReply(Buffer.concat(chunks).toString('utf8')));
-      } catch (error) {
-        reject(error);
-      }
+      resolve(Buffer.concat(chunks).toString('utf8'));
       socket.destroy();
     });
-    socket.once('close', () => reject(new Error(`the driver closed the connection on ${name}`)));
+    socket.once('close', () => reject(new Error(`the connection closed on ${name}`)));
   });
+}
+
+/** One tool call over the driver's private socket (newline-delimited JSON). */
+export async function callDriver(
+  socketPath: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<DriverReply> {
+  const request = { method: 'call', name, args };
+  return parseReply(await askSocket(socketPath, name, request, CALL_TIMEOUT_MS));
 }
 
 /** Resolves when the driver has written its pid and opened its socket. */

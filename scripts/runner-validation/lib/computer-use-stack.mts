@@ -96,13 +96,10 @@ export interface ComputerUseStack {
   runs: { a: string; b: string };
   repo(slot: keyof typeof SLOTS): string;
   health(): Promise<NodeComputerUseHealth | undefined>;
-  /** Where the node reads the locked-screen receipt, inside its throwaway home. */
-  receiptPath: string;
   /** Every node service this stack started, also ones that are gone. */
   nodePids: readonly number[];
-  writeReceipt(): Promise<void>;
-  /** Replace the driver hash in this gateway's copy of the pin; returns the undo. */
-  breakPin(): Promise<() => Promise<void>>;
+  /** Expect another driver hash or signing team in this gateway's copy of the pin; returns the undo. */
+  breakPin(field: 'executableSha256' | 'teamId'): Promise<() => Promise<void>>;
   connected(): boolean;
   dropNodeLink(): void;
   killNode(): Promise<void>;
@@ -280,7 +277,6 @@ export async function startComputerUseStack(options: {
     return machines.find((entry) => entry.machine === MACHINE)?.computerUse;
   };
   const pinFile = path.join(farm, 'scripts/computer-use/cua-driver.pin.json');
-  const receiptPath = path.join(nodeHome, 'state/computer-use/locked-screen.json');
 
   const startNode = async () => {
     const log = openSync(path.join(evidence, 'node.log'), 'a', 0o600);
@@ -331,22 +327,12 @@ export async function startComputerUseStack(options: {
     runs,
     repo,
     health,
-    receiptPath,
     nodePids,
-    async writeReceipt() {
-      const pin = JSON.parse(await readFile(pinFile, 'utf8')) as { executableSha256: string };
-      await writeJson(receiptPath, {
-        sha256: pin.executableSha256,
-        osBuild: execFileSync('/usr/bin/sw_vers', ['-buildVersion'], { encoding: 'utf8' }).trim(),
-        // Not a real result: nobody locked this Mac. It exists only in this throwaway home.
-        at: 'canary-fixture',
-      });
-    },
-    async breakPin() {
+    async breakPin(field) {
       const original = await readFile(pinFile, 'utf8');
-      const pin = JSON.parse(original) as { executableSha256: string };
-      const wrong = `${pin.executableSha256.slice(0, -1)}${pin.executableSha256.endsWith('0') ? '1' : '0'}`;
-      await writeFile(pinFile, JSON.stringify({ ...pin, executableSha256: wrong }));
+      const pin = JSON.parse(original) as Record<typeof field, string>;
+      const wrong = `${pin[field].slice(0, -1)}${pin[field].endsWith('0') ? '1' : '0'}`;
+      await writeFile(pinFile, JSON.stringify({ ...pin, [field]: wrong }));
       return () => writeFile(pinFile, original);
     },
     connected: () => getNode(MACHINE)?.ws.readyState === 1,

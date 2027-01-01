@@ -7,8 +7,8 @@
 //   … --prove-breaks    run every sabotage, one after the other
 //
 // It needs an unlocked Mac with the driver's two macOS permissions, and it stops when another
-// app comes to the front. The locked-screen test needs a person, so this canary first proves
-// that a Mac without its receipt is refused, then writes a labelled receipt in its own home.
+// app comes to the front. Nobody locks the screen here: services/node's guarded-call.test.ts covers
+// the lock, and a person can run its locked-screen-test.ts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -40,7 +40,7 @@ import {
 import { listProcesses, poll, writeJson } from './lib/isolated-stack.mjs';
 
 const CHECKS = [
-  'receipt',
+  'signature',
   'queue',
   'wrong-run',
   'driver',
@@ -125,7 +125,7 @@ async function endLeftLease(nodePids: readonly number[]): Promise<void> {
 }
 
 const timings: Partial<Record<Check, number>> = {};
-let current: Check = 'receipt';
+let current: Check = 'signature';
 async function check(name: Check, work: () => Promise<void>): Promise<void> {
   current = name;
   const started = performance.now();
@@ -168,15 +168,23 @@ const key = (value: string) => ({ action: 'ui.key_press', key: value });
 const DISPLAY = 'StandardInputView;value:5';
 
 async function canary(stack: ComputerUseStack): Promise<void> {
-  await check('receipt', async () => {
-    if (broken === 'receipt') await stack.writeReceipt();
+  // Before the node's first look at the driver, so that it reports the Mac as blocked by itself.
+  const restoreTeam = broken === 'signature' ? undefined : await stack.breakPin('teamId');
+  await stack.startNode();
+  await check('signature', async () => {
     const refused = await acquire(stack, 'a');
-    assert.equal(refused.ok, false, 'a Mac without its locked-screen receipt is refused');
-    assert.match(JSON.stringify(refused), /locked-screen test has not passed/);
-    assert.equal((await stack.health())?.status, 'blocked');
+    assert.equal(refused.ok, false, 'a driver of another signing team is refused');
+    assert.match(JSON.stringify(refused), /is not signed by team/);
+    await poll(
+      'the node to report the blocker',
+      async () => (await stack.health())?.status === 'blocked' || undefined,
+      10_000,
+      50,
+    );
+    assert.deepEqual(runningDrivers(), [], 'an untrusted driver is never started');
     await release(stack, 'a');
-    await stack.writeReceipt();
   });
+  await restoreTeam?.();
 
   await check('wrong-run', async () => {
     for (const run of [stack.runs.b, 'no-such-run']) {
@@ -188,7 +196,7 @@ async function canary(stack: ComputerUseStack): Promise<void> {
   });
 
   // The lease's acquire starts the driver, so its time is counted under `driver`.
-  const restorePin = broken === 'driver' ? await stack.breakPin() : undefined;
+  const restorePin = broken === 'driver' ? await stack.breakPin('executableSha256') : undefined;
   await check('driver', async () => {
     await mustAcquire(stack, 'a');
     const health = await poll(
@@ -204,6 +212,8 @@ async function canary(stack: ComputerUseStack): Promise<void> {
       await readFile(path.join(root, 'scripts/computer-use/cua-driver.pin.json'), 'utf8'),
     ) as { executableSha256: string };
     assert.equal(health.sha256, pin.executableSha256, 'the running driver is the pinned one');
+    assert.equal(health.status, 'ready');
+    assert.equal(health.lockedScreenRefusalVerified, false, 'ready without a locked-screen test');
     assert.equal(health.lease?.slotId, SLOTS.a);
     assert.equal(runningDrivers().length, 1);
     const opened = await runAppRecipe(stack, calculator, 'open', { open: launch });
@@ -395,7 +405,6 @@ async function main(): Promise<void> {
     ...(broken === 'other-app' ? { extraApps: ['com.apple.TextEdit'] } : {}),
   });
   try {
-    await stack.startNode();
     await canary(stack);
     const paid = Object.keys(BUDGET_MS).reduce(
       (sum, name) => sum + (timings[name as Check] ?? 0),

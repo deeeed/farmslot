@@ -37,9 +37,26 @@ Approving takes a signed-in person session. A gateway without accounts cannot te
 - the installed driver matches the pin and its signature;
 - the driver itself reports Accessibility and Screen Recording permission;
 - the screen is unlocked;
-- the locked-screen test has passed for this driver and this macOS build.
+- nothing of an earlier lease is still running.
 
-A person has to run the locked-screen test, because someone has to lock and unlock the Mac. It checks that a read, a click and a key press each work unlocked and are each refused as `screen_locked`. The blocker prints the exact command. A new driver version or macOS build clears the result. The code ships before that test: an untested Mac stays blocked.
+The node reads all of this by itself. It starts the driver for a moment with its permission prompts turned off, opens no app and leaves the screen alone. A person is needed only to grant the two permissions.
+
+### Locked screen
+
+A locked Mac refuses every call. Two layers do that, and the node's does not depend on the driver's:
+
+- **The node** reads `consoleLocked()` before every allowed call, whatever the tool. When the Mac is locked it answers `SCREEN_LOCKED`, does not send the call and tears the lease down. It reads the lock again after the driver answers: a Mac locked during the call ends the lease too, and the answer is withheld. `kill_app` needs no second look, because the node quits the app itself.
+- **The driver** refuses input by itself: `cua-driver 0.82.1` answers `screen_locked` to `click` and `press_key`. It still accepts `get_window_state` on a locked Mac, so only the node refuses reads.
+
+`locked-screen-test` is an optional tool for a person at the Mac. Readiness does not wait for it:
+
+```bash
+# In the node's installed code; from a checkout, run the .ts file with `node --import tsx`.
+node dist/computer-use/locked-screen-test.js [--permissions-only] <CuaDriver.app> <receipt.json> <sha256> <team id>
+```
+
+- `--permissions-only` takes a real lease, which checks the pin, the signature and both permissions. It then reads, clicks and presses a key in a background Calculator, and closes Calculator and the driver. It does not lock the screen.
+- Without the flag it also asks the person to lock the Mac. The driver must refuse the click and the key press as `screen_locked`, the node must refuse the read as `SCREEN_LOCKED` and end its lease, and Calculator's display must be unchanged after the unlock. What the driver itself says to the read is only printed. A pass writes `<receipt.json>`, reported as `lockedScreenRefusalVerified` and `lockedScreenReceipt` for information.
 
 ### Project profile
 
@@ -96,10 +113,11 @@ These rules stop mistakes by recipes. They do not contain a hostile worker: a pr
 
 ## Consequences
 
-- Each Mac needs a person once, for the two permissions and the locked-screen test, and again for the test after a driver or macOS update.
+- Each Mac needs a person once, to grant the two permissions.
+- Nobody has to confirm that a new driver version or macOS build still refuses input on a locked Mac. The node's own check is what Farmslot relies on. If the Mac is locked in the moment between that check and the call, only the driver's refusal protects that one call.
 - A dedicated Mac needs an unlocked login session. That is a physical risk to accept on purpose.
 - A plain chat cannot lease a screen, because leases belong to runs.
 
 ## Validation
 
-`scripts/runner-validation/computer-use.live.mts` runs a real gateway, node, driver and Calculator, without mocks. `--prove-breaks` sabotages each check in turn and requires the canary to fail at that check. It cannot run the locked-screen test. It proves that an untested Mac is refused, then writes a labelled result inside its own throwaway home.
+`scripts/runner-validation/computer-use.live.mts` runs a real gateway, node, driver and Calculator, without mocks. `--prove-breaks` sabotages each check in turn and requires the canary to fail at that check. It proves that a driver of another signing team is refused and that a Mac is ready without the locked-screen test. It cannot lock the screen: `services/node/src/computer-use/guarded-call.test.ts` proves that the node refuses every call then, without reaching the driver.
