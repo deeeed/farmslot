@@ -28,13 +28,29 @@ export interface ProviderRootProbe {
  * The pool variables that select a provider: its declared root and, beside it, its binary
  * (`<X>_BIN` for `<X>_PACKAGE_ROOT`).
  */
-export function providerEnvironmentNames(provider: ProjectRecipeProvider | undefined): {
+function providerEnvironmentNames(provider: ProjectRecipeProvider | undefined): {
   root?: string;
   bin?: string;
 } {
   const root = provider?.root?.env;
   if (!root) return {};
   return PACKAGE_ROOT.test(root) ? { root, bin: root.replace(PACKAGE_ROOT, '_BIN') } : { root };
+}
+
+/**
+ * The pool's values for the project's provider, and no other pool tool selection. None when `bound`
+ * already sets the root: that is a frozen copy, and the pool's binary must not replace it.
+ */
+export function providerMachineEnvironment(
+  provider: ProjectRecipeProvider | undefined,
+  machineEnv: Record<string, string> | undefined,
+  bound: Record<string, string> = {},
+): Record<string, string> {
+  const { root, bin } = providerEnvironmentNames(provider);
+  if (root && Object.hasOwn(bound, root)) return {};
+  return Object.fromEntries(
+    Object.entries(machineEnv ?? {}).filter(([name]) => name === root || name === bin),
+  );
 }
 
 /**

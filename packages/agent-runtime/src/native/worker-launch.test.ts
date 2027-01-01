@@ -376,6 +376,33 @@ test('reviewer identity ignores tool environment but refuses credentials, binary
   const legacyDigest = nativeWorkerLaunchDigest(legacy);
   assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, launch), true);
   assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, toolChange), false);
+  const withProvider = (extra: Record<string, string> = {}) => ({
+    ...launch,
+    environment: {
+      set: {
+        ...launch.environment.set,
+        TOOL_PACKAGE_ROOT: '/tool',
+        TOOL_BIN: '/tool/bin',
+        ...extra,
+      },
+      unset: [],
+    },
+  });
+  assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, withProvider()), true);
+  const changes: Record<string, string>[] = [
+    { OTHER_BIN: '/other' },
+    { ANTHROPIC_API_KEY: 'other-key' },
+  ];
+  for (const extra of changes)
+    assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, withProvider(extra)), false);
+  assert.equal(
+    nativeWorkerLaunchMatchesDigest(legacyDigest, {
+      ...withProvider(),
+      reviewerEnvironmentKeys: undefined,
+    }),
+    false,
+    'a primary worker keeps its full environment identity',
+  );
   assert.notEqual(
     nativeWorkerLaunchDigest({ ...toolChange, reviewerEnvironmentKeys: undefined }),
     legacyDigest,

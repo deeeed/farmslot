@@ -33,9 +33,10 @@ import { currentProjectSources, sourceWorkerEnvironment } from '@farmslot/slot-c
 
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { loadMachinePool, type RawProjectJson } from '../../core/config.js';
-import { resolveProjectCommandEnv } from '../../core/project-env.js';
+import { machineShellEnv, resolveProjectCommandEnv } from '../../core/project-env.js';
 import { blindReviewerEnvironment } from '../../evals/blind-git.js';
 import { isNodeTransportUnavailableError } from '../../fleet/node-rpc.js';
+import { providerMachineEnvironment } from '../../host-services/provider-roots.js';
 import {
   prepareReviewCompaction,
   type ReviewCompactionPreparation,
@@ -236,7 +237,6 @@ export async function launchReviewWorkspaceWorker(input: {
   runId: string;
   project: RawProjectJson;
   domain?: string;
-  machineEnv?: Record<string, string>;
   executable?: string;
   prompt: string;
   /** Explicit operator continuation, never a new review/session admission. */
@@ -356,12 +356,18 @@ export async function launchReviewWorkspaceWorker(input: {
   const environmentOptions = reviewWorkspaceCommandEnvOptions(workspace, input.domain);
   const supportSettings = environmentOptions.overrides;
   const environment = resolveProjectCommandEnv(input.project, environmentOptions);
-  environment.set = { ...environment.set, ...input.machineEnv };
+  const pool = await loadMachinePool(workspace.machine);
+  const machineEnv = machineShellEnv({
+    machineEnv: providerMachineEnvironment(
+      input.project.recipe?.provider,
+      pool.env,
+      supportSettings,
+    ),
+  });
+  environment.set = { ...environment.set, ...machineEnv };
   const sources = currentProjectSources();
   if (sources) environment.set = { ...environment.set, ...sourceWorkerEnvironment(sources) };
-  environment.unset = environment.unset.filter(
-    (name) => !Object.hasOwn(input.machineEnv ?? {}, name),
-  );
+  environment.unset = environment.unset.filter((name) => !Object.hasOwn(machineEnv, name));
   const trust = taskRecipeTrustEnvironment(false);
   for (const name of trust.unset) delete environment.set[name];
   environment.set = {
@@ -393,8 +399,7 @@ export async function launchReviewWorkspaceWorker(input: {
     environment.unset = environment.unset.filter((name) => name !== 'FARMSLOT_SIGNAL_ATTEMPT_ID');
   }
   // As for a dispatched worker, only the machine's configured path overrides the adapter's executable.
-  const executable =
-    input.executable ?? machineRunnerPath(runner, await loadMachinePool(workspace.machine));
+  const executable = input.executable ?? machineRunnerPath(runner, pool);
   const modelQuestions = modelQuestionsForRun(run);
   const explicitPiHarnessProfileId = explicitPiHarnessProfileForRun(run, runner);
   if (isPiFarmslotHarnessProfileId(explicitPiHarnessProfileId)) {

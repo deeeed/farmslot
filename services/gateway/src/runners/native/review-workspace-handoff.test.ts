@@ -10,6 +10,7 @@ import {
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_TRANSFER,
+  type NativeWorkerLaunch,
 } from '@farmslot/agent-runtime/native';
 import {
   NATIVE_HOST_REPLY_UNKNOWN,
@@ -48,6 +49,11 @@ const configuredPool = {
   ssh_user: 'fixture',
   slots: [],
   codex_path: '/configured/codex',
+  env: {
+    MM_HARNESS_PACKAGE_ROOT: '/providers/pinned',
+    MM_HARNESS_BIN: '/providers/pinned/bin/mm-harness',
+    OTHER_PACKAGE_ROOT: '/unrelated/provider',
+  },
 } satisfies RawPoolJson;
 mock.module('../../core/config.js', {
   namedExports: { ...config, loadMachinePool: async () => configuredPool },
@@ -355,6 +361,7 @@ mock.module('./node.js', {
 const { bindWorkspaceReviewResult } = await import('../../review-workspaces/continuity.js');
 const { reviewWorkspaceCommandEnvOptions } = await import('../../review-workspaces/skills.js');
 const { resolveProjectCommandEnv } = await import('../../core/project-env.js');
+const { providerMachineEnvironment } = await import('../../host-services/provider-roots.js');
 const { launchReviewWorkspaceWorker } = await import('./review-workspace.js');
 
 const project = {
@@ -715,6 +722,33 @@ test('WARM native workspace launch transfers the stopped lease, resumes the exac
   assert.equal(bound.session?.reviewId, 'lineage-1');
   assert.equal(bound.session?.sessionId, 'saved-conversation');
   assert.equal(bound.session?.priorSessionId, 'saved-conversation');
+});
+
+test('a native workspace reviewer gets the pool provider its project declares, unless its support binds one', async () => {
+  const provider = {
+    module: '@example/harness/provider',
+    package: '@example/harness',
+    root: { env: 'MM_HARNESS_PACKAGE_ROOT' },
+  };
+  const { warmRun } = setupWarmFixture();
+  await launchReviewWorkspaceWorker({
+    runId: warmRun.id,
+    project: { ...project, recipe: { provider } },
+    prompt: 'Review the delta since aaaa',
+    deadline: Date.now() + 60_000,
+    assertCurrent: () => {},
+  });
+  const resume = calls.find((call) => call.method === NATIVE_WORKER_RESUME);
+  const { environment } = resume?.params.launch as NativeWorkerLaunch;
+  assert.equal(environment.set.MM_HARNESS_PACKAGE_ROOT, '/providers/pinned');
+  assert.equal(environment.set.MM_HARNESS_BIN, '/providers/pinned/bin/mm-harness');
+  assert.equal(environment.set.OTHER_PACKAGE_ROOT, undefined);
+  assert.deepEqual(
+    providerMachineEnvironment(provider, configuredPool.env, {
+      MM_HARNESS_PACKAGE_ROOT: '/support/runtime/package',
+    }),
+    {},
+  );
 });
 
 test('WARM native launch reconciles a lost NATIVE_WORKER_RESUME reply in-call before retrying', async () => {

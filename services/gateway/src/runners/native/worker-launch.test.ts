@@ -291,7 +291,7 @@ test('review launch identity ignores unrelated pool selections and keeps explici
 });
 
 test('a static reviewer gets the pool root and binary of the provider its project declares', async () => {
-  const prepare = (version: string) =>
+  const prepare = (version: string, declared = true) =>
     prepareNativeWorkerLaunch({
       vars: makeVars({
         machineEnv: {
@@ -300,15 +300,17 @@ test('a static reviewer gets the pool root and binary of the provider its projec
           OTHER_PACKAGE_ROOT: '/unrelated/provider',
         },
       }),
-      project: {
-        recipe: {
-          provider: {
-            module: '@example/harness/provider',
-            package: '@example/harness',
-            root: { env: 'MM_HARNESS_PACKAGE_ROOT' },
-          },
-        },
-      },
+      project: declared
+        ? {
+            recipe: {
+              provider: {
+                module: '@example/harness/provider',
+                package: '@example/harness',
+                root: { env: 'MM_HARNESS_PACKAGE_ROOT' },
+              },
+            },
+          }
+        : {},
       runner: 'claude',
       model: 'opus',
       role: 'review',
@@ -329,6 +331,14 @@ test('a static reviewer gets the pool root and binary of the provider its projec
     nativeWorkerLaunchDigest(before),
     nativeWorkerLaunchDigest((await prepare('new')).launch),
   );
+  // Without the declaration the launch is what static reviewers got before they had a provider.
+  const original = (await prepare('old', false)).launch;
+  assert.equal(original.environment.set.MM_HARNESS_PACKAGE_ROOT, undefined);
+  const legacyDigest = nativeWorkerLaunchDigest({
+    ...original,
+    reviewerEnvironmentKeys: undefined,
+  });
+  assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, before), true);
 });
 
 test('legacy review launches retain their pool environment without a captured depth', async () => {

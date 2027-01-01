@@ -29,7 +29,7 @@ import {
 import { shellQuote } from '../../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { blindNativeLaunch, nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
-import { providerEnvironmentNames } from '../../host-services/provider-roots.js';
+import { providerMachineEnvironment } from '../../host-services/provider-roots.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { retryPendingNodeSupport } from '../../run-engine/transient-step-retry.js';
 import { resolveRunnerEffort, taskRecipeTrustEnvironment } from '../launch-command.js';
@@ -150,11 +150,13 @@ function staticReviewerMachineEnv(
   machineEnv: Record<string, string> | undefined,
   project: RawProjectJson,
 ): Record<string, string> {
-  const provider = providerEnvironmentNames(project.recipe?.provider);
-  const names = ['FARMSLOT_HOME', 'FARMSLOT_POOL_DIR', provider.root, provider.bin];
-  return Object.fromEntries(
-    Object.entries(machineEnv ?? {}).filter(([name]) => names.includes(name)),
+  const selected = Object.entries(machineEnv ?? {}).filter(([name]) =>
+    ['FARMSLOT_HOME', 'FARMSLOT_POOL_DIR'].includes(name),
   );
+  return {
+    ...Object.fromEntries(selected),
+    ...providerMachineEnvironment(project.recipe?.provider, machineEnv),
+  };
 }
 
 export async function prepareNativeWorkerLaunch(
