@@ -169,4 +169,5 @@ export * from './transport/signal.js';
 export * from './transport/stream-frame-v2.js';
 export { MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION } from './version.js';
 export * from './visual-card-document.js';
+export * from './workers/tmux-pane-text.js';
 export * from './workers/tmux-worker-watchlist.js';

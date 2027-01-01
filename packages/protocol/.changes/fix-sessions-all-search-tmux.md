@@ -1,0 +1,2 @@
+- Workbench rows name a tmux session's main pane (`tmuxTarget`, `tmuxWindow`, `tmuxPane`), and free-text search can cover extra text such as pane titles and folders.
+- Add `isTmuxShellCommand` and `meaningfulTmuxPaneTitle`, shared by the gateway and its clients.

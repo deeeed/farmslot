@@ -1,0 +1,1 @@
+- Tapping a tmux session in Sessions opens its terminal directly, and its row shows how many panes it has.

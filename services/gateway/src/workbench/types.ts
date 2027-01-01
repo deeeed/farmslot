@@ -50,6 +50,8 @@ export interface WorkbenchProjectedItem {
   record: WorkbenchRecord;
   /** Every linked pane; a row carries only the count. Empty when redacted. */
   tmuxLinks: readonly SessionTmuxLink[];
+  /** A tmux session with nothing but idle shell prompts; `All` shows it only to a search. */
+  idleShell?: boolean;
   /** Raw owner principal id for scoping/redaction checks. */
   ownerPrincipalId?: string;
   /** Unbounded search/detail metadata kept in memory for query matching (never serialized on list rows). */

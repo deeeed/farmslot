@@ -21,11 +21,11 @@ import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-hea
 import { useViewChoice, useViewToggle, useViewUpdate } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { heldDataUsable } from '../../lib/resource-read-status';
+import { sessionOpenTarget } from '../../lib/session-open-target';
 import type { WorkerPaneFilter } from '../../lib/sessions-screen';
 import { tmuxWorkerRouteParams, tmuxWorkerRouteParamsFromRef } from '../../lib/tmux-workers';
 import {
   type SessionListItem,
-  sessionOpenTarget,
   sessionsScope,
   type SessionsView,
 } from '../../lib/workbench-sessions';

@@ -12,6 +12,7 @@ import type {
 import {
   copilotDisplayName,
   hasUnsettledRunExecution,
+  meaningfulTmuxPaneTitle,
   nativeSessionSearchState,
   refreshTmuxWorkerWatchItem,
   tmuxWorkerWatchId,
@@ -433,33 +434,8 @@ export function watchEntryTitle(entry: TmuxWorkerWatchEntry): string {
   return tmuxRefTitle(entry.worker?.ref ?? entry.ref);
 }
 
-export function meaningfulPaneTitle(
-  title: string | undefined,
-  context: { cwd?: string; nodeId: string; session: string },
-): string | null {
-  const trimmed = title?.trim();
-  if (!trimmed) return null;
-  const cwdParts = context.cwd?.split('/').filter(Boolean) ?? [];
-  const cwdBase = cwdParts[cwdParts.length - 1];
-  const lowSignal = new Set([
-    context.nodeId,
-    context.session,
-    cwdBase,
-    'ad-hoc',
-    'ad hoc',
-    'ad-hoc codex',
-    'ad hoc codex',
-    'bash',
-    'zsh',
-    'sh',
-    'fish',
-    'tmux',
-  ]);
-  return lowSignal.has(trimmed.toLowerCase()) || lowSignal.has(trimmed) ? null : trimmed;
-}
-
 export function workerDescription(worker: TmuxWorkerSummary): string {
-  const title = meaningfulPaneTitle(worker.title, {
+  const title = meaningfulTmuxPaneTitle(worker.title, {
     cwd: worker.cwd,
     nodeId: worker.ref.nodeId,
     session: worker.ref.session,
@@ -479,7 +455,7 @@ export function workerDescription(worker: TmuxWorkerSummary): string {
 
 export function watchEntryDescription(entry: TmuxWorkerWatchEntry): string {
   if (entry.worker) return workerDescription(entry.worker);
-  const title = meaningfulPaneTitle(entry.item.title, {
+  const title = meaningfulTmuxPaneTitle(entry.item.title, {
     cwd: entry.item.cwd,
     nodeId: entry.ref.nodeId,
     session: entry.ref.session,

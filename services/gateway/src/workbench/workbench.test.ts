@@ -937,12 +937,10 @@ test('workbench projection covers all 5 archetypes, Run.origin-only nesting, cur
     assert.equal(listAll.stale, false);
     if (listAll.stale) return;
 
-    // Terminal is excluded from default `all` facet (visible only under `tmux` / `kind=terminal`)
-    assert.equal(
-      listAll.rows.some((r) => r.archetype === 'terminal'),
-      false,
-    );
+    // A working tmux session is listed under `all`, and every count is the rows its facet returns.
+    assert.ok(listAll.rows.some((r) => r.key === 'terminal:macpro/debug-shell'));
     assert.equal(listAll.counts.tmux, 1);
+    assert.equal(listAll.counts.all, listAll.rows.length);
 
     // Foreign non-lease session (Bob Secret Chat) excluded before pagination & counts
     assert.equal(

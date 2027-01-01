@@ -30,6 +30,8 @@ export interface WorkbenchSearchMetadata {
   stateBucket: 'active' | 'closed';
   claimIds: string[];
   leaseRoles: WorkbenchLeaseSummary['role'][];
+  /** More text for free-text words only, such as the titles and folders of a session's panes. */
+  extraText?: string[];
 }
 
 function searchedPr(pr: { host: string; repo: string; number: number }) {
@@ -162,6 +164,7 @@ function matchesTextTokens(
     ...searchMeta.runIds,
     ...searchMeta.claimIds,
     ...searchMeta.prs.map((pr) => `${pr.repo}#${pr.number}`),
+    ...(searchMeta.extraText ?? []),
   ]
     .filter(Boolean)
     .join(' ')

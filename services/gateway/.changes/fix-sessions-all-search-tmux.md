@@ -1,0 +1,3 @@
+- A tmux session with several panes is one Sessions row built from all of them; it no longer reads as closed because its first pane is out of focus.
+- **All** lists working tmux sessions while browsing and every matching tmux session while searching, and its count matches the rows it returns.
+- Searching Sessions finds tmux sessions by pane title, command, folder, window name, slot and branch.

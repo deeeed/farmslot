@@ -1,4 +1,4 @@
-// ADR-080 Part A: Native-chat, Lead, Co-Pilot, and tmux terminal projection helpers.
+// ADR-080 Part A: Native-chat, Lead, and Co-Pilot projection helpers.
 import {
   chatSearchMetadata,
   foreignSearchMetadata,
@@ -6,7 +6,6 @@ import {
   type NativeSessionTaskProgress,
   normalizeNativeSessionObservableWork,
   type SessionTmuxLink,
-  type TmuxWorkerSummary,
   visibleSessionTmuxLinks,
   WORKBENCH_ROW_PR_PREVIEW_MAX,
   type WorkbenchAttention,
@@ -26,11 +25,7 @@ import {
 import { hiddenSessionPrs } from '../native-control/session-prs.js';
 
 import { withPrBranches } from './pr-branches.js';
-import {
-  clampWorkbenchText,
-  EMPTY_WORKBENCH_LINKS,
-  redactForeignWorkbenchRecord,
-} from './projection-runs.js';
+import { clampWorkbenchText, redactForeignWorkbenchRecord } from './projection-runs.js';
 import {
   isForeignPrincipal,
   type WorkbenchPrincipalScope,
@@ -309,67 +304,5 @@ export function buildNativeItem(
           execState === 'closed',
           extraPrs,
         ),
-  };
-}
-
-export function buildTerminalItem(
-  worker: TmuxWorkerSummary,
-  revision: string,
-): WorkbenchProjectedItem {
-  const { nodeId, session } = worker.ref;
-  const key: WorkbenchRowKey = `terminal:${nodeId}/${session}`;
-  const state: WorkbenchExecutionState =
-    worker.status.state === 'active'
-      ? 'active'
-      : worker.status.state === 'idle' || worker.status.state === 'waiting'
-        ? 'idle'
-        : 'unknown';
-  const updatedAt = new Date(
-    worker.lastChangedAt ?? worker.status.observedAt ?? Date.now(),
-  ).toISOString();
-  const title = clampWorkbenchText(worker.title || session);
-  const record: WorkbenchRecord = {
-    key,
-    ref: { entity: 'terminal', executionNodeId: nodeId, tmuxSession: session },
-    archetype: 'terminal',
-    title,
-    roles: {},
-    current: {
-      transport: 'tmux',
-      executionNodeId: nodeId,
-      tmuxSession: session,
-      state,
-    },
-    executionCount: 1,
-    links: { ...EMPTY_WORKBENCH_LINKS, prs: [] },
-    tmuxLinkCount: 0,
-    ...(worker.linkedSlotId || worker.branch
-      ? {
-          workspace: {
-            ...(worker.linkedSlotId ? { slotId: worker.linkedSlotId } : {}),
-            ...(worker.branch ? { branch: clampWorkbenchText(worker.branch, 96) } : {}),
-          },
-        }
-      : {}),
-    attention: { descendantCount: 0 },
-    leases: [],
-    leasesOverflow: false,
-    layers: { passive: { failingChecks: 0 } },
-    updatedAt,
-    revision,
-  };
-  return {
-    tmuxLinks: [],
-    record,
-    searchMeta: {
-      branch: worker.branch,
-      prs: [],
-      tickets: [],
-      runIds: [],
-      dropIds: [],
-      stateBucket: worker.active === false ? 'closed' : 'active',
-      claimIds: [],
-      leaseRoles: [],
-    },
   };
 }

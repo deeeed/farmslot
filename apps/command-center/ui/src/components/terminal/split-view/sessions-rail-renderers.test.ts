@@ -954,6 +954,13 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
   assert.match(hidden, /2 idle\s+shells hidden · Show/);
   assert.match(hidden, /Sessions · 8\/10/, 'the count reports rows shown, not rows matched');
 
+  host._workerSearch = 'idle-shell';
+  const searched = renderText(renderSessionsRail(host));
+  assert.deepEqual(rows(searched), ['idle-shell'], 'a search finds a hidden idle shell');
+  assert.match(searched, /Sessions · 1\/10/);
+  assert.equal(host._showIdleShells, false, 'searching leaves the saved choice alone');
+  host._workerSearch = '';
+
   clickByTestId(renderSessionsRail(host), 'sessions-show-idle-shells')();
   assert.equal(host._showIdleShells, true);
   const shown = renderText(renderSessionsRail(host));

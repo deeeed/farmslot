@@ -470,7 +470,8 @@ export function renderSessionsRail(host: TerminalSplitViewHost) {
     tmuxSessions: view.showTmux ? view.tmuxSessions : [],
     runs: host._runs,
     openWorkers: host._selectedWorkers,
-    showIdleShells: host._showIdleShells,
+    // A search looks through idle shells too, so a match is never hidden.
+    showIdleShells: host._showIdleShells || host._workerSearch.trim().length > 0,
   });
   return html`<aside
       id="sessions-rail"

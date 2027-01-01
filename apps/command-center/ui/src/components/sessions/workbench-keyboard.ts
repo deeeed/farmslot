@@ -79,10 +79,12 @@ function openSessionInput(
       ),
     );
   } else {
-    const worker = tmuxWorkers().find(
+    const panes = tmuxWorkers().filter(
       (candidate) =>
         candidate.ref.nodeId === ref.executionNodeId && candidate.ref.session === ref.tmuxSession,
     );
+    const worker =
+      panes.find((candidate) => candidate.ref.target === record.current?.tmuxTarget) ?? panes[0];
     if (!worker) throw new Error(`tmux session ${ref.tmuxSession} is no longer running.`);
     const query = new URLSearchParams({ worker: encodeWorkerTerminalRef(worker.ref) });
     navigateHash(`#sessions?${query}`);

@@ -45,6 +45,10 @@ export interface WorkbenchExecutionRef {
   sessionId?: string;
   generation?: string;
   tmuxSession?: string;
+  /** The session's main pane, so a client can open its terminal. Absent from older gateways. */
+  tmuxTarget?: string;
+  tmuxWindow?: string;
+  tmuxPane?: string;
   state: WorkbenchExecutionState;
 }
 
@@ -175,6 +179,7 @@ export interface WorkbenchRecord {
     copilot?: true;
   };
   current?: WorkbenchExecutionRef;
+  /** Live executions; for a terminal row, the panes of its tmux session. */
   executionCount: number;
   /** ADR-079 hierarchy or verified `Run.origin` only (never bare `workLinks.runIds`). */
   parentKey?: WorkbenchRowKey;

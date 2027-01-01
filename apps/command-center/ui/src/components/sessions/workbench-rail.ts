@@ -150,6 +150,9 @@ function renderRow(
       ${!record.foreignRedacted && record.workspace?.branch
         ? html`<span>${record.workspace.branch}</span>`
         : nothing}
+      ${record.ref.entity === 'terminal' && record.executionCount > 1
+        ? html`<span data-testid="workbench-row-panes">${record.executionCount} panes</span>`
+        : nothing}
       ${!record.foreignRedacted && childCount > 0
         ? html`<span data-testid="workbench-row-rollup"
             >${childCount}

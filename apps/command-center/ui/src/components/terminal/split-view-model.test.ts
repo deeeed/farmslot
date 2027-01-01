@@ -30,7 +30,6 @@ import {
   isSessionTransportFilter,
   isWorkerPaneFilter,
   layoutCapacity,
-  meaningfulPaneTitle,
   NATIVE_PANES_FIELD,
   nativeSessionHref,
   type NativeSessionPaneRef,
@@ -202,14 +201,6 @@ test('split view model parses persisted worker refs and watch items defensively'
 
 test('split view model labels panes without repeating low-signal titles', () => {
   assert.equal(tmuxRefTitle(ref), 'work · 2:1');
-  assert.equal(
-    meaningfulPaneTitle('repo', { cwd: '/Users/me/repo', nodeId: 'node-a', session: 'work' }),
-    null,
-  );
-  assert.equal(
-    meaningfulPaneTitle('API server', { cwd: '/repo', nodeId: 'node-a', session: 'work' }),
-    'API server',
-  );
 
   const worker = {
     ref,

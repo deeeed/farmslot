@@ -11,8 +11,9 @@ import type { SessionLinksRecord } from '../native-control/session-links-store.j
 import { autoTmuxLinksByChat } from '../native-control/session-tmux-links.js';
 
 import { prBranchIndex } from './pr-branches.js';
-import { buildNativeItem, buildTerminalItem } from './projection-native.js';
+import { buildNativeItem } from './projection-native.js';
 import { buildRunItem, indexLeasesByRun, quarantineAttentionByRun } from './projection-runs.js';
+import { buildTerminalItem, groupTerminalPanes } from './projection-terminal.js';
 import type {
   WorkbenchProjectedItem,
   WorkbenchProjectionInputs,
@@ -175,13 +176,10 @@ export function buildWorkbenchProjection(
     byKey.set(item.record.key, item);
   }
 
-  for (const worker of inputs.tmux.workers) {
-    if (worker.linkedRunId) continue;
-    const item = buildTerminalItem(worker, inputs.revision);
-    if (!byKey.has(item.record.key)) {
-      items.push(item);
-      byKey.set(item.record.key, item);
-    }
+  for (const panes of groupTerminalPanes(inputs.tmux.workers)) {
+    const item = buildTerminalItem(panes, inputs.revision);
+    items.push(item);
+    byKey.set(item.record.key, item);
   }
 
   computeAncestorRollups(byKey);
