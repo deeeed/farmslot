@@ -22,7 +22,12 @@ async function recordPath(root = farmslotRoot()): Promise<string> {
   return resolve(root, stdout.trim());
 }
 
-async function writeOperation(path: string, operation: CheckoutUpdateOperation): Promise<void> {
+/** `restore` is the worker's own note: how to undo an update whose build never finished. */
+interface StoredOperation extends CheckoutUpdateOperation {
+  restore?: { branch: string; previous: string; target: string };
+}
+
+async function writeOperation(path: string, operation: StoredOperation): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(operation), { mode: 0o600 });
   await rename(`${path}.tmp`, path);
 }
@@ -148,6 +153,18 @@ export async function watchCheckoutUpdateChanges(
   };
 }
 
+async function restoreUnbuilt(
+  root: string,
+  { branch, previous, target }: NonNullable<StoredOperation['restore']>,
+): Promise<void> {
+  const git = async (...args: string[]) =>
+    (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
+  const current = await git('rev-parse', '--abbrev-ref', 'HEAD');
+  // Anyone who switched or moved the branch since owns the checkout now.
+  if (current !== branch || (await git('rev-parse', 'HEAD')) !== target) return;
+  await git('reset', '--keep', previous);
+}
+
 export async function readCheckoutUpdate(
   root = farmslotRoot(),
 ): Promise<CheckoutUpdateOperation | undefined> {
@@ -158,9 +175,9 @@ export async function readCheckoutUpdate(
     // Packaged deployments outside Git cannot have a checkout update operation.
     return undefined;
   }
-  let operation: CheckoutUpdateOperation;
+  let operation: StoredOperation;
   try {
-    operation = JSON.parse(await readFile(path, 'utf8')) as CheckoutUpdateOperation;
+    operation = JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -178,11 +195,15 @@ export async function readCheckoutUpdate(
       }
     }
     if (!alive) {
+      const { restore, ...stopped } = operation;
       operation = {
-        ...operation,
+        ...stopped,
         phase: 'error',
         message: 'The update worker stopped. Refresh the checkout status before retrying.',
       };
+      // The checkout may already be on a commit that was never built. Left there it would look up
+      // to date, with nothing to retry.
+      if (restore) await restoreUnbuilt(root, restore);
       await writeOperation(path, operation);
       await rm(`${path}.lock`, { recursive: true, force: true });
     }
@@ -202,30 +223,35 @@ export async function readCheckoutUpdate(
 }
 
 /**
- * Whether systemd starts this compiled gateway again after the update worker ends it, so an update
- * can build and restart it. `on-failure` counts: the gateway answers SIGTERM with exit code 143.
+ * The systemd unit that starts this compiled gateway again after the update worker ends it, as
+ * worker arguments, or none. The gateway answers SIGTERM with exit code 143, which `on-failure`
+ * restarts unless the unit redefines that code.
  */
-async function systemdRestartsGateway(): Promise<boolean> {
-  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return false;
-  if (!import.meta.url.includes('/services/gateway/dist/')) return false;
+async function restartingUnit(): Promise<string[]> {
+  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return [];
+  if (!import.meta.url.includes('/services/gateway/dist/')) return [];
   const cgroup = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('\n').at(-1) ?? '';
   const unit = basename(cgroup);
-  if (!unit.endsWith('.service')) return false;
+  if (!unit.endsWith('.service')) return [];
+  const scope = cgroup.includes('/user.slice/') ? ['--user'] : [];
+  const names = ['Restart', 'MainPID', 'SuccessExitStatus', 'RestartPreventExitStatus'];
   const { stdout } = await exec(
     'systemctl',
-    [
-      ...(cgroup.includes('/user.slice/') ? ['--user'] : []),
-      'show',
-      '--property=Restart,MainPID',
-      unit,
-    ],
+    [...scope, 'show', `--property=${names.join(',')}`, unit],
     { timeout: 8000 },
   );
-  const properties = stdout.trim().split('\n');
-  return (
-    properties.includes(`MainPID=${process.pid}`) &&
-    properties.some((property) => /^Restart=(always|on-failure)$/.test(property))
+  const property = new Map(
+    stdout
+      .trim()
+      .split('\n')
+      .map((line) => line.split(/=(.*)/s, 2) as [string, string]),
   );
+  const restarts =
+    property.get('MainPID') === String(process.pid) &&
+    !property.get('RestartPreventExitStatus') &&
+    (property.get('Restart') === 'always' ||
+      (property.get('Restart') === 'on-failure' && !property.get('SuccessExitStatus')));
+  return restarts ? [unit, ...scope] : [];
 }
 
 export async function gatewayUpdate(params: GatewayUpdateParams): Promise<CheckoutUpdateOperation> {
@@ -257,14 +283,14 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
   };
   try {
     await writeOperation(path, operation);
-    const restarts = await systemdRestartsGateway();
+    const unit = await restartingUnit();
     const child = spawn(
       process.execPath,
       [
         fileURLToPath(new URL('../../../../scripts/update-checkout.mjs', import.meta.url)),
         farmslotRoot(),
         path,
-        ...(restarts ? [String(process.pid)] : []),
+        ...unit,
       ],
       {
         detached: true,

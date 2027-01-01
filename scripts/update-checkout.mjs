@@ -34,7 +34,8 @@ async function step(root, command, args) {
       cwd: root,
       timeout: STEP_TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, CI: '1' },
+      // Node sizes its heap to the host; on a small one that is too little for the gateway's tsc.
+      env: { ...process.env, CI: '1', NODE_OPTIONS: '--max-old-space-size=2048' },
     });
   } catch (error) {
     const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim();
@@ -54,6 +55,31 @@ async function buildCheckout(root, { install, progress }) {
   await step(root, process.execPath, ['scripts/build-dist-atomic.mjs', root, ...SERVICES]);
   await progress('Building Command Center…');
   await step(root, process.execPath, ['scripts/build-ui-atomic.mjs', root]);
+}
+
+/** Ends the unit's current gateway, which may be newer than the one that started this worker. */
+async function restartUnit(scope, unit) {
+  const { stdout } = await exec(
+    'systemctl',
+    [...scope, 'show', '--property=MainPID', '--value', unit],
+    { timeout: 8000 },
+  );
+  const pid = Number(stdout);
+  // 0: systemd is between two processes, and the next one loads the new build.
+  if (pid > 0) process.kill(pid, 'SIGTERM');
+}
+
+/**
+ * Puts the checkout back on `previous` after an update that moved it to `target` but did not
+ * finish building. Refuses when anyone else has switched or moved the branch since.
+ */
+export async function restoreCheckout(root, { branch, previous, target }) {
+  const git = async (...args) =>
+    (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
+  const current = await git('symbolic-ref', '--quiet', '--short', 'HEAD').catch(() => 'detached');
+  if (current !== branch || (await git('rev-parse', 'HEAD')) !== target)
+    throw new Error('The checkout changed during the update, so it was left as it is.');
+  await git('reset', '--keep', previous);
 }
 
 /**
@@ -158,6 +184,9 @@ export async function updateCheckout(root, recordPath, deploy = null) {
     });
     await checkLocal();
     const previous = await git('rev-parse', 'HEAD');
+    // If this worker dies from here on, the gateway uses `restore` to put the checkout back.
+    const restore = { branch, previous, target };
+    if (deploy) await save({ restore });
     await git('merge', '--ff-only', '--no-overwrite-ignore', target);
     if ((await git('rev-parse', 'HEAD')) !== target)
       throw new Error('The checkout did not reach the expected commit. Check it in a terminal.');
@@ -169,7 +198,7 @@ export async function updateCheckout(root, recordPath, deploy = null) {
         // The running gateway still has its old code. Go back to the commit it was built from, so
         // the checkout matches it, the error stays visible and the update can be tried again.
         await progress('The build failed. Restoring the previous commit…');
-        await git('reset', '--keep', previous);
+        await restoreCheckout(root, restore);
         const restored = await deploy.build(root, { install: dependenciesChanged, progress }).then(
           () => 'The previous version is restored and still running.',
           (failure) => `Rebuilding the previous version also failed: ${failure.message}`,
@@ -179,31 +208,40 @@ export async function updateCheckout(root, recordPath, deploy = null) {
           { cause: error },
         );
       }
+      if ((await git('rev-parse', 'HEAD')) !== target)
+        throw new Error('The checkout changed during the update. The gateway was not restarted.');
     }
     await save({
       phase: 'complete',
       message: deploy
-        ? `Updated to ${target.slice(0, 8)}. The gateway is restarting on it.`
+        ? `Gateway and Command Center updated to ${target.slice(0, 8)}.`
         : `Checkout updated to ${target.slice(0, 8)}.`,
       targetSha: target,
+      restore: undefined,
     });
-    // Last: a supervisor may end this worker together with the gateway.
-    if (deploy) deployed = true;
+    deployed = Boolean(deploy);
   } catch (error) {
     await save({ phase: 'error', message: error instanceof Error ? error.message : String(error) });
   } finally {
     await rm(`${recordPath}.lock`, { recursive: true, force: true });
   }
-  if (deployed) deploy.restart();
+  if (!deployed) return;
+  // Last: a supervisor may end this worker together with the gateway.
+  try {
+    await deploy.restart();
+  } catch (error) {
+    await save({
+      gatewayRestartRequired: true,
+      message: `${operation.message} Could not restart the gateway: ${error.message}`,
+    });
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [, , root, recordPath, gatewayPid] = process.argv;
+  const [, , root, recordPath, unit, ...scope] = process.argv;
   await updateCheckout(
     root,
     recordPath,
-    gatewayPid
-      ? { build: buildCheckout, restart: () => process.kill(Number(gatewayPid), 'SIGTERM') }
-      : null,
+    unit ? { build: buildCheckout, restart: () => restartUnit(scope, unit) } : null,
   );
 }

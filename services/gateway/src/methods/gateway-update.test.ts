@@ -36,7 +36,7 @@ function checkout(t: test.TestContext) {
   const oldSha = git(root, 'rev-parse', 'HEAD');
   git(root, 'commit', '-q', '--allow-empty', '-m', 'chore: after');
   const headSha = git(root, 'rev-parse', 'HEAD');
-  const write = (operation: Partial<CheckoutUpdateOperation>) =>
+  const write = (operation: Partial<CheckoutUpdateOperation> & { restore?: object }) =>
     writeFileSync(
       path.join(root, '.git/farmslot-checkout-update.json'),
       JSON.stringify({
@@ -118,6 +118,27 @@ test('a finished record is kept when HEAD cannot be read', async (t) => {
   );
 
   assert.equal((await readCheckoutUpdate(root))?.phase, 'error');
+});
+
+test('a worker that died while building leaves the update available for a retry', async (t) => {
+  const c = checkout(t);
+  const running = {
+    phase: 'running' as const,
+    localSha: c.oldSha.slice(0, 8),
+    pid: deadPid(),
+    updatedAt: stale(),
+    restore: { branch: 'main', previous: c.oldSha, target: c.headSha },
+  };
+  c.write(running);
+  const operation = await readCheckoutUpdate(c.root);
+  assert.equal(operation?.phase, 'error');
+  assert.equal(git(c.root, 'rev-parse', 'HEAD'), c.oldSha);
+
+  // A branch someone else switched to keeps its commits.
+  git(c.root, 'checkout', '-q', '-b', 'feature', c.headSha);
+  c.write(running);
+  await readCheckoutUpdate(c.root);
+  assert.equal(git(c.root, 'rev-parse', 'HEAD'), c.headSha);
 });
 
 test('owning atomic operation and Git ref writes notify without viewer polling', async (t) => {

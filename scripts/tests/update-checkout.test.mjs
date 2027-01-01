@@ -147,6 +147,32 @@ test('a failed build restores the previous commit and never restarts', async (t)
   assert.equal(await readFile(join(f.root, 'README.md'), 'utf8'), 'before\n');
 });
 
+test('a failed build leaves a checkout that someone else switched meanwhile', async (t) => {
+  const f = await fixture(t);
+  const target = await f.publish();
+  const result = await f.run(target, {
+    build: async (root) => {
+      f.git(root, 'checkout', '-b', 'feature');
+      throw new Error('compiler said no');
+    },
+    restart: () => assert.fail('restarted after a failed build'),
+  });
+  assert.equal(result.phase, 'error');
+  assert.match(result.message, /left as it is/);
+  assert.equal(f.git(f.root, 'rev-parse', 'HEAD'), target);
+});
+
+test('a restart that fails is reported on the finished update', async (t) => {
+  const f = await fixture(t);
+  const result = await f.run(await f.publish(), {
+    build: async () => {},
+    restart: () => Promise.reject(new Error('no bus')),
+  });
+  assert.equal(result.phase, 'complete');
+  assert.equal(result.gatewayRestartRequired, true);
+  assert.match(result.message, /Could not restart the gateway: no bus/);
+});
+
 test('a gateway-only install stays focused and a full one stays full', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'checkout-install-'));
   t.after(() => rm(root, { recursive: true, force: true }));
