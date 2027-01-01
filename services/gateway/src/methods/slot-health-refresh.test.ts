@@ -241,3 +241,12 @@ test('refreshMachineHealth clears stale ssh FAIL rows for only the reconnected m
     ],
   );
 });
+
+test('refreshMachineHealth refuses to overwrite an unreadable status file with empty inventory', async () => {
+  await writeFile(statusPath, '{truncated');
+  await assert.rejects(
+    () => probing(() => refreshMachineHealth(os.hostname())),
+    /saved rows of .* are gone/,
+  );
+  assert.equal(await readFile(statusPath, 'utf8'), '{truncated');
+});

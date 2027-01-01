@@ -85,7 +85,6 @@ import { publishWorkerResources } from '../resources/worker-changes.js';
 
 import {
   applyLiveConnectivityOverlay,
-  computeResourceRollup,
   staleOfflineSlotIds,
   watchNodeConnectivityOverlay,
 } from './live-connectivity.js';
@@ -101,6 +100,7 @@ import {
 import { manualReservationTransformField } from './manual-reservation.js';
 import { enrichSlotHostLoad, getAllMachineHealth } from './node-health.js';
 import { normalizeProjectWebhooks } from './project-webhooks.js';
+import { computeResourceRollup } from './resource-rollup.js';
 import {
   bindSlotCheckouts,
   localSlotRepos,

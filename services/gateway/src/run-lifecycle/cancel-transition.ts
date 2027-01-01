@@ -418,8 +418,11 @@ export async function finishCancelledSlot(
   if (releaseBlocker) return { skipped: releaseBlocker };
   if (!kept) return { skipped: 'Slot ownership changed during cancellation' };
   const blindCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
-  // A reclaimed artifact-only run cannot replay any more: its own commits are parked.
-  if (!keepSlot && (blindCandidate || parksBranchCommits(run))) {
+  const preparedCheckout = run.steps.some((step) => step.name === 'prepare');
+  // ADR-054: workspaceProtectedReason refuses recovery while a cancelled run owns current_run_id,
+  // so ownership is released first and returnCheckoutAfterRelease immediately verifies clean base
+  // or reclaims the held/occupied cleanup hold on failure.
+  if (!keepSlot && (blindCandidate || parksBranchCommits(run) || preparedCheckout)) {
     const { returnCheckoutAfterRelease } = await import('./checkout-after-release.js');
     const held = await returnCheckoutAfterRelease(
       run,

@@ -20,6 +20,7 @@ const core = await import('../core/index.js');
 mock.module('../core/index.js', {
   namedExports: {
     ...core,
+    readSlotRow: async (slotId: string) => (slotId === SLOT_ID ? slotRow : null),
     updateSlotStatusIf: async (
       slotId: string,
       predicate: (row: Record<string, unknown>) => boolean,
@@ -53,7 +54,8 @@ mock.module('./slot-teardown.js', {
   },
 });
 
-const { returnCheckoutAfterRelease } = await import('./checkout-after-release.js');
+const { holdFailedCheckoutReturn, returnCheckoutAfterRelease } =
+  await import('./checkout-after-release.js');
 
 beforeEach(() => {
   slotRow = {
@@ -145,4 +147,28 @@ test('returnCheckoutAfterRelease does not clobber a slot already claimed by a ne
   assert.equal(held, null);
   assert.equal(slotRow.lifecycle, 'busy');
   assert.equal(slotRow.current_run_id, 'next-run');
+});
+
+test('holdFailedCheckoutReturn refuses absent epoch and reports hold when recovery already owns it', async () => {
+  const run = makeRun({ id: RUN_ID, slotId: SLOT_ID, status: 'done' });
+  assert.equal(await holdFailedCheckoutReturn(SLOT_ID, run, null, 'Node is offline'), null);
+  assert.equal(slotRow.lifecycle, 'ready', 'missing epoch must not clobber slot');
+
+  slotRow = {
+    ...slotRow,
+    lifecycle: 'held',
+    phase: 'occupied',
+    workspace_recovery: { id: 'rec-1', phase: 'reset', completed: ['inspect'] },
+  };
+  const held = await returnCheckoutAfterRelease(
+    run,
+    { slot_epoch: 5, current_run_id: RUN_ID, cleanup_run_id: null },
+    () => {},
+    false,
+  );
+  assert.equal(
+    held,
+    'Finished run checkout return failed: Node is offline',
+    'recovery hold must still report non-null hold reason instead of success',
+  );
 });

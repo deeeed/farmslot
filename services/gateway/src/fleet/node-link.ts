@@ -744,6 +744,7 @@ export async function invokeNodeLink(
 export async function inspectNodeLinkPrograms(
   machine: string,
   programs: string[],
+  timeoutMs?: number,
 ): Promise<{ paths: Record<string, string | null> }> {
   const node = getNode(machine);
   if (!node) throw nodeLinkOffline(machine, false, { admitted: false });
@@ -753,7 +754,7 @@ export async function inspectNodeLinkPrograms(
       'Node identity is unavailable for inventory.',
     );
   const principal = currentSessionOriginator();
-  const id = createNodeLinkCommandId();
+  const id = createNodeLinkCommandId(timeoutMs);
   const receipt = await invokeNodeLink(
     { operation: 'system.which', input: { programs } },
     {
@@ -770,6 +771,7 @@ export async function inspectNodeLinkPrograms(
         approval: 'framework',
       },
       mode: 'ephemeral',
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       assertCurrent: () => {
         if (getNode(machine) !== node)
           throw new NodeLinkFailure('STALE_SOCKET', 'Inventory target changed.');

@@ -1,7 +1,7 @@
 // Returning a checkout to idle once its finished run gave the slot up.
 import type { Run } from '@farmslot/protocol';
 
-import { updateSlotStatusIf } from '../core/index.js';
+import { readSlotRow, updateSlotStatusIf } from '../core/index.js';
 import type { EventEmitter } from '../methods/slot/shared.js';
 
 import { reuseSafeIdleSlot } from './safe-idle-slot.js';
@@ -10,7 +10,9 @@ import { clearCheckoutRetainedNote, recordSlotTeardownSkipped } from './slot-tea
 /**
  * Fail closed when a checkout return fails after ownership was dropped: put the slot into a
  * retryable occupied hold instead of leaving an unverified/dirty checkout marked `ready`.
- * A recovery that started keeps its own hold, and a new claim/epoch keeps the slot.
+ * Requires a known numeric epoch so a missing snapshot can never clobber a newer claim.
+ * If recovery or this run's cleanup already kept a hold on the slot, returns the hold reason
+ * so callers do not report the slot as released.
  */
 export async function holdFailedCheckoutReturn(
   slotId: string,
@@ -21,18 +23,34 @@ export async function holdFailedCheckoutReturn(
   const prefix = run.status === 'cancelled' ? 'Cancelled run' : 'Finished run';
   const reason = `${prefix} checkout return failed: ${detail}`;
   const expectedEpoch = before?.slot_epoch;
+  if (typeof expectedEpoch !== 'number') {
+    const row = await readSlotRow(slotId);
+    if (row?.workspace_recovery || (row?.lifecycle === 'held' && row.cleanup_run_id === run.id))
+      return reason;
+    return null;
+  }
   const held = await updateSlotStatusIf(
     slotId,
     (row) =>
       row.lifecycle === 'ready' &&
-      (expectedEpoch === undefined || row.slot_epoch === expectedEpoch) &&
+      row.slot_epoch === expectedEpoch &&
       !row.current_run_id &&
       !row.cleanup_run_id &&
       !row.handoff_run_id &&
       !row.workspace_recovery,
     { lifecycle: 'held', phase: 'occupied', cleanup_run_id: run.id, held_reason: reason },
   );
-  return held ? reason : null;
+  if (held) return reason;
+  const current = await readSlotRow(slotId);
+  if (
+    current &&
+    current.slot_epoch === expectedEpoch &&
+    (current.workspace_recovery ||
+      (current.lifecycle === 'held' && current.cleanup_run_id === run.id))
+  ) {
+    return reason;
+  }
+  return null;
 }
 
 /**

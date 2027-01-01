@@ -11,6 +11,7 @@ import {
   checkSSHPerMachine,
   fleetHealthRefresh,
   loadAllPools,
+  withFollowUpRefresh,
 } from './fleet.js';
 import { newestSlotChecks } from './fleet-slot-check.js';
 
@@ -48,20 +49,20 @@ export async function refreshSlotHealth(slotId: string): Promise<string | undefi
   return results[0]?.cdp;
 }
 
-const machineRefreshes = new Map<string, Promise<boolean>>();
+const machineRefreshes = new Map<string, ReturnType<typeof withFollowUpRefresh<boolean>>>();
 
 /**
  * Re-probe one machine's pool slots and update only its saved rows. Used on node reconnect
- * when persisted rows still carry stale `ssh: 'FAIL'` from an offline refresh.
+ * when persisted rows still carry stale `ssh: 'FAIL'` from an offline refresh. A call arriving
+ * while an earlier refresh is probing an older connection queues one follow-up refresh.
  */
 export function refreshMachineHealth(machine: string): Promise<boolean> {
-  const existing = machineRefreshes.get(machine);
-  if (existing) return existing;
-  const run = refreshMachineHealthOnce(machine).finally(() => {
-    if (machineRefreshes.get(machine) === run) machineRefreshes.delete(machine);
-  });
-  machineRefreshes.set(machine, run);
-  return run;
+  let runner = machineRefreshes.get(machine);
+  if (!runner) {
+    runner = withFollowUpRefresh(() => refreshMachineHealthOnce(machine));
+    machineRefreshes.set(machine, runner);
+  }
+  return runner.refresh();
 }
 
 async function refreshMachineHealthOnce(machine: string): Promise<boolean> {
@@ -78,7 +79,8 @@ async function refreshMachineHealthOnce(machine: string): Promise<boolean> {
   await rewriteStatusFile((current) => {
     const rows = current?.slots ?? [];
     const matching = rows.filter((row) => slotIds.has(String(row.slot)));
-    if (matching.length === 0) return current ?? { checked_at: '', slots: [] };
+    // Refused, not written: replacing an unreadable or empty status file would lose every slot.
+    if (!current || matching.length === 0) throw new Error(`the saved rows of ${machine} are gone`);
     const refreshed = buildFleetRefreshSnapshot(
       matching,
       newestSlotChecks(results).filter((result) =>

@@ -76,6 +76,8 @@ await writeFile(
   }),
 );
 
+const { connectedMachineAt, noteHostProbeResult, watchNodeConnectivityOverlay } =
+  await import('./live-connectivity.js');
 const { registerNode, unregisterByWs } = await import('./machine-registry.js');
 const { getCachedFleet, hasStaleOfflineSlots, loadFleetStatus } = await import('./state.js');
 const { checkSSHPerMachine } = await import('../methods/fleet.js');
@@ -107,8 +109,14 @@ test('connected node-link machine clears stale FAIL ssh health on fleet reads an
   assert.equal(slotRecoveryEligibility(offlineSlot).detail, 'Node is offline');
 
   const { ws, close } = await openLoopbackSocket();
+  const invalidated: Array<readonly string[]> = [];
+  const stopWatch = watchNodeConnectivityOverlay(
+    () => before.slots,
+    (ids) => invalidated.push(ids),
+  );
   registerNode('biggy', 4242, ws);
   t.after(async () => {
+    stopWatch();
     unregisterByWs(ws);
     await close();
   });
@@ -121,6 +129,7 @@ test('connected node-link machine clears stale FAIL ssh health on fleet reads an
     'OK',
     'live connected node must not stick on stale ssh FAIL',
   );
+  assert.deepEqual(invalidated, [['biggy-mme-1']], 'connect invalidates cached entities');
   const eligibility = slotRecoveryEligibility({
     ...connectedSlot,
     workspace: {
@@ -147,9 +156,24 @@ test('connected node-link machine clears stale FAIL ssh health on fleet reads an
   });
   assert.equal(eligibility.allowed, true, eligibility.detail);
 
+  // A fresh probe failure on this same wedged socket must NOT be masked back to OK.
+  const connAt = connectedMachineAt('biggy');
+  assert.ok(connAt);
+  noteHostProbeResult('biggy', 'fail', connAt);
+  assert.equal(
+    getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1')?.health.ssh,
+    'FAIL',
+    'fresh probe failure on wedged open socket is not masked',
+  );
+
+  // A fresh probe success clears the wedged failure for this connection.
+  noteHostProbeResult('biggy', 'ok', connAt);
+  assert.equal(getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1')?.health.ssh, 'OK');
+
   unregisterByWs(ws);
   const afterDisconnect = getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1');
   assert.equal(afterDisconnect?.health.ssh, 'FAIL', 'disconnect restores underlying FAIL');
+  assert.equal(invalidated.length, 4, 'connect, probe fail/ok, and disconnect all invalidate');
 });
 
 test('slotCheckResult overrides stale cached ssh FAIL when live node-link check passes', () => {
@@ -210,26 +234,32 @@ test('checkSSHPerMachine uses fast ephemeral node-link probe and falls back to c
   };
   const vars = makeVars({ slotId: 'biggy-mme-1', machine: 'biggy', host: 'biggy.local' });
 
-  // 1. Ephemeral probe succeeds -> no durable shell exec needed
-  const execCalls: Array<{ cmd: string; lane?: string }> = [];
+  // 1. Ephemeral probe succeeds -> no durable shell exec needed, timeout budget forwarded
+  const fastCalls: Array<{ cmd: string; lane?: string }> = [];
+  const seenTimeouts: Array<number | undefined> = [];
   const okStatus = await checkSSHPerMachine(
     [pool],
     async () => vars,
     async (_v, cmd, opts) => {
-      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      fastCalls.push({ cmd, lane: opts.nodeLinkLane });
       return { exitCode: 0, stdout: 'ok', stderr: '' };
     },
-    async () => ({ paths: { sh: '/bin/sh' } }),
+    async (_machine, _programs, timeoutMs) => {
+      seenTimeouts.push(timeoutMs);
+      return { paths: { sh: '/bin/sh' } };
+    },
   );
   assert.equal(okStatus.get('biggy.local'), 'ok');
-  assert.deepEqual(execCalls, [], 'fast ephemeral system.which skips durable shell echo');
+  assert.equal(fastCalls.length, 0, 'fast ephemeral system.which skips durable shell echo');
+  assert.deepEqual(seenTimeouts, [5_000]);
 
   // 2. Transient timeout on ephemeral probe -> falls back to control-lane echo ok
+  const fallbackCalls: Array<{ cmd: string; lane?: string }> = [];
   const fallbackStatus = await checkSSHPerMachine(
     [pool],
     async () => vars,
     async (_v, cmd, opts) => {
-      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      fallbackCalls.push({ cmd, lane: opts.nodeLinkLane });
       return { exitCode: 0, stdout: 'ok', stderr: '' };
     },
     async () => {
@@ -237,15 +267,15 @@ test('checkSSHPerMachine uses fast ephemeral node-link probe and falls back to c
     },
   );
   assert.equal(fallbackStatus.get('biggy.local'), 'ok');
-  assert.deepEqual(execCalls, [{ cmd: 'echo ok', lane: 'control' }]);
+  assert.deepEqual(fallbackCalls, [{ cmd: 'echo ok', lane: 'control' }]);
 
   // 3. Definitive offline error -> fails immediately without shell fallback
-  execCalls.length = 0;
+  const offlineCalls: Array<{ cmd: string; lane?: string }> = [];
   const offlineStatus = await checkSSHPerMachine(
     [pool],
     async () => vars,
     async (_v, cmd, opts) => {
-      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      offlineCalls.push({ cmd, lane: opts.nodeLinkLane });
       return { exitCode: 0, stdout: 'ok', stderr: '' };
     },
     async () => {
@@ -253,5 +283,5 @@ test('checkSSHPerMachine uses fast ephemeral node-link probe and falls back to c
     },
   );
   assert.equal(offlineStatus.get('biggy.local'), 'fail');
-  assert.deepEqual(execCalls, [], 'offline node does not run fallback shell command');
+  assert.equal(offlineCalls.length, 0, 'offline node does not run fallback shell command');
 });

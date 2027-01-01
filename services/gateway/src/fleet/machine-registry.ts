@@ -24,6 +24,7 @@ import { resourceRevisions } from '../resources/revisions.js';
 import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources/worker-changes.js';
 import { advanceSourceRevision } from '../sources/change-signal.js';
 
+import { noteNodeConnectivityOffline, noteNodeConnectivityOnline } from './live-connectivity.js';
 import { nodeNativeHostFacts } from './node-build-facts.js';
 import { gatewayPeerVersions } from './peer-versions.js';
 
@@ -259,6 +260,7 @@ export function registerNode(
           ...(previous.lastRefusalWarned ? { lastRefusalWarned: previous.lastRefusalWarned } : {}),
         }
       : {};
+  const connectedAt = new Date().toISOString();
   nodes.set(machine, {
     machine,
     pid,
@@ -268,7 +270,7 @@ export function registerNode(
     ...(versions?.credentialId ? { credentialId: versions.credentialId } : {}),
     ...(versions?.taskRuntime === 1 ? { taskRuntime: 1 } : {}),
     ...(versions?.farmPaths ? { farmPaths: versions.farmPaths } : {}),
-    connectedAt: new Date().toISOString(),
+    connectedAt,
     ...declaration,
     versionMatch: compatibility.compatible,
     compatibilityReason: compatibility.reason,
@@ -282,6 +284,7 @@ export function registerNode(
     ...(conditionalWrites ? { conditionalWrites: true } : {}),
     ...(terminalInputSequence ? { terminalInputSequence: true } : {}),
   });
+  noteNodeConnectivityOnline(machine, connectedAt, ws);
   // Source status reads node receipts live; a reconnect changes what it can report.
   advanceSourceRevision();
   scheduleWorkerStatusExpiry(machine, []);
@@ -295,6 +298,7 @@ export function unregisterByWs(ws: WebSocket): string | null {
   for (const [machine, node] of nodes) {
     if (node.ws === ws) {
       nodes.delete(machine);
+      noteNodeConnectivityOffline(machine);
       advanceSourceRevision();
       scheduleWorkerStatusExpiry(machine, []);
       publishWorkerResources(machine);
