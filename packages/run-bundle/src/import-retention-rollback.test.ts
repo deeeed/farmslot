@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
+import { withBundleLock } from './retained/locks.js';
+import { STORE_LOCK } from './retained/types.js';
 import { sha256Text } from './hashing.js';
 import {
   DEFAULT_RUN_BUNDLE_RETENTION,
@@ -342,29 +344,6 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
   });
   recordChargedStoreBytes(store.root, DEFAULT_RUN_BUNDLE_RETENTION.maxStoreBytes + 1024 ** 3);
 
-  const [failingMixed, succeedingOrdinary] = await Promise.allSettled([
-    importBundle({
-      farmslotRoot: targetFarm,
-      bundlePath: mixedBundlePath,
-      mode: 'seed',
-      retentionStore: store,
-      retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION },
-    }),
-    importBundle({
-      farmslotRoot: targetFarm,
-      bundlePath,
-      mode: 'seed',
-      retentionStore: store,
-      retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION, maxStoreBytes: 60 * 1024 ** 3 },
-    }),
-  ]);
-  assert.equal(failingMixed.status, 'rejected');
-  assert.match(String(failingMixed.reason), /capacity exhausted/);
-  assert.equal(succeedingOrdinary.status, 'fulfilled');
-  const importedRunId = succeedingOrdinary.value.importedRunIds[0]!;
-  const importedRun = JSON.parse(
-    readFileSync(path.join(targetFarm, '.runs', `${importedRunId}.json`), 'utf8'),
-  ) as { taskFile?: string };
   const restoredTaskFile = path.join(
     targetFarm,
     'projects',
@@ -374,6 +353,50 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     't1',
     'TASK.md',
   );
+  const waitForFile = async (filePath: string, timeoutMs = 4_000): Promise<void> => {
+    const deadline = Date.now() + timeoutMs;
+    while (!existsSync(filePath)) {
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for ${filePath}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  let mixedImport!: ReturnType<typeof importBundle>;
+  let ordinaryImport!: ReturnType<typeof importBundle>;
+  // Hold STORE_LOCK so mixed reliably creates and owns restoredTaskDir, then pauses inside
+  // materializeRunBundle before ordinary starts. With mixed holding the task-tree restore lock,
+  // ordinary waits until mixed fails and rolls back; without it, ordinary overlaps mixed's tree.
+  await withBundleLock(store, STORE_LOCK, { label: 'mixed-vs-ordinary barrier' }, async () => {
+    mixedImport = importBundle({
+      farmslotRoot: targetFarm,
+      bundlePath: mixedBundlePath,
+      mode: 'seed',
+      retentionStore: store,
+      retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION },
+    });
+    await waitForFile(restoredTaskFile);
+    ordinaryImport = importBundle({
+      farmslotRoot: targetFarm,
+      bundlePath,
+      mode: 'seed',
+      retentionStore: store,
+      retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION, maxStoreBytes: 60 * 1024 ** 3 },
+    });
+    // Give ordinary time to unpack and reach the restore lock while mixed still owns the tree.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  });
+  const [failingMixed, succeedingOrdinary] = await Promise.allSettled([
+    mixedImport,
+    ordinaryImport,
+  ]);
+  assert.equal(failingMixed.status, 'rejected');
+  assert.match(String(failingMixed.reason), /capacity exhausted/);
+  assert.equal(succeedingOrdinary.status, 'fulfilled');
+  const importedRunId = succeedingOrdinary.value.importedRunIds[0]!;
+  const importedRun = JSON.parse(
+    readFileSync(path.join(targetFarm, '.runs', `${importedRunId}.json`), 'utf8'),
+  ) as { taskFile?: string };
   assert.equal(importedRun.taskFile, restoredTaskFile);
   assert.equal(readFileSync(restoredTaskFile, 'utf8'), '# Shared task\n');
   assert.equal(
@@ -475,6 +498,12 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     [
       'caseonly',
       'projects/demo/tasks/dev/Case/TASK.md',
+      'projects/demo/tasks/dev/case/TASK.md',
+      /conflicting task restore destinations/,
+    ],
+    [
+      'doubleslash',
+      'projects/demo/tasks/dev//case/TASK.md',
       'projects/demo/tasks/dev/case/TASK.md',
       /conflicting task restore destinations/,
     ],

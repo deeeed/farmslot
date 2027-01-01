@@ -93,12 +93,18 @@ export function assertNoConflictingTaskRestoreDirs(
     const prefix = `tasks/${taskKey}/`;
     const hashes = new Map<string, string>();
     for (const [key, meta] of Object.entries(manifest.entries)) {
-      if (key.startsWith(prefix)) hashes.set(key.slice(prefix.length).toLowerCase(), meta.sha256);
+      if (key.startsWith(prefix)) {
+        const relFile = path.posix.normalize(key.slice(prefix.length).replace(/\\/g, '/'));
+        hashes.set(relFile.toLowerCase(), meta.sha256);
+      }
     }
     return hashes;
   };
   for (const { entry, relativeDir } of entries) {
-    const normalized = relativeDir.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase();
+    const normalized = path.posix
+      .normalize(relativeDir.replace(/\\/g, '/'))
+      .replace(/\/+$/u, '')
+      .toLowerCase();
     const hashes = entry.taskKey ? fileHashesFor(entry.taskKey) : new Map<string, string>();
     const existing = byDir.get(normalized);
     if (existing) {
