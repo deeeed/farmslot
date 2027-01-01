@@ -106,24 +106,58 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'doctor', icon: '+', label: 'Doctor', section: 'secondary' },
 ];
 
+/** Routes that show nothing until a project is registered. */
+const FARM_ROUTES = new Set<ShellRoute>([
+  'fleet',
+  'plan',
+  'runs',
+  'evals',
+  'dispatch',
+  'devices',
+  'intelligence',
+  'analytics',
+  'finetune',
+]);
+
+/**
+ * The registered projects, or `previous` while they are not known: a reconnect or a failed read
+ * must not hide the navigation of a farm that has some.
+ */
+export function knownProjectCount(
+  state: {
+    projectDefaultBranches: Readonly<Record<string, string>>;
+    hydrated: { projects: boolean };
+    bootstrapFailed: { projects: boolean };
+  },
+  previous: number | null,
+): number | null {
+  const count = Object.keys(state.projectDefaultBranches).length;
+  return count || (state.hydrated.projects && !state.bootstrapFailed.projects) ? count : previous;
+}
+
 export interface VisibleShellNavSections {
   primary: ShellNavItem[];
   secondary: ShellNavItem[];
+  /** With no project: the farm routes, kept out of the two lists above. */
+  farm: ShellNavItem[];
 }
 
 export function visibleShellNavSections(
   connection: string,
   flags: Readonly<FeatureFlagsMap>,
+  projectCount: number | null = null,
 ): VisibleShellNavSections {
+  const farm: ShellNavItem[] = [];
   const primary: ShellNavItem[] = [];
   const secondary: ShellNavItem[] = [];
   for (const item of SHELL_NAV_ITEMS) {
     if (item.route === 'onboarding' && connection === 'connected') continue;
     if (!isShellRouteEnabled(item.route, flags)) continue;
-    if (item.section === 'secondary') secondary.push(item);
+    if (projectCount === 0 && FARM_ROUTES.has(item.route)) farm.push(item);
+    else if (item.section === 'secondary') secondary.push(item);
     else primary.push(item);
   }
-  return { primary, secondary };
+  return { primary, secondary, farm };
 }
 
 export const SHELL_ALPHA_ROUTES: ReadonlySet<string> = new Set(

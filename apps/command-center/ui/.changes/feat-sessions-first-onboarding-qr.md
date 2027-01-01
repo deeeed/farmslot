@@ -1,0 +1,4 @@
+- Without a project, the sidebar shows Home, Needs You, Sessions, PRs and Drops, and keeps the farm tabs behind "Set up Runs and Farms". They all come back with the first project.
+- Home on an empty farm has a setup checklist: sign in to an agent, connect GitHub, test the microphone, pair a phone, or import a farm pack.
+- "Pair phone" in the top bar and in Settings opens the Companion QR code. The pairing dialog now leads with the code and tucks custom addresses away.
+- Doctor offers a sign-in button for an agent or the GitHub CLI that is signed out.

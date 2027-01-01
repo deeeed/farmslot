@@ -31,6 +31,7 @@ test('gatewayDoctor returns a gateway-owned catalog without running checks', asy
       'simulator',
       'android',
       'node-parity',
+      'setup',
     ],
   );
   assert.deepEqual(result.requestedSectionIds, [
@@ -42,6 +43,7 @@ test('gatewayDoctor returns a gateway-owned catalog without running checks', asy
     'simulator',
     'android',
     'node-parity',
+    'setup',
   ]);
   assert.equal(result.sections.length, 0);
   assert.deepEqual(result.summary, { ok: 0, warn: 0, fail: 0 });

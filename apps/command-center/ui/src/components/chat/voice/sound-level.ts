@@ -4,7 +4,7 @@ export const SAMPLE_MS = 100;
 /** Holds more sound than passes between two samples, so none is missed. */
 const FFT_SIZE = 8192;
 /** Of a full scale of 1. Speech is far above the first; a muted or idle virtual input is under the second. */
-const HEARD_PEAK = 0.01;
+export const HEARD_PEAK = 0.01;
 export const FLAT_PEAK = 0.001;
 const QUIET_AFTER_MS = 2_500;
 

@@ -6,7 +6,13 @@ const PAIRING_PANEL_CSS = `
       farm-app .pairing-overlay {
         position: fixed;
         inset: 0;
-        z-index: 50;
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        border: 0;
+        color: inherit;
         background: rgba(0, 0, 0, 0.68);
         display: flex;
         align-items: center;
@@ -34,7 +40,14 @@ const PAIRING_PANEL_CSS = `
         color: ${colors.textPrimary};
         font-size: ${fonts.sizeXl};
         font-weight: 800;
-        margin-bottom: 6px;
+        margin: 0 0 6px;
+      }
+      farm-app .pairing-card:focus {
+        outline: none;
+      }
+      farm-app .pairing-card :is(button, a, summary, input, select):focus-visible {
+        outline: 2px solid ${colors.accent};
+        outline-offset: 2px;
       }
       farm-app .pairing-copy,
       farm-app .pairing-empty,
@@ -47,7 +60,7 @@ const PAIRING_PANEL_CSS = `
         display: flex;
         flex-direction: column;
         gap: 8px;
-        margin-bottom: 14px;
+        margin: 14px 0;
         padding: 10px 12px;
         background: ${colors.bgCard};
         border: 1px solid ${colors.bgCardHover};
@@ -84,6 +97,14 @@ const PAIRING_PANEL_CSS = `
         cursor: pointer;
         font-size: 20px;
         line-height: 1;
+      }
+      farm-app .pairing-close:hover,
+      farm-app .pairing-link button:hover {
+        border-color: ${colors.accent};
+        color: ${colors.textPrimary};
+      }
+      farm-app .pairing-submit:hover:not(:disabled) {
+        filter: brightness(1.1);
       }
       farm-app .pairing-label {
         display: block;
@@ -216,7 +237,7 @@ const PAIRING_PANEL_CSS = `
       farm-app .pairing-authority-advanced {
         border: 1px solid ${colors.bgCardHover};
         border-radius: 8px;
-        margin-bottom: 16px;
+        margin: 12px 0 16px;
         padding: 10px;
       }
       farm-app .pairing-access summary,
@@ -321,6 +342,10 @@ const PAIRING_PANEL_CSS = `
         cursor: pointer;
         font: 700 ${fonts.sizeXs} ${fonts.mono};
         padding: 6px 8px;
+      }
+      farm-app .pairing-link a {
+        color: ${colors.accent};
+        font-size: ${fonts.sizeSm};
       }
       farm-app .pairing-link-status {
         flex-basis: 100%;

@@ -47,13 +47,14 @@ import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.j
 import { gatewayListenChecks } from './gateway-doctor-listen.js';
 import { nodeParitySection } from './gateway-doctor-parity.js';
 import { DOCTOR_SECTION_DEFINITIONS } from './gateway-doctor-sections.js';
+import { setupSection } from './gateway-doctor-setup.js';
 import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
 const CHECK_TIMEOUT_MS = 5_000;
 export const DOCTOR_HOST_CONCURRENCY = 4;
 
-type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
+type GatewayDoctorRunner = (auth?: GatewayAuthRuntime) => Promise<GatewayDoctorSection>;
 
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   gateway: () => gatewaySection(),
@@ -64,6 +65,7 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   simulator: simulatorSection,
   android: () => androidSection({ runCommand: runDoctorCommand }),
   'node-parity': () => nodeParitySection(),
+  setup: (auth) => setupSection(auth?.store.snapshot()),
 };
 
 /**
@@ -82,7 +84,7 @@ export async function gatewayDoctor(
 ): Promise<GatewayDoctorResult> {
   const sectionIds = requestedDoctorSectionIds(params);
   if (params.run === false) return doctorResult(sectionIds, [], authRuntime);
-  const sections = await Promise.all(sectionIds.map((sectionId) => SECTION_RUNNERS[sectionId]()));
+  const sections = await Promise.all(sectionIds.map((id) => SECTION_RUNNERS[id](authRuntime)));
   return doctorResult(sectionIds, sections, authRuntime);
 }
 

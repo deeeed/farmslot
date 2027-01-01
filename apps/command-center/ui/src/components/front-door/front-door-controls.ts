@@ -3,10 +3,12 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import { type SlotStatus, summarizeFleetHealth } from '@farmslot/protocol';
 
+import { gateway } from '../../gateway-client.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { closesAnotherLayer } from '../../utils/closing-layer.js';
 import { FleetHealthController } from '../../utils/fleet-health.js';
 import { shortcutHint, subscribeShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
+import { requestCompanionPairing } from '../app-shell/companion-pairing-event.js';
 
 import { fleetPillLabel, skewedNodes } from './fleet-popover-model.js';
 import { frontDoorStyles } from './front-door-styles.js';
@@ -65,6 +67,15 @@ export class FrontDoorControls extends LitElement {
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .phone {
+        flex: none;
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+      }
       .dot.live {
         animation: pulse 2.4s ease-in-out infinite;
       }
@@ -76,6 +87,12 @@ export class FrontDoorControls extends LitElement {
       @media (prefers-reduced-motion: reduce) {
         .dot.live {
           animation: none;
+        }
+      }
+      /* Beside an open sidebar, the label would push the counts out of the bar. */
+      @media (max-width: 1500px) {
+        .pair-label {
+          display: none;
         }
       }
       @media (max-width: 1100px) {
@@ -202,8 +219,25 @@ export class FrontDoorControls extends LitElement {
     </button>`;
   }
 
+  private renderPairButton() {
+    // Only an admin may create a pairing code.
+    if (!gateway.isGlobalAdmin) return nothing;
+    return html`<button
+      type="button"
+      class="pill"
+      data-testid="pair-companion-button"
+      aria-label="Pair Companion"
+      title="Pair Companion: show a QR code for your phone"
+      @click=${requestCompanionPairing}
+    >
+      <svg class="phone" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M4.5 1.75h7v12.5h-7zM7.25 12h1.5"></path></svg
+      ><span class="text pair-label">Pair phone</span>
+    </button>`;
+  }
+
   override render() {
-    return html`${this.renderFleetPill()} ${this.renderLeadButton()}
+    return html`${this.renderFleetPill()} ${this.renderLeadButton()} ${this.renderPairButton()}
     ${this.error ? html`<span class="error" role="alert">${this.error}</span>` : nothing}
     ${this.open === 'fleet'
       ? html`<fleet-health-popover

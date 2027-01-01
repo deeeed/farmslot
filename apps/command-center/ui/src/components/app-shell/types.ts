@@ -111,6 +111,8 @@ export interface AppShellHost {
   quickAskConfig?: QuickAskConfig;
   /** Needs You urgent count behind every shell badge (sidebar, activity bar, ✦, palette). */
   needsYouCount: number;
+  /** Registered projects; null until this gateway has named them. */
+  projectCount: number | null;
   violationCount: number;
   runs: RunListRow[];
   terminalRunParam: string;

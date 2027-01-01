@@ -161,7 +161,8 @@ export type GatewayDoctorSectionId =
   | 'browser'
   | 'simulator'
   | 'android'
-  | 'node-parity';
+  | 'node-parity'
+  | 'setup';
 
 export interface GatewayDoctorSectionDefinition {
   id: GatewayDoctorSectionId;
@@ -192,6 +193,17 @@ export interface GatewayDoctorCheck {
   hint?: string;
   /** `node-parity` only: one entry per node the check fails on. */
   fixes?: NodeParityFix[];
+  /** `setup` only: the interactive sign-in that clears the check. */
+  signIn?: GatewayDoctorSignIn;
+}
+
+/** A sign-in command a person finishes in a terminal on the gateway's machine. */
+export interface GatewayDoctorSignIn {
+  command: string;
+  /** What to type in that command's own prompt once it runs, such as `/login`. */
+  next?: string;
+  /** The connected node on that machine; absent while a client can open no terminal there. */
+  machine?: string;
 }
 
 /**

@@ -10,6 +10,8 @@ export const DEFAULT_SIDEBAR_WIDTH = 260;
 export const MIN_SIDEBAR_WIDTH = 180;
 export const MAX_SIDEBAR_WIDTH = 420;
 export const SIDEBAR_PANEL_FIELD = viewToggleField('panels', 'sidebar', false);
+/** Whether a farm without projects shows its farm routes in the sidebar. */
+export const FARM_NAV_FIELD = viewToggleField('panels', 'farmNav', false);
 export const SIDEBAR_WIDTH_FIELD = viewIntegerField('sidebarWidth', DEFAULT_SIDEBAR_WIDTH);
 export const GLOBAL_PROJECTS_FIELD = viewListField('projects', [], 'csv');
 export const GLOBAL_MACHINES_FIELD = viewListField('machines', [], 'csv');
@@ -28,6 +30,7 @@ export function clampSidebarWidth(width: number): number {
 export function withoutShellViewState(params: URLSearchParams): URLSearchParams {
   return viewStateParams(params, (values) => {
     values.set(SIDEBAR_PANEL_FIELD, false);
+    values.set(FARM_NAV_FIELD, false);
     values.set(SIDEBAR_WIDTH_FIELD, DEFAULT_SIDEBAR_WIDTH);
     values.set(GLOBAL_PROJECTS_FIELD, []);
     values.set(GLOBAL_MACHINES_FIELD, []);
@@ -42,8 +45,9 @@ export function inheritSidebarViewState(
 ): URLSearchParams {
   const inheritGlobalFilters = options.inheritGlobalFilters !== false;
   return viewStateParams(params, (values) => {
-    if (!('sidebar' in viewToggleMapField('panels').read(params)))
-      values.set(SIDEBAR_PANEL_FIELD, SIDEBAR_PANEL_FIELD.read(source));
+    const chosen = viewToggleMapField('panels').read(params);
+    if (!('sidebar' in chosen)) values.set(SIDEBAR_PANEL_FIELD, SIDEBAR_PANEL_FIELD.read(source));
+    if (!('farmNav' in chosen) && FARM_NAV_FIELD.read(source)) values.set(FARM_NAV_FIELD, true);
     const width = SIDEBAR_WIDTH_FIELD;
     if (!params.has(width.key)) values.set(width, clampSidebarWidth(width.read(source)));
     if (inheritGlobalFilters) {

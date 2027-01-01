@@ -108,6 +108,19 @@ function collapsedNav(host: Pick<AppShellHost, 'requestUpdate'>): CollapsedNavMo
   return collapsedMod;
 }
 
+type FarmNavMod = typeof import('./farm-setup-nav.js');
+let farmNavMod: FarmNavMod | undefined;
+let farmNavLoad: Promise<void> | undefined;
+
+/** The farm routes behind one button, loaded only by a farm without projects. */
+function farmNav(host: Pick<AppShellHost, 'requestUpdate'>): FarmNavMod | undefined {
+  farmNavLoad ??= import('./farm-setup-nav.js').then((mod) => {
+    farmNavMod = mod;
+    host.requestUpdate();
+  });
+  return farmNavMod;
+}
+
 function renderSidebarNavItem(host: AppShellHost, nav: ShellNavItem, counts: SidebarCounts) {
   const jump = jumpActionId(nav.route);
   const item = jump ? { ...nav, shortcut: shortcutHint(jump) } : nav;
@@ -307,7 +320,11 @@ function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellN
 export function renderShellSidebar(host: AppShellHost, runs: Omit<SidebarCounts, 'needsYou'>) {
   const counts: SidebarCounts = { ...runs, needsYou: host.needsYouCount };
   if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
-  const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
+  const { primary, secondary, farm } = visibleShellNavSections(
+    host.connection,
+    host.featureFlags,
+    host.projectCount,
+  );
   return html`
     ${renderSidebarSectionStyles(host._sidebarExpanded)}${runBadgeStyles}
     ${host._sidebarExpanded ? nothing : collapsedNav(host)?.collapsedNavStyles}
@@ -353,6 +370,11 @@ export function renderShellSidebar(host: AppShellHost, runs: Omit<SidebarCounts,
           : nothing}
       </button>
       ${primary.map((item) => renderSidebarNavItem(host, item, counts))}
+      ${farm.length
+        ? farmNav(host)?.renderFarmSetupNav(host, farm, (item) =>
+            renderSidebarNavItem(host, item, counts),
+          )
+        : nothing}
       <div class="fa-sidebar-scroll" data-testid="sidebar-pinned-region">
         ${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}
       </div>

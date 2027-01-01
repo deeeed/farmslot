@@ -1,0 +1,1 @@
+- `prove-setup-onboarding.mjs` proves the first run of a farm without projects, in Chrome and in the Desktop app.

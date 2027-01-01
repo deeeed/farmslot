@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit';
+import { ref } from 'lit/directives/ref.js';
 
 import {
   buildGatewayPairingLink,
@@ -7,8 +8,10 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { deepActiveElement } from '../../utils/keyboard-focus.js';
 
 import { companionInstallLinks } from './companion-links.js';
+import { renderPairingAuthoritySection } from './pairing-authority-renderers.js';
 import {
   closePairingPanel,
   copyPairingText,
@@ -131,137 +134,6 @@ function renderPairingPrincipalAccess(host: AppShellHost) {
   `;
 }
 
-function renderPairingExistingPrincipalFields(host: AppShellHost) {
-  if (host.pairingAuthorityKind !== 'existing-principal') return '';
-  return html`
-    <label class="pairing-label" for="pairing-existing-principal-id">Existing principal</label>
-    <select
-      id="pairing-existing-principal-id"
-      class="pairing-input"
-      data-testid="pairing-existing-principal-id"
-      .value=${host.pairingExistingPrincipalId}
-      @change=${(event: Event) => {
-        host.pairingExistingPrincipalId = (event.target as HTMLSelectElement).value;
-        invalidatePairingQr(host);
-      }}
-    >
-      <option value="">Select a principal…</option>
-      ${host.pairingExistingPrincipals.map(
-        (principal) => html`
-          <option value=${principal.id}>
-            ${principal.subject.displayName} · ${principal.id} ·
-            ${principal.roles.map((binding) => binding.role).join(', ')}
-          </option>
-        `,
-      )}
-    </select>
-    ${host.pairingPrincipalStatus
-      ? html`<div class="pairing-copy">${host.pairingPrincipalStatus}</div>`
-      : ''}
-  `;
-}
-
-function renderPairingNewServiceFields(host: AppShellHost) {
-  if (host.pairingAuthorityKind !== 'new-service-principal') return '';
-  return html`
-    <label class="pairing-label" for="pairing-new-service-name">New service principal name</label>
-    <input
-      id="pairing-new-service-name"
-      class="pairing-input"
-      data-testid="pairing-new-service-name"
-      .value=${host.pairingNewServiceName}
-      @input=${(event: InputEvent) => {
-        host.pairingNewServiceName = (event.target as HTMLInputElement).value;
-        invalidatePairingQr(host);
-      }}
-    />
-    <div class="pairing-label">New service principal role</div>
-    <div class="pairing-copy" role="radiogroup" aria-label="New service principal role">
-      <label>
-        <input
-          type="radio"
-          name="pairing-new-service-role"
-          data-testid="pairing-new-service-role-operator"
-          .checked=${host.pairingNewServiceRole === 'operator'}
-          @change=${() => {
-            host.pairingNewServiceRole = 'operator';
-            invalidatePairingQr(host);
-          }}
-        />
-        Operator
-      </label>
-      <label>
-        <input
-          type="radio"
-          name="pairing-new-service-role"
-          data-testid="pairing-new-service-role-admin"
-          .checked=${host.pairingNewServiceRole === 'admin'}
-          @change=${() => {
-            host.pairingNewServiceRole = 'admin';
-            invalidatePairingQr(host);
-          }}
-        />
-        Admin
-      </label>
-    </div>
-  `;
-}
-
-function isSingleOwnerPairingDefault(host: AppShellHost): boolean {
-  return (
-    host.pairingExistingPrincipals.length === 1 &&
-    host.pairingAuthorityKind === 'existing-principal' &&
-    host.pairingExistingPrincipalId === host.pairingExistingPrincipals[0]!.id
-  );
-}
-
-function renderPairingAuthorityFields(host: AppShellHost) {
-  return html`
-    <div class="pairing-label">Pairing authority</div>
-    <div class="pairing-copy" role="radiogroup" aria-label="Pairing authority">
-      <label>
-        <input
-          type="radio"
-          name="pairing-authority"
-          data-testid="pairing-authority-existing-principal"
-          .checked=${host.pairingAuthorityKind === 'existing-principal'}
-          @change=${() => {
-            host.pairingAuthorityKind = 'existing-principal';
-            invalidatePairingQr(host);
-          }}
-        />
-        Use an existing principal
-      </label>
-      <label>
-        <input
-          type="radio"
-          name="pairing-authority"
-          data-testid="pairing-authority-new-service"
-          .checked=${host.pairingAuthorityKind === 'new-service-principal'}
-          @change=${() => {
-            host.pairingAuthorityKind = 'new-service-principal';
-            invalidatePairingQr(host);
-          }}
-        />
-        Create a new service principal
-      </label>
-    </div>
-    ${renderPairingExistingPrincipalFields(host)} ${renderPairingNewServiceFields(host)}
-  `;
-}
-
-function renderPairingAuthoritySection(host: AppShellHost) {
-  if (isSingleOwnerPairingDefault(host)) {
-    return html`
-      <details class="pairing-authority-advanced" data-testid="pairing-authority-advanced">
-        <summary>Advanced: pairing authority</summary>
-        ${renderPairingAuthorityFields(host)}
-      </details>
-    `;
-  }
-  return renderPairingAuthorityFields(host);
-}
-
 function renderPairingCustomTargets(host: AppShellHost) {
   return html`
     <label class="pairing-target-toggle">
@@ -369,9 +241,7 @@ function renderPairingLink(host: AppShellHost) {
 
 function renderPairingQrSection(host: AppShellHost) {
   if (!host.pairingQrDataUrl) {
-    return html`
-      <div class="pairing-empty">Scan this QR from Companion Settings → Pair from QR.</div>
-    `;
+    return html` <div class="pairing-empty">The QR code appears here.</div> `;
   }
   return html`
     <div class="pairing-qr-wrap">
@@ -415,31 +285,93 @@ export function renderCompanionInstallBanner(testflightPublicUrl?: string) {
   `;
 }
 
+/** With no address detected, the QR code cannot be made before one is typed. */
+const needsCustomTarget = (host: AppShellHost) =>
+  !host.pairingListenLoading && host.pairingDetectedTargets.length === 0;
+
+/** Addresses, the browser's own connection and issued credentials: rarely needed for one scan. */
+function renderPairingDetails(host: AppShellHost) {
+  return html`
+    <details class="pairing-access" data-testid="pairing-connection-details">
+      <summary>
+        ${needsCustomTarget(host)
+          ? 'Connection details'
+          : 'Connection details and custom addresses'}
+      </summary>
+      ${renderPairingStatusGrid(host)}
+      ${needsCustomTarget(host) ? nothing : renderPairingCustomTargets(host)}
+    </details>
+    ${renderPairingPrincipalAccess(host)}
+  `;
+}
+
+/** What had the focus when the dialog opened, and gets it back however the dialog is closed. */
+let opener: HTMLElement | undefined;
+
+/** One function for every render: called once with the new dialog, and with nothing when it goes. */
+const showAsModal = (element?: Element) => {
+  if (!(element instanceof HTMLDialogElement)) {
+    const back = opener;
+    opener = undefined;
+    // After this render: the page behind takes no focus while the dialog is still there.
+    queueMicrotask(() => back?.focus());
+    return;
+  }
+  queueMicrotask(() => {
+    if (!element.isConnected || element.open) return;
+    opener = deepActiveElement() ?? undefined;
+    element.showModal();
+    // The text first, for a screen reader; the browser would start on the close button.
+    element.querySelector('form')?.focus();
+  });
+};
+
 export function renderPairingPanel(host: AppShellHost) {
   if (!host.pairingOpen) return '';
   return html`
     ${renderPairingPanelStyles()}
-    <div class="pairing-overlay" @click=${() => closePairingPanel(host)}>
+    <dialog
+      class="pairing-overlay"
+      aria-labelledby="pairing-title"
+      data-testid="pairing-dialog"
+      ${ref(showAsModal)}
+      @cancel=${(event: Event) => {
+        event.preventDefault();
+        closePairingPanel(host);
+      }}
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        // Handled here, so the same press cannot also close a panel behind the dialog.
+        event.preventDefault();
+        event.stopPropagation();
+        closePairingPanel(host);
+      }}
+      @click=${() => closePairingPanel(host)}
+    >
       <form
         class="pairing-card"
+        tabindex="-1"
         @submit=${(event: Event) => void createCompanionPairing(host, event)}
         @click=${(event: Event) => event.stopPropagation()}
       >
         <div class="pairing-header">
           <div>
-            <div class="pairing-title">Gateway connection</div>
+            <h2 class="pairing-title" id="pairing-title">Pair Companion</h2>
             <div class="pairing-copy">
-              Review the current browser connection, then generate a short-lived QR code for
-              Companion. The mobile app exchanges it once for the selected gateway URL and auth
-              credential under the explicit authority selected below.
+              Generate a QR code, then scan it in Companion under Settings → Pair from QR. It works
+              once and expires after a few minutes.
             </div>
           </div>
-          <button class="pairing-close" type="button" @click=${() => closePairingPanel(host)}>
+          <button
+            class="pairing-close"
+            type="button"
+            aria-label="Close"
+            @click=${() => closePairingPanel(host)}
+          >
             ×
           </button>
         </div>
 
-        ${renderCompanionInstallBanner()}
         ${host.pairingError ? html`<div class="pairing-error">${host.pairingError}</div>` : ''}
         ${host.pairingListenWarning
           ? html`<div class="pairing-warning">${host.pairingListenWarning}</div>`
@@ -447,13 +379,14 @@ export function renderPairingPanel(host: AppShellHost) {
         ${host.pairingCandidateStatus
           ? html`<div class="pairing-copy">${host.pairingCandidateStatus}</div>`
           : ''}
-        ${renderPairingDetectedTargets(host)} ${renderPairingStatusGrid(host)}
-        ${renderPairingPrincipalAccess(host)} ${renderPairingAuthoritySection(host)}
-        ${renderPairingCustomTargets(host)}
+        ${renderPairingDetectedTargets(host)}
+        ${needsCustomTarget(host) ? renderPairingCustomTargets(host) : nothing}
+        ${renderPairingAuthoritySection(host)}
 
         <button
           class="pairing-submit"
           type="submit"
+          data-testid="pairing-generate"
           ?disabled=${host.pairingBusy || host.pairingListenLoading}
         >
           ${host.pairingListenLoading
@@ -463,8 +396,9 @@ export function renderPairingPanel(host: AppShellHost) {
               : 'Generate QR'}
         </button>
 
-        ${renderPairingQrSection(host)}
+        ${renderPairingQrSection(host)} ${renderCompanionInstallBanner()}
+        ${renderPairingDetails(host)}
       </form>
-    </div>
+    </dialog>
   `;
 }

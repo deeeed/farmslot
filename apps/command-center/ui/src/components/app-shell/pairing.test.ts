@@ -169,6 +169,15 @@ test('renderPairingPanel renders pairing authority expanded for multi-principal 
   assert.match(multiRendered, /pairing-existing-principal-id/);
 });
 
+test('renderPairingPanel asks for an address up front only when none was detected', () => {
+  const at = (rendered: string, text: string) => rendered.indexOf(text);
+  const none = litText(renderPairingPanel(createHost({ pairingDetectedTargets: [] })));
+  assert.ok(at(none, 'pairing-lan-gateway-url') < at(none, 'pairing-generate'));
+  const target = { kind: 'lan' as const, profileName: 'LAN', gatewayUrl: 'ws://192.0.2.1:7777' };
+  const found = litText(renderPairingPanel(createHost({ pairingDetectedTargets: [target] })));
+  assert.ok(at(found, 'pairing-generate') < at(found, 'pairing-lan-gateway-url'));
+});
+
 function bannerAnchors(rendered: string): string[] {
   const start = rendered.indexOf('data-testid="pairing-companion-banner"');
   assert.notEqual(start, -1, 'companion install banner missing');

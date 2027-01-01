@@ -127,6 +127,7 @@ const { shellActivityForHost } = await import('./app-shell/activity-bar.js');
 const { renderQuickActionsLauncher } = await import('./app-shell/quick-actions-renderers.js');
 const { renderQuickActionsMenu } = await import('./app-shell/quick-actions-menu.js');
 const { renderCommandPalette } = await import('./app-shell/overlays-renderers.js');
+const { FARM_NAV_FIELD } = await import('../utils/sidebar-view-state.js');
 const { shellLazyPanels } = await import('./app-shell/lazy-panels.js');
 
 function createShellFixture(overrides: Record<string, unknown> = {}) {
@@ -294,6 +295,68 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
   assert.match(brand ?? '', /class="fa-brand-link"/);
   assert.doesNotMatch(brand ?? '', /\sstyle=/);
   assert.match(rendered, /fa-sidebar-scroll \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
+});
+
+test('a farm without projects keeps its farm tabs behind one section until a project arrives', async () => {
+  const host = createShellFixture({
+    connection: 'connected',
+    shownWorkspaceAccess: 'farm',
+    route: 'home',
+    _sidebarExpanded: true,
+    needsYouCount: 0,
+    violationCount: 0,
+    runs: [],
+    fleetSlots: [],
+    pinnedSlots: [],
+    pinnedNativeSessionsByKey: new Map(),
+    pinnedCopilotSession: null,
+    pinnedCopilotQuery: { state: { status: 'ready' } },
+    copilotNeedsAttention: false,
+    tmuxWorkers: [],
+    globalFilters: { projects: [], machines: [] },
+    workerObservation: { status: 'ready' },
+    workerReadDelay: { current: undefined },
+    updateStatus: null,
+    featureFlags: { copilot: true, devices: true, drops: true, alphaFeatures: false },
+    projectCount: 0,
+    requestUpdate: () => undefined,
+  });
+  const render = () =>
+    litText(renderShellSidebar(host as never, { activeCount: 0, failedCount: 0 }));
+  const sections = (rendered: string) =>
+    [...rendered.matchAll(/data-sidebar-section="?([a-z-]+)/g)].map((m) => m[1]);
+  const core = ['home', 'decisions', 'terminal', 'prs', 'drops'];
+
+  render();
+  await import('./app-shell/farm-setup-nav.js');
+  const closed = render();
+  assert.deepEqual(sections(closed), [...core, 'config']);
+  assert.match(closed, /aria-expanded="?false[\s\S]*?Set up Runs and Farms/);
+
+  const params = new URLSearchParams();
+  FARM_NAV_FIELD.write(params, true);
+  Object.defineProperty(globalThis, 'location', {
+    value: { hash: `#home?${params}` },
+    configurable: true,
+  });
+  const open = render();
+  Reflect.deleteProperty(globalThis, 'location');
+  assert.deepEqual(sections(open), [
+    ...core,
+    'fleet',
+    'plan',
+    'runs',
+    'evals',
+    'dispatch',
+    'devices',
+    'config',
+  ]);
+  assert.match(open, /href="#import"/);
+
+  host.projectCount = 1;
+  const unlocked = render();
+  assert.ok(sections(unlocked).includes('runs') && sections(unlocked).includes('fleet'));
+  assert.doesNotMatch(unlocked, /Set up Runs and Farms/);
 });
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString();

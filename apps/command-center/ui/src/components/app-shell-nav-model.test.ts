@@ -9,6 +9,7 @@ import {
   clampSidebarWidth,
   contentClassForRoute,
   isShellRouteEnabled,
+  knownProjectCount,
   navItemTitle,
   normalizeShellHashPath,
   parseStoredSidebarWidth,
@@ -242,4 +243,17 @@ test('config and doctor routes receive fa-content--stacked so settings tabs stay
   assert.equal(contentClassForRoute('config'), 'fa-content fa-content--stacked');
   assert.equal(contentClassForRoute('doctor'), 'fa-content fa-content--stacked');
   assert.equal(contentClassForRoute('fleet'), 'fa-content');
+});
+
+test('no projects is believed only from a gateway that has answered', () => {
+  const state = (projects: string[], answered: boolean, failed = false) => ({
+    projectDefaultBranches: Object.fromEntries(projects.map((name) => [name, 'main'])),
+    hydrated: { projects: answered },
+    bootstrapFailed: { projects: failed },
+  });
+  assert.equal(knownProjectCount(state([], false), null), null);
+  assert.equal(knownProjectCount(state([], true), null), 0);
+  assert.equal(knownProjectCount(state([], true, true), null), null, 'a failed read');
+  assert.equal(knownProjectCount(state([], false), 2), 2, 'a reconnect');
+  assert.equal(knownProjectCount(state(['shop'], true), 0), 1);
 });
