@@ -9,6 +9,23 @@ import { shSingleQuote } from './lib/shell-quote.mjs';
 
 const exec = promisify(execFile);
 const STEP_TIMEOUT_MS = 20 * 60_000;
+const SERVICES = ['@farmslot/gateway', '@farmslot/node'];
+
+/**
+ * The install for what an update builds. A host that only runs the gateway leaves out Companion's
+ * React Native tree, which is most of the download and needs several GB of memory to link.
+ */
+export async function installArguments(root) {
+  const state = await readFile(resolve(root, 'node_modules/.yarn-state.yml'), 'utf8').catch(
+    (error) => {
+      if (error.code === 'ENOENT') return ''; // Nothing is installed yet.
+      throw error;
+    },
+  );
+  return state.includes('"@farmslot/mobile@workspace:')
+    ? ['install', '--immutable']
+    : ['workspaces', 'focus', ...SERVICES, '@farmslot/cli', '@farmslot/command-center-ui'];
+}
 
 /** Runs one install or build step; a failure carries the end of the step's own output. */
 async function step(root, command, args) {
@@ -31,15 +48,10 @@ async function step(root, command, args) {
 async function buildCheckout(root, { install, progress }) {
   if (install) {
     await progress('Installing dependencies…');
-    await step(root, 'yarn', ['install', '--immutable']);
+    await step(root, 'yarn', await installArguments(root));
   }
   await progress('Building the gateway…');
-  await step(root, process.execPath, [
-    'scripts/build-dist-atomic.mjs',
-    root,
-    '@farmslot/gateway',
-    '@farmslot/node',
-  ]);
+  await step(root, process.execPath, ['scripts/build-dist-atomic.mjs', root, ...SERVICES]);
   await progress('Building Command Center…');
   await step(root, process.execPath, ['scripts/build-ui-atomic.mjs', root]);
 }

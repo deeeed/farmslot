@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { updateCheckout } from '../update-checkout.mjs';
+import { installArguments, updateCheckout } from '../update-checkout.mjs';
 
 async function fixture(t, checkoutName = 'checkout') {
   const dir = await mkdtemp(join(tmpdir(), 'checkout-update-'));
@@ -145,6 +145,21 @@ test('a failed build restores the previous commit and never restarts', async (t)
   assert.deepEqual(built, [target, f.localSha]);
   assert.equal(f.git(f.root, 'rev-parse', 'HEAD'), f.localSha);
   assert.equal(await readFile(join(f.root, 'README.md'), 'utf8'), 'before\n');
+});
+
+test('a gateway-only install stays focused and a full one stays full', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'checkout-install-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = join(root, 'node_modules/.yarn-state.yml');
+  await mkdir(dirname(state));
+  await writeFile(state, '"@farmslot/gateway@workspace:services/gateway":\n');
+  assert.deepEqual((await installArguments(root)).slice(0, 3), [
+    'workspaces',
+    'focus',
+    '@farmslot/gateway',
+  ]);
+  await writeFile(state, '"@farmslot/mobile@workspace:apps/companion":\n');
+  assert.deepEqual(await installArguments(root), ['install', '--immutable']);
 });
 
 test('version-only manifest changes do not require dependency installation', async (t) => {

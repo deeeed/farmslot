@@ -104,9 +104,10 @@ be unloaded. One `install` per label runs at a time (`<plist>.install-claim`).
 ## One-click update on Linux
 
 **Update checkout** in the Command Center banner calls `gateway.update`. It fast-forwards a clean
-default branch. For a compiled gateway that systemd restarts, it then runs `yarn install` when
-dependencies changed, builds the gateway, node and UI, and ends the gateway process so systemd
-starts the new build. A failed build restores the previous commit, and the old gateway keeps
+default branch. For a compiled gateway that systemd restarts, it then installs
+changed dependencies, builds the gateway, node and UI, and ends the gateway process so systemd
+starts the new build. A checkout installed without Companion gets only the packages those builds
+need. A failed build restores the previous commit, and the old gateway keeps
 running. Any other gateway stops after the fast-forward and refuses a dependency change.
 
 The unit needs:
