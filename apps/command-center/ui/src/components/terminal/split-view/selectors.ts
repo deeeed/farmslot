@@ -154,8 +154,11 @@ export function readCachedNativeActivity(
     executionNodeId: ref.executionNodeId,
   })?.data;
   if (!data) return undefined;
+  const openRequests =
+    data.pendingRequests?.filter((event) => Boolean(event.request) && !event.responseState)
+      .length ?? 0;
   return {
-    pendingRequestsCount: data.pendingRequests?.length ?? 0,
+    pendingRequestsCount: openRequests + (data.metadataOmitted?.pendingRequests ?? 0),
     events: data.events,
     lastEventAt: data.lastEventAt,
   };

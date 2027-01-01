@@ -249,6 +249,15 @@ test('needsAttention keeps an open decision card until it is answered, dismissed
     }),
     false,
   );
+  assert.equal(
+    tracker.needsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [],
+      metadataOmitted: { pendingRequests: 1 },
+    }),
+    true,
+  );
 });
 
 test('a local receipt closes the badge, and streamed chunks reread no storage', () => {

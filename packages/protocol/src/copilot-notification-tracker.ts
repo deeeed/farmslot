@@ -32,6 +32,7 @@ export interface CopilotConversationSnapshotInput {
     Partial<Pick<NativeSessionInfo, 'executionNodeId' | 'pendingRequestSince'>>;
   events: readonly NativeSessionEvent[];
   pendingRequests?: readonly NativeSessionPendingRequestEvent[];
+  metadataOmitted?: { pendingRequests?: number } | null;
 }
 
 const ACTIVE_SESSION_STATES = new Set<NativeSessionInfo['state']>([
@@ -155,7 +156,14 @@ export function copilotConversationNeedsAttention(
   cardReceipts?: CardReceiptLookup,
   previous?: readonly NativeTimelineEntry[],
 ): boolean {
-  if (nativeSessionHasPendingRequest(snapshot.session, snapshot.pendingRequests)) return true;
+  if (
+    nativeSessionHasPendingRequest(
+      snapshot.session,
+      snapshot.pendingRequests,
+      snapshot.metadataOmitted,
+    )
+  )
+    return true;
   return hasOpenDecisionCard(timelineOf(snapshot, previous), snapshot, cardReceipts);
 }
 
@@ -293,7 +301,14 @@ export class CopilotConversationAlertTracker {
     snapshot: CopilotConversationSnapshotInput,
     cardReceipts?: CardReceiptLookup,
   ): boolean {
-    if (nativeSessionHasPendingRequest(snapshot.session, snapshot.pendingRequests)) return true;
+    if (
+      nativeSessionHasPendingRequest(
+        snapshot.session,
+        snapshot.pendingRequests,
+        snapshot.metadataOmitted,
+      )
+    )
+      return true;
     const { events } = snapshot;
     const scope = sessionScopeOf(snapshot);
     const last = this.attention;

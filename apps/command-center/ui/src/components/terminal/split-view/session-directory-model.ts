@@ -182,6 +182,9 @@ function tmuxEntry(
     id: `tmux:${tmuxSessionKey(ref)}`,
     executionNodeId: ref.nodeId,
     state: worker ? TMUX_STATE[attention.kind] : 'closed',
+    ...(worker && attention.kind === 'needs-input'
+      ? { pendingRequestSince: '1970-01-01T00:00:00.000Z' }
+      : {}),
     name: title,
     workLinks: {
       ...(run?.project ? { project: run.project } : {}),
@@ -217,6 +220,7 @@ function chatEntry({ session, attention, cue }: NativeSessionMatch): DirectoryEn
     ...(session.secondaryRepoCount ? { secondaryRepoCount: session.secondaryRepoCount } : {}),
     ...(session.prCount ? { prCount: session.prCount } : {}),
     ...(session.pendingRequestSince ? { pendingRequestSince: session.pendingRequestSince } : {}),
+    ...(session.queuedCount ? { queuedCount: session.queuedCount } : {}),
     source: { kind: 'chat', session, attention, ...(cue ? { cue } : {}) },
   };
 }

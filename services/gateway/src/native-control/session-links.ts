@@ -26,7 +26,10 @@ import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-pa
 import { GatewayMethodError } from '../core/method-error.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
-import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
+import {
+  observeWorkGraphSessionState,
+  pendingObservationFromNativeResult,
+} from '../work-graph/session-nodes.js';
 
 import { autoLinksChanged, projectRecordRepos } from './session-links-projection.js';
 import {
@@ -166,6 +169,8 @@ export type SessionRow = SessionPrEvidence & {
   generation?: string;
   name?: string;
   workerManaged?: boolean;
+  pendingRequestSince?: string;
+  pendingKnown?: boolean;
 };
 
 /** The record for a session row, only when the row's node and owner both match it. */
@@ -252,7 +257,7 @@ export function decorateNativeResult(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
   if ('session' in result && result.session && typeof result.session === 'object') {
     const session = withCheckedHostFields(result.session as SessionRow);
-    noteSessionState(session);
+    noteSessionState({ ...session, ...pendingObservationFromNativeResult(result, session) });
     const { cardReceipts } = rowRecord(session) ?? {};
     return {
       ...result,

@@ -36,8 +36,12 @@ const session = (
   name: `s${n}`,
   ...extra,
 });
-const child = (n: number, parent: number, state: SessionControlPlaneSession['state']) =>
-  session(n, state, { hierarchy: { parentSessionId: id(parent) } });
+const child = (
+  n: number,
+  parent: number,
+  state: SessionControlPlaneSession['state'],
+  extra: Partial<SessionControlPlaneSession> = {},
+) => session(n, state, { ...extra, hierarchy: { parentSessionId: id(parent) } });
 /** Indented `name(status total/active/attention)` lines, plus `<-parent` when promoted. */
 const shape = (nodes: SessionTreeNode<SessionControlPlaneSession>[]): string[] =>
   nodes.flatMap((node) => [
@@ -49,7 +53,7 @@ test('hierarchy nests children and rolls status and attention up to each parent'
   const sessions = [
     session(1, 'idle'),
     child(2, 1, 'running'),
-    child(3, 1, 'waiting'),
+    child(3, 1, 'waiting', { pendingRequestSince: AT }),
     child(4, 3, 'idle'),
     session(5, 'idle', { pendingRequestSince: AT }),
   ];
@@ -117,7 +121,7 @@ test('repo, PR / work, and flat groupings bucket every session exactly once', ()
   });
   const sessions = [
     session(1, 'idle', { workLinks: links({ repo: 'deeeed/farmslot', prs: [pr('o/r', 9)] }) }),
-    child(2, 1, 'waiting'),
+    child(2, 1, 'waiting', { pendingRequestSince: AT }),
     session(3, 'idle', {
       workLinks: links({
         project: 'audiolab',

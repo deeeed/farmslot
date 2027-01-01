@@ -24,6 +24,11 @@ test('nativeSessionHasPendingRequest ignores transient waiting without unanswere
     'an explicit empty live request list overrides a stale list timestamp',
   );
   assert.equal(
+    nativeSessionHasPendingRequest({ state: 'waiting' }, [], { pendingRequests: 1 }),
+    true,
+    'metadataOmitted.pendingRequests > 0 preserves attention even when pendingRequests array is empty',
+  );
+  assert.equal(
     nativeSessionHasPendingRequest({ state: 'waiting' }, [
       { request: { id: 'req-1' }, responseState: 'unknown' },
     ]),

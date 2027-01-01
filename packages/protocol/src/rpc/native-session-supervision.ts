@@ -55,11 +55,13 @@ export interface NativeSessionTargetRef {
 export function nativeSessionHasPendingRequest(
   session: NativeSessionPendingRequestSignal | null | undefined,
   pendingRequests?: readonly NativeSessionPendingRequestEvent[],
+  metadataOmitted?: { pendingRequests?: number } | null,
 ): boolean {
   if (!session) return false;
   if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
     return false;
   }
+  if ((metadataOmitted?.pendingRequests ?? 0) > 0) return true;
   if (pendingRequests !== undefined) {
     return pendingRequests.some((event) => Boolean(event.request) && !event.responseState);
   }

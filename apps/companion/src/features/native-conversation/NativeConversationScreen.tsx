@@ -118,7 +118,11 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
         <NativeSessionInfoSheet {...props.details} analytics={meta.sessionAnalytics} />
       ) : null}
       <VoiceClipCellsProvider value={voice.cells}>
-        <LivePlanCardsProvider cards={meta.artifacts} onSelect={handleSelectArtifact}>
+        <LivePlanCardsProvider
+          cards={meta.artifacts}
+          pendingRequests={vm.requests}
+          onSelect={handleSelectArtifact}
+        >
           <NativeConversationBody
             screenProps={props}
             displayMode={displayModeController.mode}

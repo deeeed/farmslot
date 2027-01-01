@@ -403,7 +403,11 @@ test('the collapsed rail still surfaces untiled alerts, and state pills filter t
   const host = makeHost({
     _railCollapsed: true,
     _nativeSessions: [
-      makeNative('n-wait', { name: 'agent-wait', state: 'waiting' }),
+      makeNative('n-wait', {
+        name: 'agent-wait',
+        state: 'waiting',
+        pendingRequestSince: '2026-12-07T11:59:00.000Z',
+      }),
       makeNative('n-stale', { name: 'agent-stale', state: 'running' }),
       makeNative('n-ok', { name: 'agent-ok', state: 'running' }),
     ],
@@ -452,7 +456,11 @@ test('Running, Active and Idle pills filter in one click and combine with search
   const host = makeHost({
     _nativeSessions: [
       makeNative('n-run', { name: 'agent-run', state: 'running' }),
-      makeNative('n-wait', { name: 'agent-wait', state: 'waiting' }),
+      makeNative('n-wait', {
+        name: 'agent-wait',
+        state: 'waiting',
+        pendingRequestSince: '2026-12-07T11:59:00.000Z',
+      }),
       makeNative('n-idle', { name: 'agent-idle', state: 'idle' }),
       makeNative('n-closed', { name: 'agent-closed', state: 'closed' }),
     ],
@@ -507,7 +515,13 @@ test('toolbar slot selectors and tiled grid panes render attention dots, borders
     _availableSlots: ['node-a-1', 'node-a-2'],
     _selectedSlots: ['node-a-1', 'node-a-2'],
     _selectedNativeSessions: [{ sessionId: 'n-wait', executionNodeId: 'node-a' }],
-    _nativeSessions: [makeNative('n-wait', { name: 'agent-wait', state: 'waiting' })],
+    _nativeSessions: [
+      makeNative('n-wait', {
+        name: 'agent-wait',
+        state: 'waiting',
+        pendingRequestSince: '2026-12-07T11:59:00.000Z',
+      }),
+    ],
     _runs: [
       makeRun('run-blocked', { slotId: 'node-a-1', status: 'blocked' }),
       makeRun('run-ok', { slotId: 'node-a-2', status: 'monitoring' }),
@@ -538,7 +552,11 @@ test('closed/failed native sessions never inflate Needs input, transport filter 
     _nativeSessions: [
       makeNative('n-dead-failed', { name: 'dead-failed', state: 'failed', error: 'crashed' }),
       makeNative('n-dead-closed', { name: 'dead-closed', state: 'closed', error: 'exited' }),
-      makeNative('n-live-wait', { name: 'live-wait', state: 'waiting' }),
+      makeNative('n-live-wait', {
+        name: 'live-wait',
+        state: 'waiting',
+        pendingRequestSince: '2026-12-07T11:59:00.000Z',
+      }),
     ],
     _layout: '2x1',
     _selectedSlots: ['', ''],
@@ -569,7 +587,7 @@ test('collapsed rail alerts carry full reasons in their tooltips without repeati
   mockSlots = [makeSlot('node-a-1', { currentRunId: 'run-decision' })];
   mockNativeSnapshots.clear();
   mockNativeSnapshots.set('node-a:n-approve', {
-    pendingRequests: [{ id: 'req-1' }],
+    pendingRequests: [{ request: { id: 'req-1' } }],
   });
 
   const longDecisionTitle =
@@ -819,6 +837,7 @@ test('Tree, Repo, PR / Work and Flat lay the same sessions out four distinct way
       makeNative('child-a', {
         name: 'lane-a',
         state: 'waiting',
+        pendingRequestSince: '2026-12-07T11:59:00.000Z',
         hierarchy: { parentSessionId: parentId, parentExecutionNodeId: 'node-a' },
       }),
       makeNative('orphan', {

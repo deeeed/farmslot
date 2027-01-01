@@ -252,6 +252,7 @@ export async function workbenchList(
 /** Live parts of one chat: its task files and its open request. Each is optional on its own. */
 async function readLiveChat(
   record: WorkbenchRecord,
+  liveState: NativeSessionSummary['state'] | undefined,
   principal: Principal | undefined,
 ): Promise<{ task?: SessionTaskRead; live?: LiveAttention }> {
   if (record.ref.entity !== 'native' || record.foreignRedacted) return {};
@@ -264,7 +265,7 @@ async function readLiveChat(
   };
   const [task, live] = await Promise.all([
     links?.task ? readNativeSessionTask(links).catch(unavailable) : undefined,
-    principal && record.attention.direct
+    principal && (record.attention.direct || liveState === 'waiting')
       ? readNativeAttention(record.ref, principal).catch(unavailable)
       : undefined,
   ]);
@@ -278,13 +279,17 @@ async function buildLiveDetail(
   principal: Principal | undefined,
   runs: readonly Run[],
 ): Promise<WorkbenchGetResult> {
-  const { task, live } = await readLiveChat(item.record, principal);
-  const run = ({ ref }: WorkbenchRecord) =>
-    ref.entity === 'run' ? runs.find((candidate) => candidate.id === ref.runId) : undefined;
   const sessionOf = (nodeId: string, sessionId: string) =>
     inputs.liveNativeSessions.find(
       (session) => session.executionNodeId === nodeId && session.id === sessionId,
     );
+  const liveState =
+    item.record.ref.entity === 'native'
+      ? sessionOf(item.record.ref.executionNodeId, item.record.ref.sessionId)?.state
+      : undefined;
+  const { task, live } = await readLiveChat(item.record, liveState, principal);
+  const run = ({ ref }: WorkbenchRecord) =>
+    ref.entity === 'run' ? runs.find((candidate) => candidate.id === ref.runId) : undefined;
   const result = buildWorkbenchDetail(item, snapshot, {
     runById: (id) => runs.find((candidate) => candidate.id === id),
     linkRecordBySession: (nodeId, sessionId) =>
