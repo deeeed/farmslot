@@ -118,6 +118,7 @@ test('a supervised gateway installs, builds and then restarts on the new commit'
       // The supervisor may end the worker here, so the finished record has to be on disk.
       const { phase } = JSON.parse(readFileSync(record, 'utf8'));
       steps.push(['restart', phase, existsSync(`${record}.lock`)]);
+      return true;
     },
   });
   assert.equal(result.phase, 'complete');

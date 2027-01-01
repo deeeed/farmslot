@@ -16,7 +16,17 @@ import test from 'node:test';
 
 import type { CheckoutUpdateOperation } from '@farmslot/protocol';
 
-import { readCheckoutUpdate, watchCheckoutUpdateChanges } from './gateway-update.js';
+import {
+  admitDisruptiveStep,
+  cancelGatewayDrain,
+  isGatewayDraining,
+} from '../core/gateway-drain.js';
+
+import {
+  readCheckoutUpdate,
+  restartWhenDrained,
+  watchCheckoutUpdateChanges,
+} from './gateway-update.js';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -170,6 +180,28 @@ test('a rollback that local edits block still ends the stopped update', async (t
   assert.match(operation?.message ?? '', /Could not restore/);
   assert.equal(readFileSync(path.join(c.root, 'file.txt'), 'utf8'), 'local edit\n');
   assert.equal(existsSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock')), false);
+});
+
+test('an update restarts only after the steps in flight finish', async (t) => {
+  const c = checkout(t);
+  t.after(() => cancelGatewayDrain());
+  const step = { runId: 'run-1', step: 'dispatch', stillWanted: () => true };
+  c.write({ phase: 'complete', localSha: c.oldSha, targetSha: c.headSha });
+
+  const release = await admitDisruptiveStep(step);
+  await restartWhenDrained(c.root, 300, () => assert.fail('exited with a step in flight'));
+  assert.equal(isGatewayDraining(), false, 'a drain that ran out reopens admissions');
+  const blocked = await readCheckoutUpdate(c.root);
+  assert.equal(blocked?.gatewayRestartRequired, true);
+
+  let exited = false;
+  const restarting = restartWhenDrained(c.root, 5000, () => (exited = true));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(exited, false);
+  release?.();
+  await restarting;
+  assert.equal(exited, true);
+  assert.match((await readCheckoutUpdate(c.root))?.message ?? '', /updated to/);
 });
 
 test('owning atomic operation and Git ref writes notify without viewer polling', async (t) => {
