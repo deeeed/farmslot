@@ -1,5 +1,7 @@
 import { isSkillOnlyRun, type ResultPackageManifest, type Run } from '@farmslot/protocol';
 
+import { isSkillOnlyPackage } from '../../evals/trial-comparison-eligibility.js';
+
 const refuseSkillOnly = (): never => {
   throw new Error(
     'A skill-only run cannot be an eval reference: no gateway controlled its worker.',
@@ -23,9 +25,5 @@ export async function refuseSkillOnlyPackage(
   pkg: Pick<ResultPackageManifest, 'runId' | 'source'>,
   findRun: (runId: string) => Promise<Run | undefined>,
 ): Promise<void> {
-  const source = pkg.source.kind === 'prior-run' ? pkg.source.runId : undefined;
-  for (const runId of [pkg.runId, source]) {
-    const run = runId === undefined ? undefined : await findRun(runId);
-    if (run && isSkillOnlyRun(run)) refuseSkillOnly();
-  }
+  if (await isSkillOnlyPackage(pkg, findRun)) refuseSkillOnly();
 }

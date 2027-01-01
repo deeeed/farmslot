@@ -14,13 +14,7 @@ import { publishBundleDirectory, recordBundleBytes } from './charge-cache.js';
 import { atomicJson, physicalBytes, readOptional } from './io.js';
 import { commitRetainedPayloads } from './payload-completion.js';
 import { readRetainedRunBundle } from './reader.js';
-import {
-  bundleDirectory,
-  type CaptureIntent,
-  captureIntentsDirectory,
-  type MaterializeRunBundleRequest,
-  type RunBundleStore,
-} from './types.js';
+import { bundleDirectory, type CaptureIntent, type MaterializeRunBundleRequest } from './types.js';
 
 /**
  * An earlier capture could pair acquired media's digest with a stale staging copy's size. Its
@@ -108,23 +102,6 @@ async function resolvePriorIntent(
     }
   }
   return prior;
-}
-
-export function captureIntentPath(store: RunBundleStore, runId: string, captureKey: string) {
-  return path.join(captureIntentsDirectory(store), `${sha256Text(`${runId}:${captureKey}`)}.json`);
-}
-
-/**
- * Whether a capture stopped between its first commit, which saves the run, and its last, which
- * follows the media transfer. Housekeeping removes finished intents, so none means finished.
- */
-export async function isCaptureUnfinished(
-  store: RunBundleStore,
-  runId: string,
-  captureKey: string,
-): Promise<boolean> {
-  const raw = await readOptional(captureIntentPath(store, runId, captureKey));
-  return raw !== undefined && (JSON.parse(raw) as CaptureIntent).committed !== true;
 }
 
 export async function loadOrCreateCaptureIntent(

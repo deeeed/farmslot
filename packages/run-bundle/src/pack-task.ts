@@ -93,6 +93,7 @@ interface PackContext {
   taskKey: string;
   scrubber: PackTaskScrubber;
   replacePaths: (text: string) => string;
+  renamed: readonly { from: string; to: string }[];
   entries: Record<string, RunBundleEntryMeta>;
   missingData: string[];
 }
@@ -119,6 +120,25 @@ function pathReplacer(taskDirs: readonly string[], repoRoots: readonly string[])
     patterns.reduce((out, { pattern, marker }) => out.replace(pattern, marker), text);
 }
 
+/**
+ * A scrubbed text and a scrubbed file name hold different markers, so a path in a text would no
+ * longer name its file. Gives each renamed file or directory as the texts spell it, and its name.
+ */
+function renamedNames(files: readonly TaskTreeFile[], scrubber: PackTaskScrubber) {
+  const names = new Map<string, string>();
+  for (const { original, relative } of files) {
+    const packed = relative.split('/');
+    for (const [index, name] of original.split('/').entries()) {
+      const to = packed[index]!;
+      const from = name === to ? to : scrubber.text(name, 'text').text;
+      if (from && from !== to) names.set(from, to);
+    }
+  }
+  return [...names]
+    .map(([from, to]) => ({ from, to }))
+    .sort((a, b) => b.from.length - a.from.length);
+}
+
 function writeEntry({ bundleDir, entries }: PackContext, key: string, content: string): void {
   const target = path.join(bundleDir, key);
   mkdirSync(path.dirname(target), { recursive: true });
@@ -136,7 +156,7 @@ function scrubText(
   if (refused === 'duplicate-json-key')
     refusePack(`${label} repeats a key inside one JSON object.`);
   if (refused) refusePack(`${label} matches ${refused}.`);
-  return text;
+  return context.renamed.reduce((out, { from, to }) => out.replaceAll(from, to), text);
 }
 
 const textKind = (file: string) =>
@@ -420,6 +440,7 @@ function packTaskDirectory(request: PackTaskRequest): PackTaskResult {
       [taskDir, path.resolve(request.taskDir)],
       git.root ? [git.root] : [],
     ),
+    renamed: renamedNames(files, request.scrubber),
     entries: {},
     missingData,
   };

@@ -7,6 +7,17 @@ import { bold, cyan, dim, green, yellow } from '../colors.js';
 import { createEmitter } from '../envelope.js';
 import { OutputContext } from '../output.js';
 
+/** The reader's own message names the file under this user's home. */
+function refuseUnreadable(): never {
+  throw Object.assign(
+    new Error("Refusing to pack: a file with this machine's secrets cannot be read."),
+    {
+      code: 'PACK_TASK_REFUSED',
+      userAction: 'Check that the Farmslot credential and provider files are readable JSON.',
+    },
+  );
+}
+
 interface PackTaskOptions {
   output?: string;
   transcript?: string;
@@ -36,7 +47,7 @@ export function registerRunsPackTaskCommand(runs: Command): void {
           transcriptPath: opts.transcript,
           project: opts.project,
           repo: opts.repo,
-          scrubber: taskScrubber(await traceScrubInputs(hostScrubStores())),
+          scrubber: taskScrubber(await traceScrubInputs(hostScrubStores()).catch(refuseUnreadable)),
         });
         const report = { ...result, bundleId: manifest.bundleId, origin: manifest.runs[0]?.origin };
         if (emit.machine) {

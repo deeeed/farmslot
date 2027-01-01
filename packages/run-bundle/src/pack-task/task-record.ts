@@ -125,13 +125,13 @@ export function taskDescription(taskMarkdown: string): string {
   return lines.join('\n').trim();
 }
 
-/** An optional input field: absent or null stays out of the run, and a malformed one is refused. */
+/** An optional input field: an absent one stays out of the run, and a malformed one is refused. */
 function supplied<T>(
   value: unknown,
   parse: (value: unknown) => T | undefined,
   field: string,
 ): T | undefined {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined) return undefined;
   return parse(value) ?? refusePack(`${field} is not valid.`);
 }
 const anyText = (value: unknown) => (typeof value === 'string' ? value : undefined);
@@ -239,8 +239,8 @@ export function readLiveCost(raw: string): Partial<RunMetrics> {
     sessionTotalTokens: amount('totalTokens'),
   };
   return {
-    runner: supplied(cost.runner, text, `${file} runner`) ?? null,
-    model: supplied(cost.model, text, `${file} model`) ?? null,
+    runner: supplied(cost.runner ?? undefined, text, `${file} runner`) ?? null,
+    model: supplied(cost.model ?? undefined, text, `${file} model`) ?? null,
     ...defined(amounts),
   };
 }
@@ -251,14 +251,7 @@ function ledgerCriterion(
   schemaVersion: AcceptanceStatusLedger['schemaVersion'],
 ): AcceptanceCriterionStatus {
   const { id, verdict, evidence, recipeNodes, proofMode, evidenceClass, note } = row;
-  const { kind, assertionIndices, retainedFrom, recipeRunId } = row;
-  const moments = row.moments?.map?.(({ recipeRunId: run, videoDigest, traceIndex }) => ({
-    recipeRunId: run,
-    videoDigest,
-    traceIndex,
-  }));
-  const execution = { kind, assertionIndices, moments, retainedFrom, recipeRunId };
-  return {
+  const common = {
     id,
     text: row.text,
     verdict,
@@ -266,8 +259,15 @@ function ledgerCriterion(
     recipeNodes,
     ...defined({ proofMode, evidenceClass, note }),
     ...defined({ updatedAt: text(row.updatedAt), parentId: text(row.parentId) }),
-    ...(schemaVersion === 2 ? defined(execution) : {}),
   };
+  if (schemaVersion === 1) return common;
+  const { kind, assertionIndices, retainedFrom, recipeRunId } = row;
+  const moments = row.moments?.map(({ recipeRunId: run, videoDigest, traceIndex }) => ({
+    recipeRunId: run,
+    videoDigest,
+    traceIndex,
+  }));
+  return { ...common, ...defined({ kind, assertionIndices, moments, retainedFrom, recipeRunId }) };
 }
 
 /** Schema 2 requires the capture state, which `AcceptanceStatusLedger` does not declare. */

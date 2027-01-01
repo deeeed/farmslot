@@ -289,6 +289,7 @@ test('a refused task leaves no file', async (t) => {
       /private name/,
     ],
     ['bad runner', ({ write }) => write('artifacts/live-cost.json', '{"runner":3}'), /runner/],
+    ['null outcome', ({ write }) => write('SIGNAL.json', signal({ outcome: null })), /outcome/],
     ['bad outcome', ({ write }) => write('SIGNAL.json', signal({ outcome: 'ok' })), /outcome/],
     [
       'bad checklist event',
@@ -429,6 +430,7 @@ test('format words and checklist fields survive, and unknown ledger data does no
           recipeNodes: [],
           updatedAt: '2026-12-01T11:00:00.000Z',
           kind: { private: 'x' },
+          moments: [null],
         },
       ],
     }),
@@ -458,26 +460,62 @@ test('an import that stopped before its media was retained is finished by the ne
   const retentionStore = await fixtureBundleStore(farm);
   const bundlePath = pack().outputPath;
   const load = () => importBundle({ farmslotRoot: farm, bundlePath, mode: 'seed', retentionStore });
-  const [id] = (await load()).importedRunIds;
-  const run = readRun(farm, id!);
-  const retained = await readRetainedRunBundle(retentionStore, run.artifactBundle!, id!);
-  const payload = path.join(retained.directory, `tasks/${id}/artifacts/shot.png`);
-  const bytes = readFileSync(payload);
+  const id = (await load()).importedRunIds[0]!;
+  const live = path.join(farm, '.runs', `${id}.json`);
+  const archived = path.join(farm, '.runs', 'archive', `${id}.json`);
+  const retainedImage = async (run: Run) =>
+    path.join(
+      (await readRetainedRunBundle(retentionStore, run.artifactBundle!, id)).directory,
+      `tasks/${id}/artifacts/shot.png`,
+    );
 
-  // The state a stopped import leaves: the run is saved, its image is still in the task copy.
-  rmSync(payload, { force: true });
-  writeFileSync(path.join(path.dirname(run.taskFile!), 'artifacts/shot.png'), bytes);
-  const intents = path.join(farm, '.runs', 'bundle-intents');
-  const [intent] = readdirSync(intents).filter((file) => file.endsWith('.json'));
-  const saved = JSON.parse(readFileSync(path.join(intents, intent!), 'utf8'));
-  writeFileSync(path.join(intents, intent!), JSON.stringify({ ...saved, committed: false }));
+  for (const record of [live, archived]) {
+    // What a stopped import leaves: the run lists its image as missing, and the task copy has it.
+    // Housekeeping has since removed the capture's own state.
+    const run = readRun(farm, id);
+    const payload = await retainedImage(run);
+    const bytes = readFileSync(payload);
+    rmSync(payload, { force: true });
+    writeFileSync(path.join(path.dirname(run.taskFile!), 'artifacts/shot.png'), bytes);
+    rmSync(path.join(farm, '.runs', 'bundle-intents'), { recursive: true });
+    run.output!.retentionMissingData = ['missing:artifacts/shot.png'];
+    rmSync(live);
+    mkdirSync(path.dirname(record), { recursive: true });
+    writeFileSync(record, JSON.stringify(run));
 
-  const resumed = await load();
-  assert.deepEqual(resumed.importedRunIds, [id]);
-  assert.equal(resumed.existingRunIds, undefined);
-  assert.deepEqual(readFileSync(payload), bytes);
-  assert.deepEqual(readRun(farm, id!).output?.retentionMissingData, []);
-  assert.deepEqual((await load()).existingRunIds, [id]);
+    const resumed = await load();
+    assert.deepEqual(resumed.importedRunIds, [id]);
+    assert.equal(resumed.existingRunIds, undefined);
+    const finished: Run = JSON.parse(readFileSync(record, 'utf8'));
+    assert.deepEqual(finished.output?.retentionMissingData, []);
+    assert.deepEqual(readFileSync(await retainedImage(finished)), bytes);
+    assert.deepEqual((await load()).existingRunIds, [id]);
+  }
+  assert.equal(existsSync(live), false);
+});
+
+test('a path in a text still names its file after both are scrubbed', (t) => {
+  const { pack, write } = fixture(t, false);
+  write('artifacts/alice_shot.png', Buffer.from([0x89, 0x50, 0, 2]));
+  write('artifacts/alice/log.txt', 'x\n');
+  const evidence = ['artifacts/alice_shot.png', 'artifacts/alice/log.txt'];
+  write('SIGNAL.json', signal({ evidence: { artifacts: evidence } }));
+  write('artifacts/review.html', `<img src="alice_shot.png"> by alice_shot\n`);
+  const { outputPath, runId, manifest } = pack({
+    scrubber: {
+      text: (content) => ({ text: content.replaceAll('alice', '[REDACTED:username]') }),
+      name: (name) => ({ text: name.replaceAll('alice', 'REDACTED-username') }),
+    },
+  });
+  const named = packedRun(t, outputPath, runId).metrics.terminalEvidence?.artifacts ?? [];
+  assert.equal(named.length, 2);
+  for (const file of named) assert.ok(manifest.entries[`tasks/${runId}/${file}`], file);
+  const unpacked = unpackFarmrunArchive(outputPath);
+  t.after(() => rmSync(path.dirname(unpacked), { recursive: true, force: true }));
+  assert.match(
+    readFileSync(path.join(unpacked, 'tasks', runId, 'artifacts/review.html'), 'utf8'),
+    /src="REDACTED-username_shot\.png"/,
+  );
 });
 
 test('a bundle cannot import a trial link, lose its task files or hide a failure', async (t) => {

@@ -54,6 +54,8 @@ export function checkSkillOnlyEntries(
   assertSafeRunId(manifest.bundleId);
   for (const entry of entries) {
     if (!isSkillOnlyOrigin(entry.origin)) throw new Error('Bundle has an invalid run origin.');
+    if (!entry.taskKey || !manifest.entries[`tasks/${entry.taskKey}/TASK.md`])
+      throw new Error('Skill-only bundle has no task files.');
     assertTranscripts(entry, manifest);
   }
   return true;
@@ -74,16 +76,18 @@ export function existingSkillOnlyRun(
   runsDir: string,
   manifest: RunBundleManifest,
   entry: RunBundleRunEntry,
-): string | undefined {
+): { id: string; record: string } | undefined {
   if (!entry.origin) return undefined;
   const modes: RunBundleImportMode[] = ['seed', 'reference-only'];
   return modes
     .map((mode) => skillOnlyRunId(manifest.bundleId!, entry.originalRunId, mode))
-    .find((id) =>
-      [runsDir, path.join(runsDir, 'archive')].some((dir) =>
-        existsSync(path.join(dir, `${id}.json`)),
-      ),
-    );
+    .flatMap((id) =>
+      [runsDir, path.join(runsDir, 'archive')].map((dir) => ({
+        id,
+        record: path.join(dir, `${id}.json`),
+      })),
+    )
+    .find(({ record }) => existsSync(record));
 }
 
 /** Copies the entry's listed transcripts into the session archive and adds refs to the run. */

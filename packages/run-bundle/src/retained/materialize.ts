@@ -16,11 +16,7 @@ import { assertSafeBundleSegment } from '../safe-paths.js';
 
 import { acquisitionBytes } from './acquisition-scan.js';
 import { chargedCaptureBytes } from './admission.js';
-import {
-  captureIntentPath,
-  loadOrCreateCaptureIntent,
-  resumeExistingCapture,
-} from './capture-intent.js';
+import { loadOrCreateCaptureIntent, resumeExistingCapture } from './capture-intent.js';
 import {
   type ArtifactStageContext,
   type StageBudgetState,
@@ -42,6 +38,7 @@ import {
   assertPolicy,
   bundleDirectory,
   type CaptureIntent,
+  captureIntentsDirectory,
   DEFAULT_RUN_BUNDLE_RETENTION,
   hasCode,
   type MaterializedRunBundle,
@@ -185,7 +182,10 @@ async function captureBundleUnderLock(
   const { store, run } = request;
   await archiveCaptureMedia(request, acquisitionSize);
   const taskKey = run.id;
-  const intentPath = captureIntentPath(store, run.id, request.captureKey);
+  const intentPath = path.join(
+    captureIntentsDirectory(store),
+    `${sha256Text(`${run.id}:${request.captureKey}`)}.json`,
+  );
   const { intent, historyFile } = await loadOrCreateCaptureIntent(request, intentPath);
   if (intent.bundleDigest) return resumeExistingCapture(request, intent, intentPath, taskKey);
   const stage = path.join(store.root, 'staging', intent.bundleId);
@@ -298,7 +298,10 @@ export async function materializeRunBundle(
     return withBundleLock(store, STORE_LOCK, { label: `commit of run ${run.id}` }, async () => {
       await readRetainedRunBundle(store, captured.ref, run.id);
       await request.commit(captured.ref, missingData);
-      const intentPath = captureIntentPath(store, run.id, request.captureKey);
+      const intentPath = path.join(
+        captureIntentsDirectory(store),
+        `${sha256Text(`${run.id}:${request.captureKey}`)}.json`,
+      );
       const intent: CaptureIntent = JSON.parse(await readFile(intentPath, 'utf8'));
       intent.committed = true;
       intent.runJson = '';

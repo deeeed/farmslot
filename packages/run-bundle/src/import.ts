@@ -40,7 +40,6 @@ import { applyImportMode } from './import-mode.js';
 import { assertManifestEntryPathMatchesKey, restoreTaskTree } from './import-task-tree.js';
 import { resolveRunsDir } from './paths.js';
 import {
-  isCaptureUnfinished,
   materializeRunBundle,
   openRunBundleStore,
   parseRunBundleMissingData,
@@ -121,12 +120,11 @@ function importRecordPath(runsDir: string, runId: string, mode: RunBundleImportM
 
 /** Re-read after artifact work and retain displaced rows without yielding before replacement. */
 function persistImportedRunRecord(
-  runsDir: string,
   run: Run,
   historySource: string,
   mode: RunBundleImportMode,
+  record: string,
 ): void {
-  const record = importRecordPath(runsDir, run.id, mode);
   let retired: RunDecision[] = [];
   let displaced: Buffer | undefined;
   if (mode === 'mirror' && existsSync(record)) {
@@ -210,14 +208,12 @@ interface ImportContext {
   openStore(): Promise<RunBundleStore>;
 }
 
-/** One bundle has one capture per imported run, so a repeated import resumes it. */
-const captureKey = (manifest: RunBundleManifest, runId: string) =>
-  `import:${manifest.bundleId}:${runId}`;
-
 interface StagedRun {
   entry: RunBundleRunEntry;
   run: Run;
   historySource: string;
+  /** The run file of an import being resumed. It can be in the archive by now. */
+  record?: string;
 }
 
 function stageRun(
@@ -247,8 +243,6 @@ function stageRun(
     throw new Error(`Decision history missing for run ${bundled.id}`);
   const staged = (next: Run): StagedRun => ({ entry, run: next, historySource });
   if (entry.taskKey) {
-    if (entry.origin && !manifest.entries[`tasks/${entry.taskKey}/TASK.md`])
-      throw new Error('Skill-only bundle has no task files.');
     const taskFile = restoreTaskTree({
       bundleDir,
       farmslotRoot: request.farmslotRoot,
@@ -285,13 +279,15 @@ function importedArtifacts(manifest: RunBundleManifest, taskKey: string, run: Ru
     });
 }
 
-async function saveStagedRun(context: ImportContext, { entry, run, historySource }: StagedRun) {
+async function saveStagedRun(context: ImportContext, staged: StagedRun) {
+  const { entry, run, historySource } = staged;
   const { bundleDir, manifest, request, runsDir } = context;
+  const record = staged.record ?? importRecordPath(runsDir, run.id, request.mode);
   let next = run;
   const persist = () => {
     const stripped = stripRunnerSessionArchives(next);
     const restored = restoreTranscripts({ bundleDir, runsDir, manifest, entry, run: stripped });
-    persistImportedRunRecord(runsDir, restored, historySource, request.mode);
+    persistImportedRunRecord(restored, historySource, request.mode, record);
   };
   if (!entry.taskKey || !next.taskFile) {
     // Imported missing data stays unavailable; it never points back into the source gateway.
@@ -303,10 +299,7 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
   const taskDir = path.dirname(next.taskFile);
   const artifacts = importedArtifacts(manifest, entry.taskKey, next);
   // Artifact capture needs the incoming journal, but displaced rows must wait for commit.
-  next.decisionHistoryCount = mergeDecisionHistoryFile(
-    historySource,
-    decisionHistoryFile(importRecordPath(runsDir, next.id, request.mode)),
-  );
+  next.decisionHistoryCount = mergeDecisionHistoryFile(historySource, decisionHistoryFile(record));
   const { missingData } = await materializeRunBundle({
     store: await context.openStore(),
     farmslotRoot: request.farmslotRoot,
@@ -315,7 +308,7 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
     artifacts,
     stagingBytes: artifacts.reduce((bytes, artifact) => bytes + artifact.sizeBytes, 0) * 2,
     manifestDigest: next.output?.manifestDigest ?? sha256Text(JSON.stringify(artifacts)),
-    captureKey: captureKey(manifest, next.id),
+    captureKey: `import:${manifest.bundleId}:${next.id}`,
     commit: async (ref, unretained) => {
       next = {
         ...next,
@@ -351,23 +344,30 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
   }
 }
 
-/** Finishes an import of this pack that stopped before its media was retained. */
+/**
+ * Finishes an import of this pack that stopped before its media was retained. The record saved
+ * before the transfer lists that media as missing, and its task copy is deleted only afterwards.
+ */
 async function resumeImport(
   context: ImportContext,
   entry: RunBundleRunEntry,
-  runId: string,
+  record: string,
 ): Promise<boolean> {
-  const { bundleDir, manifest, runsDir } = context;
-  const record = path.join(runsDir, `${runId}.json`);
-  const key = captureKey(manifest, runId);
-  if (!existsSync(record) || !(await isCaptureUnfinished(await context.openStore(), runId, key)))
-    return false;
   const run = JSON.parse(readFileSync(record, 'utf-8')) as Run;
+  const waiting = (run.output?.retentionMissingData ?? []).some((item) => {
+    const { reason, path: file } = parseRunBundleMissingData(item);
+    return (
+      reason === 'missing' &&
+      run.taskFile &&
+      existsSync(resolvePathInsideRoot(path.dirname(run.taskFile), file))
+    );
+  });
+  if (!waiting) return false;
   const historySource = resolvePathInsideRoot(
-    path.resolve(bundleDir),
+    path.resolve(context.bundleDir),
     decisionHistoryFile(entry.runPath),
   );
-  await saveStagedRun(context, { entry, run, historySource });
+  await saveStagedRun(context, { entry, run, historySource, record });
   return true;
 }
 
@@ -382,9 +382,9 @@ async function importRuns(context: ImportContext): Promise<RunBundleImportResult
     const existing = existingSkillOnlyRun(runsDir, manifest, entry);
     if (!existing) pending.push(entry);
     else {
-      idMap[entry.originalRunId] = existing;
-      const resumed = await resumeImport(context, entry, existing);
-      (resumed ? resumedRunIds : existingRunIds).push(existing);
+      idMap[entry.originalRunId] = existing.id;
+      const resumed = await resumeImport(context, entry, existing.record);
+      (resumed ? resumedRunIds : existingRunIds).push(existing.id);
     }
   }
   const staged = pending.map((entry) => stageRun(context, entry, idMap));

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -46,6 +46,9 @@ export function packFarmrunDirectory(
   const tar = resolveTool('tar', ['/usr/bin']);
   const tmpTar = `${path.resolve(outputPath)}.tar.tmp`;
   mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
+  // The tools name full paths in their errors.
+  const reason = ({ status, stderr, stdout }: SpawnSyncReturns<string>) =>
+    anonymous ? `exit code ${status}` : stderr || stdout || 'unknown error';
   const owner = anonymous ? ['--numeric-owner', '--no-xattrs'] : [];
   const tarResult = spawnSync(tar, [...owner, '-cf', tmpTar, '-C', sourceDir, '.'], {
     stdio: 'pipe',
@@ -54,7 +57,7 @@ export function packFarmrunDirectory(
   });
   if (tarResult.status !== 0) {
     rmSync(tmpTar, { force: true });
-    throw new Error(`tar pack failed: ${tarResult.stderr || tarResult.stdout || 'unknown error'}`);
+    throw new Error(`tar pack failed: ${reason(tarResult)}`);
   }
   const zstdResult = spawnSync(zstd, ['-T0', '-q', '-f', '-o', outputPath, tmpTar], {
     stdio: 'pipe',
@@ -62,9 +65,7 @@ export function packFarmrunDirectory(
   });
   rmSync(tmpTar, { force: true });
   if (zstdResult.status !== 0) {
-    throw new Error(
-      `zstd pack failed: ${zstdResult.stderr || zstdResult.stdout || 'unknown error'}`,
-    );
+    throw new Error(`zstd pack failed: ${reason(zstdResult)}`);
   }
 }
 

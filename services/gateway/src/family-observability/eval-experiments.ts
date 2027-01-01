@@ -25,7 +25,7 @@ import {
   readOptionalRetainedRunText,
   retainedRunTaskDirectory,
 } from '../run-completion/retained-artifacts.js';
-import { getRun } from '../runs/store.js';
+import { getRunWithArchived } from '../runs/store.js';
 
 const EXPERIMENT_MANIFEST_RELATIVE_PATH = `artifacts/${EXPERIMENT_MANIFEST_FILENAME}` as const;
 
@@ -34,7 +34,7 @@ function projectedEligibility(
   { role, runId }: Pick<ResultPackageProjection, 'role' | 'runId'>,
   pkg: ResultPackageManifest,
 ) {
-  return packageComparisonEligibility(getRun(runId ?? pkg.runId ?? ''), { ...pkg, role });
+  return packageComparisonEligibility({ ...pkg, role }, getRunWithArchived, runId);
 }
 
 function sourceBacklinksForSource(
@@ -195,7 +195,7 @@ async function experimentManifestProjection(
       ...((pkg.harnessProfile ?? input.harnessProfile)
         ? { harnessProfile: pkg.harnessProfile ?? input.harnessProfile }
         : {}),
-      comparisonEligibility: projectedEligibility(input, pkg),
+      comparisonEligibility: await projectedEligibility(input, pkg),
       status: pkg.status,
       diff: pkg.diff,
       metrics: pkg.metrics,
