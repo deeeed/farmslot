@@ -99,7 +99,9 @@ export async function uploadRunBundleToGateway(
   const fetchFn = options.fetchImpl ?? gatewayFetch;
 
   const send = async (token: string | undefined): Promise<Response> => {
-    const body = Readable.toWeb(createReadStream(resolvedPath)) as BodyInit;
+    const body: NonNullable<RequestInit['body']> = Readable.toWeb(
+      createReadStream(resolvedPath),
+    ) as NonNullable<RequestInit['body']>;
     const init: StreamingFetchInit = {
       method: 'POST',
       headers: {
