@@ -80,10 +80,15 @@ as every other text file.
 ## Transcripts
 
 `--transcript <path>` adds one Claude, Codex, Pi, Antigravity (`transcript.jsonl` /
-`transcript_full.jsonl` or `stream.jsonl`) or Grok (`updates.jsonl`, `chat_history.jsonl`, or
+`transcript_full.jsonl` or `stream.jsonl`) or Grok (`chat_history.jsonl`, `updates.jsonl`, or
 `events.jsonl`) session file of at most 32 MiB. The command never looks for one. It is stored at
 `transcripts/<task key>/<session id>.jsonl`, and import puts it in the gateway's session archive,
 where `farmslot runs traces export` finds it.
+
+For Grok, all three session JSONL files pack and restore into the gateway session archive, but
+`farmslot runs traces export` converts Grok transcripts through the chat-history reader. Pass
+`chat_history.jsonl` when you want message turns exported in traces (`updates.jsonl` and
+`events.jsonl` archive as raw logs and export only a session header).
 
 ## Before sharing a pack
 

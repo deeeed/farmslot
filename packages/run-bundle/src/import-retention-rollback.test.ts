@@ -197,9 +197,13 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
   });
   const taskContent = '# Shared task\n';
   const runPath = `runs/${sourceRunId}.json`;
+  const artifactContent = 'report\n';
   const taskEntryPath = `tasks/${sourceRunId}/TASK.md`;
+  const artifactEntryPath = `tasks/${sourceRunId}/artifacts/report.md`;
+  mkdirSync(path.join(stageDir, 'tasks', sourceRunId, 'artifacts'), { recursive: true });
   writeFileSync(path.join(stageDir, runPath), runContent, 'utf8');
   writeFileSync(path.join(stageDir, taskEntryPath), taskContent, 'utf8');
+  writeFileSync(path.join(stageDir, artifactEntryPath), artifactContent, 'utf8');
   writeBundleManifest(
     stageDir,
     JSON.stringify({
@@ -228,13 +232,107 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
           sha256: sha256Text(taskContent),
           bytes: Buffer.byteLength(taskContent),
         },
+        [artifactEntryPath]: {
+          path: artifactEntryPath,
+          sha256: sha256Text(artifactContent),
+          bytes: Buffer.byteLength(artifactContent),
+        },
       },
     }),
   );
   const bundlePath = path.join(root, 'ordinary.farmrun');
   packFarmrunDirectory(stageDir, bundlePath);
 
-  // 1. Concurrent imports into the same destination: one fails capacity, one succeeds with higher policy.
+  // Build a mixed bundle (1 skill-only + 1 ordinary entry targeting the same projects/demo/tasks/dev/t1/TASK.md).
+  const skillRunId = '33333333-3333-4333-8333-333333333333';
+  const mixedStage = path.join(root, 'stage-mixed');
+  mkdirSync(path.join(mixedStage, 'runs'), { recursive: true });
+  mkdirSync(path.join(mixedStage, 'tasks', skillRunId), { recursive: true });
+  mkdirSync(path.join(mixedStage, 'tasks', sourceRunId, 'artifacts'), { recursive: true });
+  const skillRunContent = JSON.stringify({
+    id: skillRunId,
+    familyId: skillRunId,
+    lane: 'production',
+    flowType: 'dev',
+    status: 'done',
+    project: 'demo',
+    slotId: null,
+    taskFile: null,
+    steps: [],
+    decisions: [],
+    metrics: { nudgeCount: 0 },
+    createdAt: '2026-12-01T11:00:00.000Z',
+    updatedAt: '2026-12-01T12:00:00.000Z',
+  });
+  const skillRunPath = `runs/${skillRunId}.json`;
+  const skillTaskPath = `tasks/${skillRunId}/TASK.md`;
+  writeFileSync(path.join(mixedStage, skillRunPath), skillRunContent, 'utf8');
+  writeFileSync(path.join(mixedStage, skillTaskPath), '# Skill task\n', 'utf8');
+  writeFileSync(path.join(mixedStage, runPath), runContent, 'utf8');
+  writeFileSync(path.join(mixedStage, taskEntryPath), taskContent, 'utf8');
+  writeFileSync(path.join(mixedStage, artifactEntryPath), artifactContent, 'utf8');
+  writeBundleManifest(
+    mixedStage,
+    JSON.stringify({
+      version: 1,
+      profile: 'full',
+      exportedAt: '2026-12-01T12:00:00.000Z',
+      bundleId: '44444444-4444-4444-8444-444444444444',
+      source: { farmslotRoot: '/source-farm', runIds: [skillRunId, sourceRunId] },
+      remapPolicy: 'remap-ids',
+      runs: [
+        {
+          originalRunId: skillRunId,
+          runPath: skillRunPath,
+          taskKey: skillRunId,
+          origin: {
+            kind: 'skill-only',
+            attemptId: 'mixed-attempt-1',
+            repo: 'owner/demo',
+            baseSha: null,
+            headSha: null,
+          },
+        },
+        {
+          originalRunId: sourceRunId,
+          runPath,
+          taskKey: sourceRunId,
+          taskRelativePath: 'projects/demo/tasks/dev/t1/TASK.md',
+        },
+      ],
+      entries: {
+        [skillRunPath]: {
+          path: skillRunPath,
+          sha256: sha256Text(skillRunContent),
+          bytes: Buffer.byteLength(skillRunContent),
+        },
+        [skillTaskPath]: {
+          path: skillTaskPath,
+          sha256: sha256Text('# Skill task\n'),
+          bytes: Buffer.byteLength('# Skill task\n'),
+        },
+        [runPath]: {
+          path: runPath,
+          sha256: sha256Text(runContent),
+          bytes: Buffer.byteLength(runContent),
+        },
+        [taskEntryPath]: {
+          path: taskEntryPath,
+          sha256: sha256Text(taskContent),
+          bytes: Buffer.byteLength(taskContent),
+        },
+        [artifactEntryPath]: {
+          path: artifactEntryPath,
+          sha256: sha256Text(artifactContent),
+          bytes: Buffer.byteLength(artifactContent),
+        },
+      },
+    }),
+  );
+  const mixedBundlePath = path.join(root, 'mixed.farmrun');
+  packFarmrunDirectory(mixedStage, mixedBundlePath);
+
+  // 1. Concurrent mixed-vs-ordinary imports targeting the same ordinary task path serialize cleanly.
   const targetFarm = path.join(root, 'target-farm');
   mkdirSync(path.join(targetFarm, '.runs'), { recursive: true });
   const store = await openRunBundleStore({
@@ -244,10 +342,10 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
   });
   recordChargedStoreBytes(store.root, DEFAULT_RUN_BUNDLE_RETENTION.maxStoreBytes + 1024 ** 3);
 
-  const [failing, succeeding] = await Promise.allSettled([
+  const [failingMixed, succeedingOrdinary] = await Promise.allSettled([
     importBundle({
       farmslotRoot: targetFarm,
-      bundlePath,
+      bundlePath: mixedBundlePath,
       mode: 'seed',
       retentionStore: store,
       retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION },
@@ -260,8 +358,8 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
       retentionPolicy: { ...DEFAULT_RUN_BUNDLE_RETENTION, maxStoreBytes: 60 * 1024 ** 3 },
     }),
   ]);
-  assert.equal(failing.status, 'rejected');
-  assert.equal(succeeding.status, 'fulfilled');
+  assert.equal(failingMixed.status, 'rejected');
+  assert.equal(succeedingOrdinary.status, 'fulfilled');
   const restoredTaskFile = path.join(
     targetFarm,
     'projects',
@@ -272,8 +370,12 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     'TASK.md',
   );
   assert.equal(readFileSync(restoredTaskFile, 'utf8'), '# Shared task\n');
+  assert.equal(
+    readFileSync(path.join(path.dirname(restoredTaskFile), 'artifacts', 'report.md'), 'utf8'),
+    'report\n',
+  );
 
-  // 2. Symlinked ancestor under farmslotRoot is refused before writing outside the root.
+  // 2. Symlinked ancestor above destDir is refused before writing outside the root.
   const symlinkFarm = path.join(root, 'symlink-farm');
   const outsideDir = path.join(root, 'outside');
   mkdirSync(path.join(symlinkFarm, '.runs'), { recursive: true });
@@ -294,5 +396,33 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     }),
     /symbolic link/,
   );
-  assert.deepEqual(readdirSync(outsideDir), [], 'symlinked destination must not receive any files');
+  assert.deepEqual(readdirSync(outsideDir), [], 'symlinked ancestor must not receive any files');
+
+  // 3. Symlinked child directory inside an existing destDir (e.g. artifacts/) is also refused.
+  const childSymlinkFarm = path.join(root, 'child-symlink-farm');
+  const childOutsideDir = path.join(root, 'child-outside');
+  const existingTaskDir = path.join(childSymlinkFarm, 'projects', 'demo', 'tasks', 'dev', 't1');
+  mkdirSync(path.join(childSymlinkFarm, '.runs'), { recursive: true });
+  mkdirSync(existingTaskDir, { recursive: true });
+  mkdirSync(childOutsideDir, { recursive: true });
+  symlinkSync(childOutsideDir, path.join(existingTaskDir, 'artifacts'));
+  const childStore = await openRunBundleStore({
+    runsDir: path.join(childSymlinkFarm, '.runs'),
+    home: path.join(root, 'child-symlink-home'),
+    create: true,
+  });
+  await assert.rejects(
+    importBundle({
+      farmslotRoot: childSymlinkFarm,
+      bundlePath,
+      mode: 'seed',
+      retentionStore: childStore,
+    }),
+    /symbolic link/,
+  );
+  assert.deepEqual(
+    readdirSync(childOutsideDir),
+    [],
+    'symlinked child inside existing destDir must not receive any files',
+  );
 });

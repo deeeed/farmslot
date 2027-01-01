@@ -86,12 +86,22 @@ function isAntigravityTranscript(records: readonly Record<string, unknown>[]): b
 
 function isGrokUpdates(records: readonly Record<string, unknown>[]): boolean {
   if (records.length === 0) return false;
-  return records.some((record) => {
-    if (record.method !== '_x.ai/session/update') return false;
-    const params = isRecord(record.params) ? record.params : undefined;
-    const update = isRecord(params?.update) ? params.update : undefined;
-    return typeof update?.sessionUpdate === 'string' && update.sessionUpdate.length > 0;
-  });
+  let hasSessionUpdate = false;
+  for (const record of records) {
+    const isRpcFrame =
+      typeof record.method === 'string' ||
+      record.jsonrpc === '2.0' ||
+      (record.id !== undefined && (record.result !== undefined || record.error !== undefined));
+    if (!isRpcFrame) return false;
+    if (record.method === '_x.ai/session/update') {
+      const params = isRecord(record.params) ? record.params : undefined;
+      const update = isRecord(params?.update) ? params.update : undefined;
+      if (typeof update?.sessionUpdate === 'string' && update.sessionUpdate.length > 0) {
+        hasSessionUpdate = true;
+      }
+    }
+  }
+  return hasSessionUpdate;
 }
 
 function isGrokEvents(records: readonly Record<string, unknown>[]): boolean {
@@ -105,24 +115,37 @@ function isGrokEvents(records: readonly Record<string, unknown>[]): boolean {
   return hasKnownEvent;
 }
 
-function isGrokChatHistory(records: readonly Record<string, unknown>[]): boolean {
+function isInGrokSessionLayout(file: string): boolean {
+  const segments = path.resolve(file).split(path.sep);
+  const idx = segments.lastIndexOf('.grok');
+  return idx >= 0 && segments[idx + 1] === 'sessions' && segments.length === idx + 5;
+}
+
+function isGrokChatHistory(records: readonly Record<string, unknown>[], file: string): boolean {
   if (records.length === 0) return false;
+  const recognizedPath =
+    isInGrokSessionLayout(file) || path.basename(file) === 'chat_history.jsonl';
   let hasConversationTurn = false;
+  let hasNativePromptIndex = false;
   for (const record of records) {
     const role = typeof record.role === 'string' ? record.role : record.type;
     if (typeof role !== 'string' || !GROK_CHAT_ROLES.has(role)) return false;
     const hasContent = typeof record.content === 'string' || Array.isArray(record.content);
     if (!hasContent) return false;
-    if (
-      (role === 'user' || role === 'assistant') &&
-      (typeof record.prompt_index === 'number' ||
-        typeof record.role === 'string' ||
-        Array.isArray(record.content))
-    ) {
+    if (role === 'user' || role === 'assistant') {
       hasConversationTurn = true;
     }
+    if (
+      role === 'user' &&
+      typeof record.prompt_index === 'number' &&
+      Number.isInteger(record.prompt_index) &&
+      record.prompt_index >= 0 &&
+      Array.isArray(record.content)
+    ) {
+      hasNativePromptIndex = true;
+    }
   }
-  return hasConversationTurn;
+  return hasConversationTurn && (hasNativePromptIndex || recognizedPath);
 }
 
 /**
@@ -214,7 +237,7 @@ function identifyGrok(
   records: readonly Record<string, unknown>[],
   file: string,
 ): IdentifiedSession | undefined {
-  if (!isGrokUpdates(records) && !isGrokEvents(records) && !isGrokChatHistory(records)) {
+  if (!isGrokUpdates(records) && !isGrokEvents(records) && !isGrokChatHistory(records, file)) {
     return undefined;
   }
   const explicit = uniqueExplicitId(collectGrokExplicitIds(records));

@@ -16,11 +16,13 @@ export interface ExternalReviewDir {
 
 /** Validates that `--review-dir` is a real, non-symlink directory strictly outside `taskDir`. */
 export function resolveExternalReviewDirRoot(reviewDir: string, canonicalTaskDir: string): string {
-  const dirStats = lstatSync(reviewDir, { throwIfNoEntry: false });
+  // Strip trailing separators so POSIX lstat inspects the symlink itself rather than its target.
+  const target = path.resolve(reviewDir);
+  const dirStats = lstatSync(target, { throwIfNoEntry: false });
   if (!dirStats) refusePack('--review-dir does not name a directory.');
   if (dirStats.isSymbolicLink()) refusePack('--review-dir must not be a symbolic link.');
   if (!dirStats.isDirectory()) refusePack('--review-dir does not name a directory.');
-  const root = realpathSync(reviewDir);
+  const root = realpathSync(target);
   if (
     root === canonicalTaskDir ||
     root.startsWith(`${canonicalTaskDir}${path.sep}`) ||

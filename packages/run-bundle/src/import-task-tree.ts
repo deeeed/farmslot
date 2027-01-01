@@ -17,7 +17,6 @@ import {
 } from '@farmslot/protocol/runs/portable-bundle';
 
 import { withBundleLock } from './retained/locks.js';
-import { sha256Text } from './hashing.js';
 import type { RunBundleStore } from './retained.js';
 import {
   assertSafeBundleRelativePath,
@@ -68,7 +67,7 @@ export function assertNoSymlinkAncestorsInsideRoot(farmslotRoot: string, destDir
   }
 }
 
-/** Destination relative directory for an ordinary bundle entry, used for cross-import locking. */
+/** Destination relative directory for an ordinary bundle entry. */
 export function plannedTaskRestoreRelativeDir(entry: RunBundleRunEntry): string | undefined {
   if (!entry.taskKey || entry.origin) return undefined;
   const taskRelative = entry.taskRelativePath?.replace(/\\/g, '/');
@@ -78,6 +77,23 @@ export function plannedTaskRestoreRelativeDir(entry: RunBundleRunEntry): string 
   }
   assertSafeBundleSegment(entry.taskKey, 'task key');
   return path.join('.sandbox', 'imported', 'tasks', entry.taskKey).replace(/\\/g, '/');
+}
+
+/** Rejects overlapping or case-aliased ordinary task destinations within a single bundle. */
+export function assertNoOverlappingTaskRestoreDirs(relativeDirs: readonly string[]): void {
+  const normalized = relativeDirs.map((dir) => dir.replace(/\\/g, '/').toLowerCase());
+  for (let i = 0; i < normalized.length; i++) {
+    for (let j = i + 1; j < normalized.length; j++) {
+      const a = normalized[i]!;
+      const b = normalized[j]!;
+      if (a === b) continue;
+      if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
+        throw new Error(
+          `Bundle contains overlapping task restore directories: ${relativeDirs[i]} and ${relativeDirs[j]}`,
+        );
+      }
+    }
+  }
 }
 
 function assertNoUnlistedFilesInBundleSubtree(
@@ -108,6 +124,7 @@ function assertNoUnlistedFilesInBundleSubtree(
 }
 
 function copyListedTaskTreeFiles(input: {
+  farmslotRoot: string;
   bundleDir: string;
   manifest: RunBundleManifest;
   taskKey: string;
@@ -115,13 +132,19 @@ function copyListedTaskTreeFiles(input: {
 }): void {
   const prefix = `tasks/${input.taskKey}/`;
   const bundleRoot = path.resolve(input.bundleDir);
-  mkdirSync(input.destDir, { recursive: true });
+  const targets: Array<{ sourcePath: string; destPath: string }> = [];
   for (const [key, meta] of Object.entries(input.manifest.entries)) {
     assertManifestEntryPathMatchesKey(key, meta);
     if (!key.startsWith(prefix)) continue;
     const suffix = key.slice(prefix.length);
     const sourcePath = resolvePathInsideRoot(bundleRoot, key);
-    const destPath = path.join(input.destDir, suffix);
+    const destPath = resolvePathInsideRoot(path.resolve(input.destDir), suffix);
+    assertNoSymlinkAncestorsInsideRoot(input.farmslotRoot, destPath);
+    targets.push({ sourcePath, destPath });
+  }
+  mkdirSync(input.destDir, { recursive: true });
+  for (const { sourcePath, destPath } of targets) {
+    assertNoSymlinkAncestorsInsideRoot(input.farmslotRoot, destPath);
     mkdirSync(path.dirname(destPath), { recursive: true });
     cpSync(sourcePath, destPath);
   }
@@ -164,6 +187,7 @@ export function restoreTaskTree(input: {
   }
   try {
     copyListedTaskTreeFiles({
+      farmslotRoot: input.farmslotRoot,
       bundleDir: input.bundleDir,
       manifest: input.manifest,
       taskKey: input.taskKey,
@@ -207,19 +231,21 @@ export function rollbackCreatedTaskDirs(farmslotRoot: string, dirs: readonly str
   }
 }
 
-/** Serializes concurrent imports targeting the same destination task directories in sorted order. */
+/**
+ * Serializes concurrent imports restoring ordinary task directories across exact matches,
+ * case aliases on case-insensitive filesystems, parent/child overlaps, and mixed bundles.
+ */
 export async function withTaskTreeLocks<T>(
   store: RunBundleStore,
   relativeDirs: readonly string[],
   fn: () => Promise<T>,
 ): Promise<T> {
-  const uniqueSorted = [...new Set(relativeDirs)].sort();
-  let run = fn;
-  for (let i = uniqueSorted.length - 1; i >= 0; i--) {
-    const dir = uniqueSorted[i]!;
-    const next = run;
-    const lockName = `import-task-tree-${sha256Text(dir).slice(0, 24)}.lock`;
-    run = () => withBundleLock(store, lockName, { label: `import task tree ${dir}` }, next);
-  }
-  return run();
+  if (relativeDirs.length === 0) return fn();
+  assertNoOverlappingTaskRestoreDirs(relativeDirs);
+  return withBundleLock(
+    store,
+    'import-task-tree-restore.lock',
+    { label: 'import task tree restore' },
+    fn,
+  );
 }

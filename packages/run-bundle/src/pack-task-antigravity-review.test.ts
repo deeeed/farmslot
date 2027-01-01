@@ -354,19 +354,21 @@ test('packTask --review-dir attaches only allowlisted review files, scrubs them,
   );
   assert.equal(existsSync(path.join(root, 'secret-review.farmrun')), false);
 
-  // Symlinked --review-dir itself is refused.
+  // Symlinked --review-dir itself is refused, both with and without a trailing slash.
   const reviewDirLink = path.join(root, 'review-dir-symlink');
   symlinkSync(reviewDir, reviewDirLink);
-  assert.throws(
-    () =>
-      packTask({
-        taskDir,
-        outputPath: path.join(root, 'symlink-dir.farmrun'),
-        reviewDir: reviewDirLink,
-        scrubber: SCRUBBER,
-      }),
-    /--review-dir must not be a symbolic link/,
-  );
+  for (const candidate of [reviewDirLink, `${reviewDirLink}${path.sep}`]) {
+    assert.throws(
+      () =>
+        packTask({
+          taskDir,
+          outputPath: path.join(root, 'symlink-dir.farmrun'),
+          reviewDir: candidate,
+          scrubber: SCRUBBER,
+        }),
+      /--review-dir must not be a symbolic link/,
+    );
+  }
 
   // --review-dir inside the task directory is refused before walking.
   const nestedReviewDir = path.join(taskDir, 'blind');
@@ -513,5 +515,44 @@ test('packTask accepts native Grok CLI session JSONL (updates, chat_history, eve
         scrubber: SCRUBBER,
       }),
     /mixes multiple session ids/,
+  );
+
+  // Generic chat JSONL outside a Grok layout without prompt_index is refused as unknown format.
+  const genericChat = path.join(root, 'random.jsonl');
+  writeFileSync(genericChat, `${JSON.stringify({ role: 'user', content: 'hello' })}\n`, 'utf8');
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'generic-chat.farmrun'),
+        transcriptPath: genericChat,
+        scrubber: SCRUBBER,
+      }),
+    /not a Claude, Codex, Pi, Antigravity or Grok session/,
+  );
+
+  // Mixed file with one _x.ai/session/update line and an unrelated non-RPC object is refused.
+  const mixedUpdates = path.join(root, 'mixed-updates.jsonl');
+  writeFileSync(
+    mixedUpdates,
+    [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        method: '_x.ai/session/update',
+        params: { update: { sessionUpdate: 'turn_completed' } },
+      }),
+      JSON.stringify({ unrelated: 'payload' }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'mixed-updates.farmrun'),
+        transcriptPath: mixedUpdates,
+        scrubber: SCRUBBER,
+      }),
+    /not a Claude, Codex, Pi, Antigravity or Grok session/,
   );
 });

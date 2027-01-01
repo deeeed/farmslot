@@ -80,6 +80,7 @@ async function withHttpServer(
   try {
     await run(`http://127.0.0.1:${port}`, port);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
@@ -172,11 +173,15 @@ test('serveRunBundleImportHttpRequest enforces admin auth, disk floor, streaming
     },
   };
 
+  let onNextServerStart: ((handle: { done: Promise<void> }) => void) | undefined;
   let lastServerDone: Promise<void> = Promise.resolve();
   await withHttpServer(
     async (req, res) => {
       const work = serveRunBundleImportHttpRequest(req, res, runtime, deps);
       lastServerDone = work;
+      const notify = onNextServerStart;
+      onNextServerStart = undefined;
+      notify?.({ done: work });
       await work;
     },
     async (baseUrl, port) => {
@@ -305,26 +310,53 @@ test('serveRunBundleImportHttpRequest enforces admin auth, disk floor, streaming
         'chunked over-limit upload must clean up temp dir',
       );
 
-      // Mid-upload client disconnect -> never imports and cleans up partial staged file
-      await new Promise<void>((resolve) => {
-        const req = httpRequest({
-          hostname: '127.0.0.1',
-          port,
-          path: `${RUN_BUNDLE_IMPORT_HTTP_PATH}?mode=seed`,
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${adminCred.secret}`,
-            'Content-Type': 'application/octet-stream',
-            'Transfer-Encoding': 'chunked',
-          },
-        });
-        req.on('error', () => resolve());
-        req.write(Buffer.alloc(256, 0x44), () => {
-          req.destroy();
-          resolve();
-        });
+      // Mid-upload client disconnect after staging partial bytes -> never imports and removes temp dir
+      const abortHandlerStarted = new Promise<{ done: Promise<void> }>((resolve) => {
+        onNextServerStart = resolve;
       });
-      await lastServerDone;
+      const abortReq = httpRequest({
+        hostname: '127.0.0.1',
+        port,
+        path: `${RUN_BUNDLE_IMPORT_HTTP_PATH}?mode=seed`,
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${adminCred.secret}`,
+          'Content-Type': 'application/octet-stream',
+          'Transfer-Encoding': 'chunked',
+        },
+      });
+      abortReq.on('error', () => {
+        // Expected when we destroy the client socket mid-upload.
+      });
+      abortReq.write(Buffer.alloc(256, 0x44));
+      // Wait until the server actually created its temp dir and staged partial bytes on disk.
+      const deadline = Date.now() + 3_000;
+      let sawStagedBytes = false;
+      while (Date.now() < deadline) {
+        const dirs = readdirSync(tempRoot);
+        if (dirs.length > 0) {
+          const staged = path.join(tempRoot, dirs[0]!, 'upload.farmrun');
+          if (existsSync(staged) && readFileSync(staged).byteLength > 0) {
+            sawStagedBytes = true;
+            break;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(sawStagedBytes, true, 'server must have staged partial bytes before abort');
+      const { done: serverDonePromise } = await Promise.race([
+        abortHandlerStarted,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('abort request did not reach handler')), 3_000).unref(),
+        ),
+      ]);
+      abortReq.destroy();
+      await Promise.race([
+        serverDonePromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('abort handler did not settle')), 3_000).unref(),
+        ),
+      ]);
       assert.equal(receivedCalls.length, callsBeforeLimit);
       assert.deepEqual(readdirSync(tempRoot), [], 'aborted upload must clean up temp dir');
     },

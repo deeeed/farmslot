@@ -448,19 +448,21 @@ export async function importBundle(
       retentionPolicy,
       openStore,
     };
-    if (!skillOnly) {
-      const lockDirs = manifest.runs
-        .map((entry) => plannedTaskRestoreRelativeDir(entry))
-        .filter((dir): dir is string => Boolean(dir));
-      if (lockDirs.length === 0) return await importRuns(context);
-      return await withTaskTreeLocks(await openStore(), lockDirs, () => importRuns(context));
-    }
+    const ordinaryLockDirs = manifest.runs
+      .map((entry) => plannedTaskRestoreRelativeDir(entry))
+      .filter((dir): dir is string => Boolean(dir));
+    const runWithTaskLocks = async () =>
+      ordinaryLockDirs.length > 0
+        ? withTaskTreeLocks(await openStore(), ordinaryLockDirs, () => importRuns(context))
+        : importRuns(context);
+    if (!skillOnly) return await runWithTaskLocks();
     // Two imports of one pack take turns, so the second finds the run record of the first.
+    // Mixed bundles acquire the skill-only dedupe lock first, then the ordinary task-tree lock.
     return await withBundleLock(
       await openStore(),
       `skill-only-import-${manifest.bundleId}.lock`,
       { label: 'skill-only import' },
-      () => importRuns(context),
+      runWithTaskLocks,
     );
   } finally {
     const parent = path.dirname(bundleDir);
