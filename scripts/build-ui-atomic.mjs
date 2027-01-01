@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { buildNodeOptions } from './lib/node-heap-options.mjs';
 import {
   BUILD_HASH_FILE,
   buildDistAtomic,
@@ -107,11 +108,16 @@ function viteBuild(ui, outDir) {
   // No setting of the calling shell reaches the bundle (a hosted build's base path, VITE_* values,
   // a variable an .env file expands), so the receipt covers all that does. Set VITE_* values in the
   // UI's .env files, which are inputs.
-  const env = Object.fromEntries(
-    ['PATH', 'HOME', 'TMPDIR', 'TERM', 'CI', 'NODE_OPTIONS'].flatMap((name) =>
-      process.env[name] === undefined ? [] : [[name, process.env[name]]],
+  const env = {
+    ...Object.fromEntries(
+      ['PATH', 'HOME', 'TMPDIR', 'TERM', 'CI'].flatMap((name) =>
+        process.env[name] === undefined ? [] : [[name, process.env[name]]],
+      ),
     ),
-  );
+    // Upgrade low inherited caps (for example an older update-checkout worker passing 2048 MB)
+    // unless the operator explicitly overrides FARMSLOT_BUILD_MAX_OLD_SPACE_MB.
+    NODE_OPTIONS: buildNodeOptions(process.env),
+  };
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [vite, 'build', '--outDir', outDir], {
       cwd: ui,

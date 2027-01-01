@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  BUILD_MAX_OLD_SPACE_ENV,
+  buildNodeOptions,
+  DEFAULT_BUILD_MAX_OLD_SPACE_MB,
+} from '../lib/node-heap-options.mjs';
+
+test('defaults to 3072 MB when NODE_OPTIONS is unset or empty', () => {
+  assert.equal(buildNodeOptions({}), `--max-old-space-size=${DEFAULT_BUILD_MAX_OLD_SPACE_MB}`);
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '   ' }),
+    `--max-old-space-size=${DEFAULT_BUILD_MAX_OLD_SPACE_MB}`,
+  );
+});
+
+test('upgrades lower inherited --max-old-space-size forms while preserving other flags', () => {
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=2048 --trace-warnings' }),
+    '--trace-warnings --max-old-space-size=3072',
+  );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size 2048 --require="/tmp/a b.js"' }),
+    '--require="/tmp/a b.js" --max-old-space-size=3072',
+  );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max_old_space_size=1024' }),
+    '--max-old-space-size=3072',
+  );
+});
+
+test('preserves a higher inherited --max-old-space-size and resolves repeated flags by last value', () => {
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=4096 --trace-warnings' }),
+    '--trace-warnings --max-old-space-size=4096',
+  );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=4096 --max-old-space-size=2048' }),
+    '--max-old-space-size=3072',
+  );
+});
+
+test('honors FARMSLOT_BUILD_MAX_OLD_SPACE_MB explicit override and rejects invalid values', () => {
+  assert.equal(
+    buildNodeOptions({
+      NODE_OPTIONS: '--max-old-space-size=4096 --trace-warnings',
+      [BUILD_MAX_OLD_SPACE_ENV]: '2560',
+    }),
+    '--trace-warnings --max-old-space-size=2560',
+  );
+  assert.equal(
+    buildNodeOptions({
+      NODE_OPTIONS: '--max-old-space-size=2048',
+      [BUILD_MAX_OLD_SPACE_ENV]: '   ',
+    }),
+    '--max-old-space-size=3072',
+  );
+  for (const invalid of ['0', '-512', '3G', '3072M', 'abc']) {
+    assert.throws(
+      () => buildNodeOptions({ [BUILD_MAX_OLD_SPACE_ENV]: invalid }),
+      /Invalid FARMSLOT_BUILD_MAX_OLD_SPACE_MB/,
+      invalid,
+    );
+  }
+});

@@ -11,7 +11,7 @@ const FAKE_VITE = `const fs=require('fs'),path=require('path');
 const out=process.argv[process.argv.indexOf('--outDir')+1];
 fs.mkdirSync(out);
 fs.writeFileSync(path.join(out,'partial'),'');
-fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),env:['FARMSLOT_CC_BASE','VITE_FARMSLOT_GATEWAY_URL','GATEWAY_HOST'].filter((name)=>name in process.env)}));
+fs.writeFileSync('../seen',JSON.stringify({live:fs.existsSync('dist/index.html')&&fs.readFileSync('dist/index.html','utf8'),env:['FARMSLOT_CC_BASE','VITE_FARMSLOT_GATEWAY_URL','GATEWAY_HOST','FARMSLOT_BUILD_MAX_OLD_SPACE_MB'].filter((name)=>name in process.env),nodeOptions:process.env.NODE_OPTIONS??null}));
 if(fs.existsSync('../during.cjs'))require(path.resolve('../during.cjs'));
 if(fs.existsSync('../fails'))process.exit(1);
 fs.writeFileSync(path.join(out,'index.html'),fs.readFileSync('src/main.ts','utf8'));`;
@@ -121,4 +121,27 @@ test('build-ui-atomic replaces a build without a receipt, and bakes nothing in f
   assert.deepEqual(f.seen().env, []);
   f.write('apps/command-center/ui/.env', 'VITE_FARMSLOT_GATEWAY_URL=ws://kept');
   assert.equal(uiBuildState(f.root), 'stale', 'a setting in .env is an input');
+});
+
+test('build-ui-atomic upgrades low inherited heap limits and honors FARMSLOT_BUILD_MAX_OLD_SPACE_MB without leaking it', async (t) => {
+  const f = fixture(t);
+  const savedNodeOptions = process.env.NODE_OPTIONS;
+  const savedOverride = process.env.FARMSLOT_BUILD_MAX_OLD_SPACE_MB;
+  t.after(() => {
+    if (savedNodeOptions === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = savedNodeOptions;
+    if (savedOverride === undefined) delete process.env.FARMSLOT_BUILD_MAX_OLD_SPACE_MB;
+    else process.env.FARMSLOT_BUILD_MAX_OLD_SPACE_MB = savedOverride;
+  });
+
+  process.env.NODE_OPTIONS = '--max-old-space-size=2048';
+  delete process.env.FARMSLOT_BUILD_MAX_OLD_SPACE_MB;
+  assert.equal(await f.build({ force: true }), true);
+  assert.equal(f.seen().nodeOptions, '--max-old-space-size=3072');
+  assert.deepEqual(f.seen().env, []);
+
+  process.env.FARMSLOT_BUILD_MAX_OLD_SPACE_MB = '3584';
+  assert.equal(await f.build({ force: true }), true);
+  assert.equal(f.seen().nodeOptions, '--max-old-space-size=3584');
+  assert.deepEqual(f.seen().env, []);
 });
