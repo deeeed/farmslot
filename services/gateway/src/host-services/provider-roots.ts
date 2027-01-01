@@ -25,6 +25,19 @@ export interface ProviderRootProbe {
 }
 
 /**
+ * The pool variables that select a provider: its declared root and, beside it, its binary
+ * (`<X>_BIN` for `<X>_PACKAGE_ROOT`).
+ */
+export function providerEnvironmentNames(provider: ProjectRecipeProvider | undefined): {
+  root?: string;
+  bin?: string;
+} {
+  const root = provider?.root?.env;
+  if (!root) return {};
+  return PACKAGE_ROOT.test(root) ? { root, bin: root.replace(PACKAGE_ROOT, '_BIN') } : { root };
+}
+
+/**
  * One request per distinct package provider with a root variable. A project-path provider lives in
  * the checkout and has no such root. A variable the pool does not set is still asked about: the
  * recipe CLI then reads the node's own environment, and refuses the project without a value there.
@@ -35,11 +48,10 @@ export function providerRootRequests(
 ): ProviderRootRequest[] {
   const requests = new Map<string, ProviderRootRequest>();
   for (const provider of providers) {
-    const env = provider?.root?.env;
+    const { root: env, bin: binEnv } = providerEnvironmentNames(provider);
     if (!provider?.package || !env) continue;
     const root = machineEnv?.[env];
-    // The pool names the provider's binary beside its root: `<X>_BIN` for `<X>_PACKAGE_ROOT`.
-    const bin = PACKAGE_ROOT.test(env) && machineEnv?.[env.replace(PACKAGE_ROOT, '_BIN')]?.trim();
+    const bin = binEnv && machineEnv?.[binEnv]?.trim();
     const request = {
       env,
       ...(root === undefined ? {} : { root }),

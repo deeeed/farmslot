@@ -1,0 +1,1 @@
+- Static code reviewers now receive the recipe provider root and binary their project declares, so a task's retained harness command no longer fails with a missing `MM_HARNESS_PACKAGE_ROOT`.
