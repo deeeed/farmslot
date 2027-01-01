@@ -34,15 +34,15 @@ function parseOverrideMb(raw) {
 
 /**
  * Tokenizes `NODE_OPTIONS` following Node's `ParseNodeOptionsEnvVar` rules:
- * only double quotes delimit strings, backslash escapes inside double quotes,
- * and single quotes are literal characters.
+ * splits on literal ASCII space (`' '`), double quotes delimit strings, backslash
+ * escapes inside double quotes, and single quotes are literal characters.
  */
 function parseNodeOptions(rawOptions) {
   const tokens = [];
   let i = 0;
   const len = rawOptions.length;
   while (i < len) {
-    while (i < len && /\s/.test(rawOptions[i])) i += 1;
+    while (i < len && rawOptions[i] === ' ') i += 1;
     if (i >= len) break;
     const start = i;
     let unquoted = '';
@@ -60,7 +60,7 @@ function parseNodeOptions(rawOptions) {
           unquoted += ch;
           i += 1;
         }
-      } else if (/\s/.test(ch)) {
+      } else if (ch === ' ') {
         break;
       } else if (ch === '"') {
         inString = true;
@@ -76,8 +76,8 @@ function parseNodeOptions(rawOptions) {
 }
 
 const HEAP_SIZE_FLAGS = [
-  { kind: 'mb', re: /^--max[-_]old[-_]space[-_]size(?:=(.*))?$/ },
-  { kind: 'mb', re: /^--max[-_]heap[-_]size(?:=(.*))?$/ },
+  { kind: 'oldSpace', re: /^--max[-_]old[-_]space[-_]size(?:=(.*))?$/ },
+  { kind: 'heap', re: /^--max[-_]heap[-_]size(?:=(.*))?$/ },
   { kind: 'pct', re: /^--max[-_]old[-_]space[-_]size[-_]percentage(?:=(.*))?$/ },
 ];
 
@@ -87,6 +87,21 @@ function matchHeapFlag(unquoted) {
     if (match) return { kind: spec.kind, inlineValue: match[1] };
   }
   return null;
+}
+
+function defaultConstrainedMemoryBytes() {
+  return typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+}
+
+function resolveEffectiveMemoryBytes(totalMemoryBytes, constrainedMemoryBytes) {
+  if (
+    Number.isFinite(constrainedMemoryBytes) &&
+    constrainedMemoryBytes > 0 &&
+    constrainedMemoryBytes < totalMemoryBytes
+  ) {
+    return constrainedMemoryBytes;
+  }
+  return totalMemoryBytes;
 }
 
 /**
@@ -102,12 +117,21 @@ function matchHeapFlag(unquoted) {
  */
 export function buildNodeOptions(
   env = process.env,
-  { minMb = DEFAULT_BUILD_MAX_OLD_SPACE_MB, totalMemoryBytes = os.totalmem() } = {},
+  {
+    minMb = DEFAULT_BUILD_MAX_OLD_SPACE_MB,
+    totalMemoryBytes = os.totalmem(),
+    constrainedMemoryBytes = defaultConstrainedMemoryBytes(),
+  } = {},
 ) {
   const rawOptions = typeof env?.NODE_OPTIONS === 'string' ? env.NODE_OPTIONS : '';
   const tokens = parseNodeOptions(rawOptions);
   const kept = [];
-  let explicitMb = null;
+  const effectiveMemoryBytes = resolveEffectiveMemoryBytes(
+    totalMemoryBytes,
+    constrainedMemoryBytes,
+  );
+  let oldSpaceMb = null;
+  let heapMb = null;
   let percentageMb = null;
 
   for (let i = 0; i < tokens.length; i += 1) {
@@ -119,24 +143,26 @@ export function buildNodeOptions(
     }
     const nextToken = flag.inlineValue === undefined ? tokens[i + 1] : undefined;
     const rawValue = flag.inlineValue ?? nextToken?.unquoted;
-    if (flag.kind === 'mb') {
+    if (flag.kind === 'oldSpace' || flag.kind === 'heap') {
       const parsed = parsePositiveMb(rawValue);
       if (parsed !== null) {
-        explicitMb = parsed;
+        if (flag.kind === 'oldSpace') oldSpaceMb = parsed;
+        else heapMb = parsed;
         if (flag.inlineValue === undefined) i += 1;
       }
     } else {
       const pct = parsePercentage(rawValue);
       if (pct !== null) {
-        percentageMb = Math.floor((totalMemoryBytes / (1024 * 1024)) * (pct / 100));
+        percentageMb = Math.floor((effectiveMemoryBytes / (1024 * 1024)) * (pct / 100));
         if (flag.inlineValue === undefined) i += 1;
       }
     }
   }
 
   const overrideMb = parseOverrideMb(env?.[BUILD_MAX_OLD_SPACE_ENV]);
-  // Node gives --max-old-space-size-percentage precedence over --max-old-space-size.
-  const inheritedMb = percentageMb ?? explicitMb ?? 0;
+  // Node gives --max-old-space-size-percentage precedence, and V8 prioritizes explicit
+  // --max-old-space-size over --max-heap-size regardless of flag order.
+  const inheritedMb = percentageMb ?? oldSpaceMb ?? heapMb ?? 0;
   const targetMb = overrideMb !== null ? overrideMb : Math.max(minMb, inheritedMb);
   kept.push(`--max-old-space-size=${targetMb}`);
   return kept.join(' ');

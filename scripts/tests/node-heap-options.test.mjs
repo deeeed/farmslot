@@ -35,6 +35,12 @@ test('upgrades lower inherited --max-old-space-size forms while preserving unrel
     }),
     "--require=/tmp/O'Brien.cjs --max-old-space-size=4096",
   );
+  assert.equal(
+    buildNodeOptions({
+      NODE_OPTIONS: '--require=/tmp/a\u00a0b.cjs --max-old-space-size=2048',
+    }),
+    '--require=/tmp/a\u00a0b.cjs --max-old-space-size=3072',
+  );
 });
 
 test('preserves a higher inherited --max-old-space-size and resolves repeated flags by last value', () => {
@@ -48,7 +54,7 @@ test('preserves a higher inherited --max-old-space-size and resolves repeated fl
   );
 });
 
-test('normalizes --max-heap-size with --max-semi-space-size so V8 never gets three nonzero heap limits', () => {
+test('normalizes --max-heap-size with --max-semi-space-size and keeps explicit old-space priority in either order', () => {
   assert.equal(
     buildNodeOptions({ NODE_OPTIONS: '--max-heap-size=4096 --max-semi-space-size=16' }),
     '--max-semi-space-size=16 --max-old-space-size=4096',
@@ -57,24 +63,40 @@ test('normalizes --max-heap-size with --max-semi-space-size so V8 never gets thr
     buildNodeOptions({ NODE_OPTIONS: '--max-heap-size=2048 --max-semi-space-size=16' }),
     '--max-semi-space-size=16 --max-old-space-size=3072',
   );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=4096 --max-heap-size=4352' }),
+    '--max-old-space-size=4096',
+  );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-heap-size=4352 --max-old-space-size=4096' }),
+    '--max-old-space-size=4096',
+  );
 });
 
-test('normalizes --max-old-space-size-percentage so percentage precedence cannot cap or override builds', () => {
+test('normalizes --max-old-space-size-percentage against cgroup-constrained memory when bounded', () => {
   const fourGiB = 4 * 1024 * 1024 * 1024;
+  const eightGiB = 8 * 1024 * 1024 * 1024;
   const sixtyFourGiB = 64 * 1024 * 1024 * 1024;
   assert.equal(
     buildNodeOptions(
       { NODE_OPTIONS: '--max-old-space-size-percentage=50' },
-      { totalMemoryBytes: fourGiB },
+      { totalMemoryBytes: fourGiB, constrainedMemoryBytes: 0 },
     ),
     '--max-old-space-size=3072',
   );
   assert.equal(
     buildNodeOptions(
       { NODE_OPTIONS: '--max-old-space-size-percentage=50' },
-      { totalMemoryBytes: sixtyFourGiB },
+      { totalMemoryBytes: sixtyFourGiB, constrainedMemoryBytes: 0 },
     ),
     '--max-old-space-size=32768',
+  );
+  assert.equal(
+    buildNodeOptions(
+      { NODE_OPTIONS: '--max-old-space-size-percentage=50' },
+      { totalMemoryBytes: sixtyFourGiB, constrainedMemoryBytes: eightGiB },
+    ),
+    '--max-old-space-size=4096',
   );
   assert.equal(
     buildNodeOptions(
@@ -82,7 +104,7 @@ test('normalizes --max-old-space-size-percentage so percentage precedence cannot
         NODE_OPTIONS: '--max-old-space-size-percentage=50',
         [BUILD_MAX_OLD_SPACE_ENV]: '3584',
       },
-      { totalMemoryBytes: fourGiB },
+      { totalMemoryBytes: fourGiB, constrainedMemoryBytes: 0 },
     ),
     '--max-old-space-size=3584',
   );
