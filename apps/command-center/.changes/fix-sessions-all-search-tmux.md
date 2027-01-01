@@ -1,3 +1,1 @@
-- Searching the Classic Sessions rail finds idle tmux shells even while they are hidden.
-- Sessions workbench rows show how many panes a tmux session has, and Enter opens its main pane.
 - `prove-sessions-tmux.mjs` proves browsing, searching, inspecting and opening tmux sessions in Chrome.
