@@ -45,6 +45,7 @@ export const NODE_LINK_CAPABILITIES = {
   ephemeral: 1 as const,
   streamWindow: 1 as const,
   inlineGrant: 1 as const,
+  ephemeralCapture: 1 as const,
   stdin: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };

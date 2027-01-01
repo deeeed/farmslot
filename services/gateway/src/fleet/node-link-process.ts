@@ -148,6 +148,31 @@ export async function writeFilesThroughNodeLink(
   await runThroughNodeLink(vars, { operation: 'file.write-files', input }, options);
 }
 
+/**
+ * Ephemeral existence check for a confined file inside the slot checkout. Returns `undefined` when
+ * the node lacks inline-grant ephemeral `file.inspect` or another error occurs so the caller can
+ * fall back cleanly.
+ */
+export async function inspectSlotFileExistsThroughNodeLink(
+  vars: SlotVars,
+  relPath: string,
+  timeoutMs = 5_000,
+): Promise<boolean | undefined> {
+  const node = getNode(vars.machine);
+  if (node?.nodeLink?.inlineGrant !== 1) return undefined;
+  try {
+    await runThroughNodeLink(
+      vars,
+      { operation: 'file.inspect', input: { root: vars.remoteRepo, relPath } },
+      { timeout: timeoutMs, nodeLinkLane: 'control', nodeLinkMode: 'ephemeral' },
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof NodeLinkFailure && /ENOENT/u.test(error.message)) return false;
+    return undefined;
+  }
+}
+
 async function runThroughNodeLink(
   vars: SlotVars,
   request: NodeLinkOperationRequest,

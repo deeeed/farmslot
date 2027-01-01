@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -788,4 +788,35 @@ test('mixed capacity evicts only oldest settled confirmed receipts and preserves
     releaseActive();
     await activeExecution;
   }
+});
+
+test('running transition skips rewriting pending.json when the pending entry is unchanged', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'node-link-pending-dedup-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pendingPath = path.join(root, 'pending.json');
+  let authorizeCalls = 0;
+  let admittedIno: bigint | undefined;
+  let runningIno: bigint | undefined;
+  const broker = new NodeLinkCommands(root, {
+    authorize: async () => {
+      authorizeCalls += 1;
+      // The second authorize runs right after admission wrote pending.json and before running persists.
+      if (authorizeCalls === 2) admittedIno = (await stat(pendingPath, { bigint: true })).ino;
+    },
+    execute: async () => {
+      runningIno = (await stat(pendingPath, { bigint: true })).ino;
+      return { ok: true };
+    },
+  });
+  const receipt = await broker.execute(command());
+  assert.equal(receipt.state, 'completed');
+  assert.notEqual(admittedIno, undefined);
+  assert.equal(
+    runningIno,
+    admittedIno,
+    'running transition must not rewrite pending.json when the entry is unchanged',
+  );
+  const settledIno = (await stat(pendingPath, { bigint: true })).ino;
+  assert.notEqual(settledIno, admittedIno, 'terminal closeout must atomically update pending.json');
+  assert.deepEqual(JSON.parse(await readFile(pendingPath, 'utf8')), []);
 });

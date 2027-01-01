@@ -142,35 +142,34 @@ export const NODE_LINK_OPERATIONS: NodeLinkOperation[] = [
   'task.runtime',
 ];
 
+const NODE_LINK_FLAG_CAPABILITIES = [
+  'commands',
+  'streams',
+  'priority',
+  'terminalWrite',
+  'resourceSettle',
+  'ephemeral',
+  'streamWindow',
+  'inlineGrant',
+  'ephemeralCapture',
+  'stdin',
+] as const;
+
 /** Unknown future operation names remain unsupported without breaking peer registration. */
 export function nodeLinkCapabilities(
   value: unknown,
 ): import('./node-link.js').NodeLinkCapabilities | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const commands = 'commands' in value && value.commands === 1;
-  const streams = 'streams' in value && value.streams === 1;
-  const priority = 'priority' in value && value.priority === 1;
-  const terminalWrite = 'terminalWrite' in value && value.terminalWrite === 1;
-  const resourceSettle = 'resourceSettle' in value && value.resourceSettle === 1;
-  const ephemeral = 'ephemeral' in value && value.ephemeral === 1;
-  const streamWindow = 'streamWindow' in value && value.streamWindow === 1;
-  const inlineGrant = 'inlineGrant' in value && value.inlineGrant === 1;
-  const stdin = 'stdin' in value && value.stdin === 1;
-  const offered = 'operations' in value && Array.isArray(value.operations) ? value.operations : [];
-  const operations = NODE_LINK_OPERATIONS.filter((operation) => offered.includes(operation));
-  return {
-    ...(commands ? { commands: 1 } : {}),
-    ...(streams ? { streams: 1 } : {}),
-    ...(priority ? { priority: 1 } : {}),
-    ...(terminalWrite ? { terminalWrite: 1 } : {}),
-    ...(resourceSettle ? { resourceSettle: 1 } : {}),
-    ...(ephemeral ? { ephemeral: 1 } : {}),
-    ...(streamWindow ? { streamWindow: 1 } : {}),
-    ...(inlineGrant ? { inlineGrant: 1 } : {}),
-    ...(stdin ? { stdin: 1 } : {}),
-    operations,
+  const record = value as Record<string, unknown>;
+  const offered = Array.isArray(record.operations) ? record.operations : [];
+  const capabilities: import('./node-link.js').NodeLinkCapabilities = {
+    operations: NODE_LINK_OPERATIONS.filter((operation) => offered.includes(operation)),
   };
+  for (const flag of NODE_LINK_FLAG_CAPABILITIES) {
+    if (record[flag] === 1) capabilities[flag] = 1;
+  }
+  return capabilities;
 }
 
 export type NodeLinkOperationRequest = {

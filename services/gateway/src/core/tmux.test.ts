@@ -157,9 +157,9 @@ describe('tmuxSessionProbeShouldKeepConfigured', () => {
     const source = readFileSync(new URL('./tmux.ts', import.meta.url), 'utf8');
     assert.match(
       source,
-      /if \(tmuxSessionProbeShouldKeepConfigured\(result\.exitCode\)\) return configured;/,
+      /if \(tmuxSessionProbeShouldKeepConfigured\(result\.exitCode\)\)\s*\{\s*return \{ session: configured, exists: false \};\s*\}/,
     );
-    assert.doesNotMatch(source, /if \(result\.exitCode === 124\) return configured;/);
+    assert.doesNotMatch(source, /if \(result\.exitCode === 124\)/);
   });
 });
 

@@ -99,6 +99,7 @@ import {
   resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
+import { runTerminalSnapshot } from './terminal-snapshot.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 type HasPtyFn = (key: string) => boolean;
@@ -877,30 +878,10 @@ export async function terminalSend(
   );
 }
 
-export async function terminalSnapshot(
-  params: TerminalSnapshotParams,
-): Promise<TerminalSnapshotResult> {
-  if (isWorkspaceTerminal(params)) {
-    const { run } = await resolveWorkspaceTerminal(params);
-    const lines = await workspaceTerminalOperation(run, 'snapshot', { lines: params.lines ?? 200 });
-    return { slotId: '', lines, timestamp: Date.now() };
-  }
-  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
-  if (!(await isInteractiveTargetReady(params.slotId, resolved.target, resolved.session))) {
-    return {
-      slotId: params.slotId,
-      role: resolved.role,
-      contextId: resolved.contextId,
-      lines: [],
-      timestamp: Date.now(),
-    };
-  }
-  const lines = await snapshot(params.slotId, resolved.target, params.lines ?? 200);
-  return {
-    slotId: params.slotId,
-    role: resolved.role,
-    contextId: resolved.contextId,
-    lines,
-    timestamp: Date.now(),
-  };
+export function terminalSnapshot(params: TerminalSnapshotParams): Promise<TerminalSnapshotResult> {
+  return runTerminalSnapshot(params, {
+    execArgv: execArgvOnSlot,
+    resolveTarget: resolveAgentOrBareTarget,
+    isTargetReady: isInteractiveTargetReady,
+  });
 }

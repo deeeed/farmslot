@@ -1,11 +1,15 @@
 // tmux-stream.ts — Poll tmux capture-pane for terminal data, stream to subscribed clients
 
-import type { TerminalData } from '@farmslot/protocol';
+import { NodeLinkFailure, type TerminalData } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execOnSlot, type ExecOptions } from '../core/exec.js';
+import { lazyImport } from '../core/lazy-import.js';
 import { pasteTmuxText, shellQuote, tmuxSendTextCommand, tmuxShellSnippet } from '../core/tmux.js';
 import { sendRunnerPrompt } from '../runners/registry.js';
+
+// Loaded lazily so partial-mock tests of sendKeys do not pull node-link or state at module load.
+const loadNodeCapture = lazyImport(() => import('./tmux-stream-node.js'));
 
 export type TerminalDataHandler = (data: TerminalData) => void;
 
@@ -67,23 +71,51 @@ export function unsubscribeAll(handler: TerminalDataHandler): void {
   }
 }
 
-async function capturePane(slotId: string, session: string, lines?: number): Promise<string> {
+export interface CapturePaneOptions {
+  vars?: SlotVars;
+  linkedTmux?: string;
+}
+
+function normalizeCaptureLines(lines: number | undefined): number | undefined {
+  if (typeof lines !== 'number' || !Number.isFinite(lines) || lines <= 0) return undefined;
+  return Math.min(Math.floor(lines), 999_999);
+}
+
+export async function capturePaneWithStatus(
+  slotId: string,
+  session: string,
+  lines?: number,
+  options?: CapturePaneOptions,
+): Promise<{ ok: boolean; lines: string[]; staleAuthority?: boolean }> {
+  const boundedLines = normalizeCaptureLines(lines);
   try {
-    const vars = await loadSlotVars(slotId);
+    const vars = options?.vars ?? (await loadSlotVars(slotId));
+    const { capturePaneViaNode } = await loadNodeCapture();
+    const direct = await capturePaneViaNode(vars, session, boundedLines, options?.linkedTmux);
+    if (direct) return direct;
     const parts = ['capture-pane', '-t', shellQuote(session), '-p'];
-    if (lines) {
-      parts.push('-S', shellQuote(`-${lines}`));
+    if (boundedLines !== undefined) {
+      parts.push('-S', shellQuote(`-${boundedLines}`));
     }
-    const { stdout } = await execOnSlot(vars, tmuxShellSnippet(parts.join(' ')), { timeout: 5000 });
-    return stdout;
+    const result = await execOnSlot(vars, tmuxShellSnippet(parts.join(' ')), { timeout: 5000 });
+    return {
+      ok: result.exitCode === 0,
+      lines: result.exitCode === 0 ? result.stdout.split('\n') : [],
+    };
   } catch (err) {
+    const staleAuthority = err instanceof NodeLinkFailure && err.code === 'STALE_AUTHORITY';
     // tmux capture-pane can fail when the session/pane is gone (slot released,
     // window closed); return empty to let the poll skip this cycle gracefully.
     console.warn(
       `[tmux-stream] capture-pane failed for ${slotId} target=${session}: ${(err as Error).message}`,
     );
-    return '';
+    return { ok: false, lines: [], ...(staleAuthority ? { staleAuthority: true } : {}) };
   }
+}
+
+async function capturePane(slotId: string, session: string, lines?: number): Promise<string> {
+  const result = await capturePaneWithStatus(slotId, session, lines);
+  return result.ok ? result.lines.join('\n') : '';
 }
 
 function startPolling(): void {
@@ -117,9 +149,14 @@ function startPolling(): void {
   }, POLL_MS);
 }
 
-export async function snapshot(slotId: string, session: string, lines = 200): Promise<string[]> {
-  const content = await capturePane(slotId, session, lines);
-  return content.split('\n');
+export async function snapshot(
+  slotId: string,
+  session: string,
+  lines = 200,
+  options?: CapturePaneOptions,
+): Promise<string[]> {
+  const result = await capturePaneWithStatus(slotId, session, lines, options);
+  return result.ok ? result.lines : [''];
 }
 
 export function buildSendKeysCommand(session: string, text: string, enter = true): string {

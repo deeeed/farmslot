@@ -351,44 +351,81 @@ async function invokeUnqueued(
     );
   intent.receipt = receipt;
   const pending = pendingInvocations.get(nodeLinkInvocationKey(invocation));
-  if (pending) {
-    await pending.delivery;
-    const acknowledged = await pending.acknowledgments;
-    if (!acknowledged.ok) pending.deliveryError = acknowledged.error;
-  }
-  await writeIntent(file, intent);
-  if (
-    !receipt.closeoutConfirmed &&
-    !(receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN')
-  )
+  if (pending) await pending.delivery;
+  const settledOutcome =
+    receipt.closeoutConfirmed ||
+    (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN');
+  if (!settledOutcome) {
+    if (pending) {
+      const acknowledged = await pending.acknowledgments;
+      if (!acknowledged.ok) pending.deliveryError = acknowledged.error;
+    }
+    await writeIntent(file, intent);
     throw new NodeExecUnconfirmedError(node.machine, intent.command.commandId, 'timeout', node.ws);
-  await pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key));
-  const releaseWasPending = intent.observationReleasePending === true;
-  // Observation cleanup has its own durable status; it cannot change a known execution outcome.
-  try {
-    if (getNode(node.machine) !== node || !node.observationAuthority?.())
-      throw new NodeTransportUnavailableError(
-        node.machine,
-        'connection-replaced',
-        'Observation owner connection changed after confirmed closeout.',
-      );
-    await sendNodeRequest(node, 'node.link.release', intent.command, {
-      requireSameConnection: true,
-      timeout: 5000,
-    });
-    intent.observationReleasePending = false;
-  } catch (error) {
-    if (
-      !(error instanceof NodeTransportUnavailableError) &&
-      !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
-    )
-      throw error;
-    intent.observationReleasePending = true;
   }
-  if (releaseWasPending || intent.observationReleasePending) await writeIntent(file, intent);
+  await settleConfirmedReceipt(node, file, intent, pending);
   if (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN') return receipt;
   if (pending?.deliveryError) throw pending.deliveryError;
   return materializeStreamedResult(receipt, pending);
+}
+
+/** Persist a settled receipt while overlapping stream ACK completion and observation release. */
+async function settleConfirmedReceipt(
+  node: ConnectedNode,
+  file: string,
+  intent: NodeLinkIntent,
+  pending: PendingInvocation | undefined,
+): Promise<void> {
+  const outcomeUnknown =
+    intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN';
+  const releaseWasPending = intent.observationReleasePending === true || outcomeUnknown;
+  if (outcomeUnknown) {
+    // Persist observationReleasePending=true before releasing so a crash mid-release never lets
+    // reconciliation treat an unconfirmed file-write grant as already revoked.
+    intent.observationReleasePending = true;
+    await writeIntent(file, intent);
+  }
+  const ackPromise = pending
+    ? pending.acknowledgments.then((acknowledged) => {
+        if (!acknowledged.ok) pending.deliveryError = acknowledged.error;
+      })
+    : Promise.resolve();
+  // Observation cleanup has its own durable status; it cannot change a known execution outcome.
+  let releasePending = outcomeUnknown;
+  const releasePromise = (async (): Promise<unknown> => {
+    try {
+      if (getNode(node.machine) !== node || !node.observationAuthority?.())
+        throw new NodeTransportUnavailableError(
+          node.machine,
+          'connection-replaced',
+          'Observation owner connection changed after confirmed closeout.',
+        );
+      await sendNodeRequest(node, 'node.link.release', intent.command, {
+        requireSameConnection: true,
+        timeout: 5000,
+      });
+      releasePending = false;
+      return undefined;
+    } catch (error) {
+      if (
+        !(error instanceof NodeTransportUnavailableError) &&
+        !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
+      )
+        return error;
+      releasePending = true;
+      return undefined;
+    }
+  })();
+  // Snapshot before parallel release so in-flight flags cannot mutate the first write payload.
+  const persistPromise = outcomeUnknown
+    ? pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key))
+    : writeIntent(file, { ...intent }).then(() =>
+        pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key)),
+      );
+  const [, releaseError] = await Promise.all([ackPromise, releasePromise, persistPromise]);
+  intent.observationReleasePending = releasePending;
+  if (releaseError !== undefined) throw releaseError;
+  if (releaseWasPending || intent.observationReleasePending) await writeIntent(file, intent);
 }
 
 /** A node with no room for an inline grant admitted nothing: authorize separately and wait. */
@@ -594,10 +631,16 @@ async function completeReconciledCloseout(
 }
 
 function supportsEphemeral(
-  { operation }: NodeLinkOperationRequest,
+  request: NodeLinkOperationRequest,
   capabilities: NodeLinkCapabilities | undefined,
 ): boolean {
-  if (operation === 'file.inspect' && capabilities?.inlineGrant !== 1) return false;
+  if (request.operation === 'file.inspect' && capabilities?.inlineGrant !== 1) return false;
+  if (
+    request.operation === 'process.run' &&
+    request.input.argv[1] === 'capture-pane' &&
+    capabilities?.ephemeralCapture !== 1
+  )
+    return false;
   return capabilities?.ephemeral === 1;
 }
 

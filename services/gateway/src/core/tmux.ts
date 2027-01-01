@@ -282,11 +282,11 @@ export function tmuxSessionCandidates(
   return { configured, candidates };
 }
 
-export async function resolveTmuxSession(
+export async function resolveTmuxSessionState(
   slotId: string,
   varsArg?: Awaited<ReturnType<typeof loadSlotVars>>,
   opts?: ResolveTmuxSessionOpts,
-): Promise<string> {
+): Promise<{ session: string; exists: boolean }> {
   const vars = varsArg ?? (await loadSlotVars(slotId));
   const { configured, candidates } = tmuxSessionCandidates(slotId, vars, await loadPoolConfigs());
 
@@ -297,10 +297,12 @@ export async function resolveTmuxSession(
       // configured alias instead of the session that actually owns the pane.
       tmuxShellSnippet(`has-session -t ${shellQuote(`=${candidate}`)} 2>/dev/null`),
     );
-    if (result.exitCode === 0) return candidate;
+    if (result.exitCode === 0) return { session: candidate, exists: true };
     // Transport miss is not "this name is absent". Do not walk slotId /
     // basename aliases or we can bind a sibling session (ff-1 vs farmslot-1).
-    if (tmuxSessionProbeShouldKeepConfigured(result.exitCode)) return configured;
+    if (tmuxSessionProbeShouldKeepConfigured(result.exitCode)) {
+      return { session: configured, exists: false };
+    }
   }
 
   if (!opts?.strict) {
@@ -311,7 +313,9 @@ export async function resolveTmuxSession(
           `list-panes -a -F '${tmuxFieldFormat('#{session_name}', '#{pane_current_path}')}' 2>/dev/null`,
         ),
       );
-      if (tmuxSessionProbeShouldKeepConfigured(exitCode)) return configured;
+      if (tmuxSessionProbeShouldKeepConfigured(exitCode)) {
+        return { session: configured, exists: false };
+      }
       const matchingSessions: string[] = [];
       for (const line of stdout
         .split('\n')
@@ -323,15 +327,26 @@ export async function resolveTmuxSession(
           matchingSessions.push(sessionName);
         }
       }
-      return selectResolvedTmuxSession(configured, matchingSessions);
+      const unique = Array.from(new Set(matchingSessions.filter(Boolean)));
+      return unique.length === 1
+        ? { session: unique[0]!, exists: true }
+        : { session: configured, exists: false };
     } catch (err) {
       const mapped = tmuxDiscoveryFailedResult(err);
-      if (mapped) return configured;
+      if (mapped) return { session: configured, exists: false };
       throw err;
     }
   }
 
-  return configured;
+  return { session: configured, exists: false };
+}
+
+export async function resolveTmuxSession(
+  slotId: string,
+  varsArg?: Awaited<ReturnType<typeof loadSlotVars>>,
+  opts?: ResolveTmuxSessionOpts,
+): Promise<string> {
+  return (await resolveTmuxSessionState(slotId, varsArg, opts)).session;
 }
 
 /**

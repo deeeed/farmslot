@@ -112,9 +112,26 @@ test('a mutating command is refused the memory-only path', async (t) => {
     ['new-session', '-d', '-s', 'slot'],
     ['has-session', '-t', '=slot', ';', 'kill-session'],
     ['display-message', '-p', '-t', '=slot', '#(touch /tmp/owned)'],
+    ['capture-pane', '-t', '=slot:'],
+    ['capture-pane', '-t', '=slot:', '-p', '-b', 'buf'],
+    ['capture-pane', '-t', '-bad', '-p'],
+    ['capture-pane', '-t', '=slot:', '-p', '-S', '+10'],
+    ['capture-pane', '-t', '=slot:', '-p', '-S', '-50', ';', 'kill-session'],
   ])
     await assert.rejects(run(envelope(args)), Error, args.join(' '));
   await assert.rejects(access(path.join(root, 'ran')), { code: 'ENOENT' });
+});
+
+test('read-only capture-pane -p probes run ephemerally without durable receipts', async (t) => {
+  const { receipts, envelope, run } = await fixture(t);
+  for (const args of [
+    ['capture-pane', '-t', '=slot:', '-p'],
+    ['capture-pane', '-t', '=slot:', '-p', '-S', '-200'],
+  ]) {
+    const receipt = await run(envelope(args));
+    assert.equal(receipt.state, 'completed');
+  }
+  assert.deepEqual(await storedReceipts(receipts), []);
 });
 
 test('cancelling a probe ends its process and reports it cancelled', async (t) => {
