@@ -15,6 +15,7 @@ import {
   type NativeSessionSearchQuery,
   parseNativeSessionSearchQuery,
 } from '../rpc/native-session-search.js';
+import { nativeSessionHasPendingRequest } from '../rpc/native-session-supervision.js';
 import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
 
 /** Session list grouping; `hierarchy` is the default. */
@@ -55,6 +56,7 @@ export type SessionControlPlaneSession = Pick<
       | 'secondaryRepoCount'
       | 'prCount'
       | 'pendingRequestSince'
+      | 'queuedCount'
     >
   >;
 
@@ -109,10 +111,15 @@ function parentKeyOf(session: SessionControlPlaneSession): string | undefined {
 const isLive = (session: SessionControlPlaneSession) => session.state !== 'closed';
 
 export function sessionNeedsAttention(session: SessionControlPlaneSession): boolean {
+  return session.state === 'failed' || nativeSessionHasPendingRequest(session);
+}
+
+function sessionIsRunning(session: SessionControlPlaneSession): boolean {
   return (
-    session.state === 'waiting' ||
-    session.state === 'failed' ||
-    Boolean(session.pendingRequestSince)
+    session.state === 'running' ||
+    session.state === 'starting' ||
+    (session.state === 'waiting' && !nativeSessionHasPendingRequest(session)) ||
+    (session.state === 'idle' && (session.queuedCount ?? 0) > 0)
   );
 }
 
@@ -135,7 +142,7 @@ function sumRollups(
   const counts = {
     total: own ? 1 : 0,
     active: own && isLive(own) ? 1 : 0,
-    running: own && (own.state === 'running' || own.state === 'starting') ? 1 : 0,
+    running: own && sessionIsRunning(own) ? 1 : 0,
     attention: own && sessionNeedsAttention(own) ? 1 : 0,
   };
   for (const rollup of rollups) {

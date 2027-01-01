@@ -221,3 +221,55 @@ test('a watched run Sessions may not describe never shows what the pin saved', (
     assert.equal(shown.redacted, owner);
   }
 });
+
+test('resolveWatchlistItems treats queued or submitting native chats as running/queued, only real pendingRequestSince as waiting', () => {
+  let items = toggleNativeWatchItem([], {
+    sessionId: 'sess-submitting',
+    executionNodeId: 'macwork',
+    title: 'Submitting',
+  });
+  items = toggleNativeWatchItem(items, {
+    sessionId: 'sess-queued',
+    executionNodeId: 'macwork',
+    title: 'Queued',
+  });
+  items = toggleNativeWatchItem(items, {
+    sessionId: 'sess-approval',
+    executionNodeId: 'macwork',
+    title: 'Approval',
+  });
+  const resolved = resolveWatchlistItems(items, {
+    nativeSessions: [
+      makeNativeSession({
+        id: 'sess-submitting',
+        executionNodeId: 'macwork',
+        state: 'waiting',
+        queuedCount: 1,
+      }),
+      makeNativeSession({
+        id: 'sess-queued',
+        executionNodeId: 'macwork',
+        state: 'idle',
+        queuedCount: 2,
+      }),
+      makeNativeSession({
+        id: 'sess-approval',
+        executionNodeId: 'macwork',
+        state: 'waiting',
+        pendingRequestSince: '2026-12-18T10:00:00.000Z',
+      }),
+    ],
+  });
+  const byId = new Map(resolved.map((entry) => [entry.item.id, entry] as const));
+  assert.equal(byId.get('native:macwork:sess-submitting')?.statusLabel, 'running');
+  assert.equal(byId.get('native:macwork:sess-submitting')?.statusTone, 'running');
+  assert.equal(byId.get('native:macwork:sess-submitting')?.pulsing, true);
+
+  assert.equal(byId.get('native:macwork:sess-queued')?.statusLabel, 'queued');
+  assert.equal(byId.get('native:macwork:sess-queued')?.statusTone, 'running');
+  assert.equal(byId.get('native:macwork:sess-queued')?.pulsing, true);
+
+  assert.equal(byId.get('native:macwork:sess-approval')?.statusLabel, 'waiting');
+  assert.equal(byId.get('native:macwork:sess-approval')?.statusTone, 'warn');
+  assert.equal(byId.get('native:macwork:sess-approval')?.pulsing, false);
+});

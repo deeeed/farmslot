@@ -1,6 +1,7 @@
 import type { RunStatus } from '../contracts/runs/status.js';
 import { collectPinnedPlanCards } from '../contracts/work-graph-cards.js';
 import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
+import { nativeSessionHasPendingRequest } from '../rpc/native-session-supervision.js';
 
 import type {
   LivePlanChatCard,
@@ -192,18 +193,32 @@ export function addSessionRows(
       buckets.inFlight.push(row);
     }
     const ask = session.state === 'closed' ? undefined : session.observableWork?.ask?.text;
+    const hasPendingRequest = nativeSessionHasPendingRequest(session);
+    const hasQueuedInput = session.state === 'idle' && (session.queuedCount ?? 0) > 0;
     if (session.state === 'failed')
       buckets.needsYourCall.push(sessionRow(session, 'Session failed', 'attention', scope));
-    else if (session.state === 'waiting' || session.pendingRequestSince || ask)
+    else if (hasPendingRequest || ask)
       buckets.needsYourCall.push(
         sessionRow(session, ask ?? 'Waiting on your answer', 'attention', scope),
       );
-    else if (session.state === 'running' || session.state === 'starting') {
+    else if (
+      session.state === 'running' ||
+      session.state === 'starting' ||
+      session.state === 'waiting' ||
+      hasQueuedInput
+    ) {
       const prs = openPrs(session, scope).map((pr) =>
         [`#${pr.number}`, livePlanPrStatus(scope.facts.monitorFor(pr))].filter(Boolean).join(' '),
       );
-      const step = session.observableWork?.currentStep ?? 'Working';
-      buckets.inFlight.push(sessionRow(session, [step, ...prs].join(' · '), 'active', scope));
+      const step = session.observableWork?.currentStep ?? (hasQueuedInput ? 'Queued' : 'Working');
+      const row = sessionRow(session, [step, ...prs].join(' · '), 'active', scope);
+      buckets.inFlight.push(
+        session.state === 'waiting'
+          ? { ...row, badge: 'running' }
+          : hasQueuedInput
+            ? { ...row, badge: 'queued' }
+            : row,
+      );
     }
   }
 }

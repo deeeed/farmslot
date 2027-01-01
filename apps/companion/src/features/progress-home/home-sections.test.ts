@@ -71,14 +71,30 @@ test('a decision is only opened from its card, never answered there', async (t) 
 });
 
 test('a decision that needs its own screen, a waiting chat and a run each open there', async (t) => {
-  await home(t, () =>
+  const { text } = await home(t, () =>
     answer(Methods.NATIVE_SESSION_LIST, () => ({
-      sessions: [chat('asks', { pendingRequestSince: AT })],
+      sessions: [
+        chat('asks', { state: 'waiting', pendingRequestSince: AT }),
+        chat('submitting', { state: 'waiting', queuedCount: 1 }),
+        chat('queued-idle', { state: 'idle', queuedCount: 2 }),
+      ],
     })),
   );
   await holdDecisions(decision('imp', { type: 'improvement' }), decision('d1'));
   assert.equal(has('home-call-decision:imp'), false, 'an improvement blocks no run');
   assert.ok(has('home-call-session:alpha:asks'));
+  assert.equal(
+    has('home-call-session:alpha:submitting'),
+    false,
+    'transient waiting without pendingRequestSince must not appear in Needs your call',
+  );
+  assert.equal(
+    has('home-call-session:alpha:queued-idle'),
+    false,
+    'idle chat with queued messages must not appear in Needs your call',
+  );
+  assert.match(text(), /submitting.*Turn running/);
+  assert.match(text(), /queued-idle.*Message queued/);
   await press('home-call-open-session:alpha:asks');
   await press('home-call-open-decision:d1');
   assert.equal(visited.length, 2);

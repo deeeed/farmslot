@@ -108,11 +108,29 @@ test('classifyNativeSessionAttention separates needs-input, stalled, working, an
     'needs-input',
   );
   assert.equal(
-    classifyNativeSessionAttention(makeNative('s-wait', { state: 'waiting' }), {
-      nowMs: BASE_NOW_MS,
-    }).kind,
+    classifyNativeSessionAttention(
+      makeNative('s-wait', { state: 'waiting', pendingRequestSince: recentIso }),
+      {
+        nowMs: BASE_NOW_MS,
+      },
+    ).kind,
     'needs-input',
   );
+  assert.equal(
+    classifyNativeSessionAttention(
+      makeNative('s-submitting', { state: 'waiting', queuedCount: 1 }),
+      {
+        nowMs: BASE_NOW_MS,
+      },
+    ).kind,
+    'working',
+  );
+  const queuedIdle = classifyNativeSessionAttention(
+    makeNative('s-queued', { state: 'idle', queuedCount: 2 }),
+    { nowMs: BASE_NOW_MS },
+  );
+  assert.equal(queuedIdle.kind, 'working');
+  assert.equal(queuedIdle.label, 'Queued');
   assert.equal(
     classifyNativeSessionAttention(
       makeNative('s-approval', { state: 'idle', approvalModePending: 'bypass' }),
@@ -164,8 +182,15 @@ test('classifyCopilotAttention checks linked session, pending requests, and runt
   assert.equal(pendingOne.detail, '1 pending request');
   assert.equal(classifyCopilotAttention({ ...copilot, status: 'failed' }).kind, 'needs-input');
   assert.equal(
-    classifyCopilotAttention(copilot, makeNative('cp', { state: 'waiting' })).kind,
+    classifyCopilotAttention(
+      copilot,
+      makeNative('cp', { state: 'waiting', pendingRequestSince: '2026-12-07T11:59:00.000Z' }),
+    ).kind,
     'needs-input',
+  );
+  assert.equal(
+    classifyCopilotAttention(copilot, makeNative('cp-submitting', { state: 'waiting' })).kind,
+    'working',
   );
   assert.equal(classifyCopilotAttention({ ...copilot, status: 'stopped' }).kind, 'idle');
 });
@@ -378,7 +403,10 @@ test('classifyTmuxWorkerAttention and classifySlotAttention handle attention and
 
 test('classifyPaneAttention resolves attention for every pane kind', () => {
   const staleIso = new Date(BASE_NOW_MS - NATIVE_LIVENESS_QUIET_MAX_MS - 60_000).toISOString();
-  const nativeWaiting = makeNative('n-1', { state: 'waiting' });
+  const nativeWaiting = makeNative('n-1', {
+    state: 'waiting',
+    pendingRequestSince: '2026-12-07T11:59:00.000Z',
+  });
   const runBlocked = makeRun('run-1', { status: 'blocked', slotId: 'node-a-1' });
   const workerStale = makeWorker('tmux-1', {
     status: { label: 'stale', source: 'tmux', confidence: 'low', state: 'stale', stale: true },
@@ -415,7 +443,11 @@ test('summarizeSessionsAttention aggregates counts, deduplicates linked runs, an
   const staleIso = new Date(BASE_NOW_MS - NATIVE_LIVENESS_QUIET_MAX_MS - 60_000).toISOString();
   const recentIso = new Date(BASE_NOW_MS - 30_000).toISOString();
 
-  const nativeWaiting = makeNative('n-wait', { state: 'waiting', name: 'agent-1' });
+  const nativeWaiting = makeNative('n-wait', {
+    state: 'waiting',
+    pendingRequestSince: recentIso,
+    name: 'agent-1',
+  });
   const nativeStaleTiled = makeNative('n-stale', { state: 'running', name: 'agent-2' });
   const nativeWorking = makeNative('n-ok', { state: 'running', name: 'agent-3' });
   const blockedRun = makeRun('run-blocked', { slotId: 'node-a-3', status: 'blocked' });

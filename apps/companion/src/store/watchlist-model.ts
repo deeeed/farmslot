@@ -2,6 +2,7 @@ import {
   deriveRunLifecycleView,
   isTerminalRunStatus,
   liveGateParkView,
+  nativeSessionHasPendingRequest,
   type NativeSessionInfo,
   type RunListRow,
   type SlotStatus,
@@ -259,16 +260,30 @@ function resolveNativeItem(
 ): ResolvedWatchlistItem {
   const live = session ? isLiveNativeSession(session) : false;
   const title = session ? session.name?.trim() || nativeSessionTitle(session) : item.title;
-  const statusLabel = session ? session.state : 'offline';
+  const hasPendingRequest = nativeSessionHasPendingRequest(session);
+  const hasQueuedInput = session?.state === 'idle' && (session.queuedCount ?? 0) > 0;
+  const isSubmitting = session?.state === 'waiting' && !hasPendingRequest;
+  const statusLabel = !session
+    ? 'offline'
+    : hasPendingRequest
+      ? 'waiting'
+      : isSubmitting
+        ? 'running'
+        : hasQueuedInput
+          ? 'queued'
+          : session.state;
   const sessionTone = session ? nativeSessionStateTone(session.state) : 'muted';
-  const statusTone: WatchlistStatusTone =
-    session?.state === 'running'
-      ? 'running'
-      : sessionTone === 'ok'
-        ? 'ok'
-        : sessionTone === 'warn'
-          ? 'warn'
-          : 'muted';
+  const statusTone: WatchlistStatusTone = !session
+    ? 'muted'
+    : hasPendingRequest
+      ? 'warn'
+      : session.state === 'running' || isSubmitting || hasQueuedInput
+        ? 'running'
+        : sessionTone === 'ok'
+          ? 'ok'
+          : sessionTone === 'warn'
+            ? 'warn'
+            : 'muted';
   const routeParams = nativeSessionRouteParams({
     id: item.sessionId,
     executionNodeId: item.executionNodeId,
@@ -281,7 +296,7 @@ function resolveNativeItem(
       .filter(Boolean)
       .join(' · '),
     live,
-    pulsing: session?.state === 'running',
+    pulsing: Boolean(session && (session.state === 'running' || isSubmitting || hasQueuedInput)),
     statusLabel,
     statusTone,
     talkHref: {

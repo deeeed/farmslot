@@ -144,6 +144,25 @@ test('pinned native session sidebar display resolves live status, Co-Pilot route
     model: 'opus',
     cwd: '/Users/arthur/dev/farmslot',
     state: 'waiting',
+    pendingRequestSince: now,
+  } as NativeSessionInfo;
+  const submittingNative = {
+    id: 'sess-sub-1111',
+    executionNodeId: 'mini',
+    runner: 'codex',
+    model: 'gpt-6.3',
+    cwd: '/Users/arthur/dev/farmslot',
+    state: 'waiting',
+    queuedCount: 1,
+  } as NativeSessionInfo;
+  const queuedIdleNative = {
+    id: 'sess-q-2222',
+    executionNodeId: 'mini',
+    runner: 'codex',
+    model: 'gpt-6.3',
+    cwd: '/Users/arthur/dev/farmslot',
+    state: 'idle',
+    queuedCount: 2,
   } as NativeSessionInfo;
   const copilotRuntime = {
     status: 'running',
@@ -196,6 +215,33 @@ test('pinned native session sidebar display resolves live status, Co-Pilot route
   assert.equal(copilot.statusLabel, 'waiting');
   assert.equal(copilot.needsAttention, true);
   assert.equal(copilot.selected, true);
+
+  // Transient `waiting` during submission or `idle` with queued input must not raise attention.
+  const submittingDisplay = resolvePinnedNativeSessionDisplay(
+    { nativeSessionId: 'sess-sub-1111', executionNodeId: 'mini', createdAt: now, updatedAt: now },
+    {
+      nativeSessions: [submittingNative, queuedIdleNative],
+      copilotSession: null,
+      route: 'fleet',
+      nativeSessionParam: '',
+      nativeNodeParam: '',
+    },
+  );
+  assert.equal(submittingDisplay.statusLabel, 'running');
+  assert.equal(submittingDisplay.needsAttention, false);
+
+  const queuedDisplay = resolvePinnedNativeSessionDisplay(
+    { nativeSessionId: 'sess-q-2222', executionNodeId: 'mini', createdAt: now, updatedAt: now },
+    {
+      nativeSessions: [submittingNative, queuedIdleNative],
+      copilotSession: null,
+      route: 'fleet',
+      nativeSessionParam: '',
+      nativeNodeParam: '',
+    },
+  );
+  assert.equal(queuedDisplay.statusLabel, 'queued');
+  assert.equal(queuedDisplay.needsAttention, false);
 
   // Offline / missing from inventory degrades gracefully.
   const offlinePin: PinnedNativeSessionPreference = {

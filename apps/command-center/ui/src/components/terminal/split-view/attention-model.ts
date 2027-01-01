@@ -13,6 +13,7 @@ import {
   decisionNeedsOperator,
   deriveNativeSessionLiveness,
   hasUnsettledRunExecution,
+  nativeSessionHasPendingRequest,
   QUEUED_FOR_SLOT_LABEL,
   runSlotQueueWait,
   tmuxWorkerRefsMatch,
@@ -105,7 +106,16 @@ export function matchesAttentionFilter(
 
 export function classifyNativeSessionAttention(
   session:
-    | Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'state' | 'error' | 'approvalModePending'>
+    | Pick<
+        NativeSessionInfo,
+        | 'id'
+        | 'executionNodeId'
+        | 'state'
+        | 'error'
+        | 'approvalModePending'
+        | 'pendingRequestSince'
+        | 'queuedCount'
+      >
     | undefined,
   options?: NativeSessionActivityHint & { nowMs?: number },
 ): SessionAttentionStatus {
@@ -123,7 +133,7 @@ export function classifyNativeSessionAttention(
   if (session.state === 'closed' || session.state === 'closing') {
     return { kind: 'idle', label: session.state };
   }
-  if (session.state === 'waiting') {
+  if (nativeSessionHasPendingRequest(session)) {
     return {
       kind: 'needs-input',
       label: 'Needs input',
@@ -144,9 +154,9 @@ export function classifyNativeSessionAttention(
       detail: session.error || 'Chat session failed',
     };
   }
-  if (session.state === 'running' || session.state === 'starting') {
+  if (session.state === 'running' || session.state === 'starting' || session.state === 'waiting') {
     const liveness = deriveNativeSessionLiveness({
-      state: session.state,
+      state: session.state === 'waiting' ? 'running' : session.state,
       events: options?.events,
       lastEventAt: options?.lastEventAt,
       nowMs: options?.nowMs,
@@ -161,7 +171,17 @@ export function classifyNativeSessionAttention(
     return {
       kind: 'working',
       label: liveness?.label ?? 'Running',
-      detail: liveness?.detail ?? `Chat session ${session.state}`,
+      detail:
+        liveness?.detail ??
+        (session.state === 'waiting' ? 'Submitting message' : `Chat session ${session.state}`),
+    };
+  }
+  if (session.state === 'idle' && (session.queuedCount ?? 0) > 0) {
+    return {
+      kind: 'working',
+      label: 'Queued',
+      detail:
+        session.queuedCount === 1 ? '1 queued message' : `${session.queuedCount} queued messages`,
     };
   }
   return { kind: 'idle', label: session.state };

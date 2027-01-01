@@ -1,0 +1,1 @@
+- Show queued and submitting native chats as active/running or queued in Companion Sessions, Watchlist, and Home Active Work instead of marking them as Needs You or waiting when no approval or question is pending.

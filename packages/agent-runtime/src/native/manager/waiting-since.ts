@@ -16,12 +16,12 @@ function earliest(times: Iterable<string | undefined>): string | undefined {
 export function waitingSince(
   record: Pick<SessionRecord, 'pendingRequests' | 'commands' | 'info'>,
 ): Pick<NativeSessionInfo, 'pendingRequestSince' | 'pendingRequestId' | 'queuedInputSince'> {
-  const pendingRequestSince = earliest(
-    [...record.pendingRequests.values()].map((request) => request.at),
+  const openRequests = [...record.pendingRequests.values()].filter(
+    (request) => Boolean(request.request) && !request.responseState,
   );
-  const pendingRequestId = [...record.pendingRequests.values()].find(
-    (pending) => pending.at === pendingRequestSince,
-  )?.request?.id;
+  const pendingRequestSince = earliest(openRequests.map((request) => request.at));
+  const pendingRequestId = openRequests.find((pending) => pending.at === pendingRequestSince)
+    ?.request?.id;
   const queuedInputSince = earliest(
     [...record.commands.queuedValues()]
       .filter((command) => isActivelyQueuedForGeneration(record, command))

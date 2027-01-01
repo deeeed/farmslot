@@ -90,7 +90,7 @@ function pin(id: string): PinnedNativeSessionPreference {
 
 const sessions = indexNativeSessions([
   nativeSession('sess-selected', 'running'),
-  nativeSession('sess-waiting', 'waiting'),
+  { ...nativeSession('sess-waiting', 'waiting'), pendingRequestSince: now },
 ]);
 const host = {
   pinnedNativeSessionsByKey: sessions,
@@ -424,8 +424,13 @@ test('movePinnedNavKey moves a key before or after a target and ignores no-op dr
 });
 
 test('pinned session shows a child-lane badge with attention and expands to its lanes', async () => {
-  const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
+  const lane = (
+    id: string,
+    state: NativeSessionInfo['state'],
+    extra: Partial<NativeSessionInfo> = {},
+  ): NativeSessionInfo => ({
     ...nativeSession(id, state),
+    ...extra,
     hierarchy: { parentSessionId: 'sess-lead', parentExecutionNodeId: 'node-a', laneLabel: id },
   });
   let updates = 0;
@@ -433,7 +438,7 @@ test('pinned session shows a child-lane badge with attention and expands to its 
     ...host,
     pinnedNativeSessionsByKey: indexNativeSessions([
       nativeSession('sess-lead', 'running'),
-      lane('lane-wait', 'waiting'),
+      lane('lane-wait', 'waiting', { pendingRequestSince: now }),
       lane('lane-run', 'running'),
     ]),
     requestUpdate: () => {
@@ -529,8 +534,13 @@ test('a pinned run waiting for a busy slot reads Queued without an attention cue
 });
 
 test('child lanes list attention, running, then idle, with old closed lanes behind their own toggle', async () => {
-  const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
+  const lane = (
+    id: string,
+    state: NativeSessionInfo['state'],
+    extra: Partial<NativeSessionInfo> = {},
+  ): NativeSessionInfo => ({
     ...nativeSession(id, state),
+    ...extra,
     hierarchy: { parentSessionId: 'sess-order', parentExecutionNodeId: 'node-a', laneLabel: id },
     ...(state === 'closed' ? { closedAt: '2026-01-01T00:00:00.000Z' } : {}),
   });
@@ -543,7 +553,7 @@ test('child lanes list attention, running, then idle, with old closed lanes behi
       lane('b-closed', 'closed'),
       lane('c-idle', 'idle'),
       lane('d-run', 'running'),
-      lane('e-wait', 'waiting'),
+      lane('e-wait', 'waiting', { pendingRequestSince: now }),
     ]),
   };
   await loadPinnedSidebarExtras(leadHost);

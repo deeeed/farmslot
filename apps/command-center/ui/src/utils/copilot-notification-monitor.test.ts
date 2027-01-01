@@ -204,14 +204,58 @@ test('needsAttention keeps an open decision card until it is answered, dismissed
     idle(replaced, new Map([['local:copilot-1:5:0', { phase: 'submitted', summary: 'A' }]])),
     false,
   );
-  // A pending question is its own signal.
+  // Transient `waiting` without an open request (e.g. submitting a queued message) never raises attention.
   assert.equal(idle([]), false);
   assert.equal(
-    copilotConversationNeedsAttention({ session: { ...session, state: 'waiting' }, events: [] }),
+    copilotConversationNeedsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [],
+    }),
+    false,
+  );
+  assert.equal(
+    tracker.needsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [],
+    }),
+    false,
+  );
+  // A genuine unanswered request (via pendingRequests or pendingRequestSince) still raises attention.
+  const openRequest = {
+    request: { id: 'req-1', title: 'Approve?' },
+  };
+  assert.equal(
+    copilotConversationNeedsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [openRequest],
+    }),
     true,
   );
   assert.equal(
-    tracker.needsAttention({ session: { ...session, state: 'waiting' }, events: [] }),
+    tracker.needsAttention({
+      session: { ...session, state: 'waiting', pendingRequestSince: '2026-12-18T10:00:00Z' },
+      events: [],
+    }),
+    true,
+  );
+  assert.equal(
+    copilotConversationNeedsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [{ ...openRequest, responseState: 'unknown' }],
+    }),
+    false,
+  );
+  assert.equal(
+    tracker.needsAttention({
+      session: { ...session, state: 'waiting' },
+      events: [],
+      pendingRequests: [],
+      metadataOmitted: { pendingRequests: 1 },
+    }),
     true,
   );
 });

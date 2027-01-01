@@ -92,3 +92,49 @@ test('a closed watched pane opens a surviving window on the same node without re
   assert.equal(watchlistTargets(watches, [other])[0]?.ref, idle.ref);
   assert.equal(watches[0]?.ref, idle.ref);
 });
+
+test('tmux needs-input rolls up as attention while queued chats roll up as running', () => {
+  const tmuxSessions = groupTmuxSessions([waiting], []);
+  const directory = buildSessionDirectory({
+    group: 'flat',
+    matchingNative: [
+      {
+        session: {
+          id: 'chat-queued',
+          executionNodeId: 'node-a',
+          state: 'idle',
+          queuedCount: 2,
+          runner: 'codex',
+          cwd: '/tmp/repo',
+        } as Parameters<typeof buildSessionDirectory>[0]['matchingNative'][number]['session'],
+        attention: { kind: 'working', label: 'Queued' },
+      },
+      {
+        session: {
+          id: 'chat-submitting',
+          executionNodeId: 'node-a',
+          state: 'waiting',
+          queuedCount: 1,
+          runner: 'codex',
+          cwd: '/tmp/repo',
+        } as Parameters<typeof buildSessionDirectory>[0]['matchingNative'][number]['session'],
+        attention: { kind: 'working', label: 'Running' },
+      },
+    ],
+    nativeRanked: false,
+    tmuxSessions,
+    runs: [],
+    openWorkers: [],
+    showIdleShells: true,
+  });
+  const nodes = directory.view.groups[0]?.nodes ?? [];
+  const tmuxNode = nodes.find((node) => node.session.source.kind === 'tmux');
+  const queuedNode = nodes.find((node) => node.session.id === 'chat-queued');
+  const submittingNode = nodes.find((node) => node.session.id === 'chat-submitting');
+  assert.equal(tmuxNode?.rollup.status, 'attention');
+  assert.equal(tmuxNode?.rollup.attention, 1);
+  assert.equal(queuedNode?.rollup.status, 'running');
+  assert.equal(queuedNode?.rollup.attention, 0);
+  assert.equal(submittingNode?.rollup.status, 'running');
+  assert.equal(submittingNode?.rollup.attention, 0);
+});

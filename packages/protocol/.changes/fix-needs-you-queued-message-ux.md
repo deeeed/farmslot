@@ -1,0 +1,2 @@
+- Add shared `nativeSessionHasPendingRequest` and `nativeSessionWorkbenchExecutionState` helpers so transient `waiting` during queued message dispatch never triggers Needs You or Live Plan attention.
+- Keep `copilotConversationNeedsAttention`, `projectSessionNodeStatus`, `buildLivePlanSections`, `sessionNeedsAttention`, and `nativeQueuedBlockingReason` aligned on explicit unanswered requests instead of bare `state === 'waiting'`.

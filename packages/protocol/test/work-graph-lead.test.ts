@@ -40,7 +40,11 @@ import { copilotDisplayName } from '../src/rpc/copilot-runtime.js';
 test('session node status is a deterministic projection of lifecycle and run state', () => {
   assert.equal(projectSessionNodeStatus({}), 'planned');
   assert.equal(projectSessionNodeStatus({ sessionState: 'running' }), 'running');
-  assert.equal(projectSessionNodeStatus({ sessionState: 'waiting' }), 'gated');
+  assert.equal(projectSessionNodeStatus({ sessionState: 'waiting' }), 'running');
+  assert.equal(
+    projectSessionNodeStatus({ sessionState: 'waiting', pendingRequest: true }),
+    'gated',
+  );
   assert.equal(projectSessionNodeStatus({ sessionState: 'idle', pendingRequest: true }), 'gated');
   assert.equal(projectSessionNodeStatus({ sessionState: 'idle' }), 'ready');
   assert.equal(projectSessionNodeStatus({ sessionState: 'closed' }), 'succeeded');
@@ -182,6 +186,7 @@ test('live plan sections project graph, sessions and runs into four sections', (
       id: 'child',
       executionNodeId: 'local',
       state: 'waiting' as const,
+      pendingRequestSince: '2026-12-18T11:00:00.000Z',
       hierarchy: { parentSessionId: 'lead-s' },
     },
     { id: 'other', executionNodeId: 'local', state: 'running' as const },

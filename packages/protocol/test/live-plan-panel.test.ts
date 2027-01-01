@@ -191,6 +191,9 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
           ask: { text: 'Which port?' },
         },
       }),
+      lane('submitting', 'waiting', [], { queuedCount: 1 }),
+      lane('queued-idle', 'idle', [], { queuedCount: 2 }),
+      lane('real-approval', 'waiting', [], { pendingRequestSince: TODAY }),
     ],
     graphCards: [
       graphCard('k1', 'confirm'),
@@ -221,7 +224,7 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       ),
     ],
   });
-  const { needsYourCall } = withLivePlanChatCards(sections, [
+  const { needsYourCall, inFlight } = withLivePlanChatCards(sections, [
     { ...chatCard, cardKey: 'c1', decisionState: 'open' },
     { ...chatCard, cardKey: 'c2', decisionState: 'handled' },
     { ...chatCard, cardKey: 'c3', decisionState: 'superseded' },
@@ -232,7 +235,15 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       ['card:c1', 'A or B'],
       ['plan-card:g/k1', 'Pinned to Plan'],
       ['session:local/asks', 'Which port?'],
+      ['session:local/real-approval', 'Waiting on your answer'],
       ['repair:github.com/acme/app#5', 'Attempt limit reached'],
+    ],
+  );
+  assert.deepEqual(
+    inFlight.map((row) => [row.key, row.badge, row.detail]),
+    [
+      ['session:local/submitting', 'running', 'Working'],
+      ['session:local/queued-idle', 'queued', 'Queued'],
     ],
   );
 });
@@ -481,7 +492,9 @@ test('jumps to two PRs with one number name their repo', () => {
 });
 
 test('chat cards keep the hidden count exact when they push rows past the limit', () => {
-  const waiting = ['a', 'b', 'c'].map((id) => lane(id, 'waiting'));
+  const waiting = ['a', 'b', 'c'].map((id) =>
+    lane(id, 'waiting', [], { pendingRequestSince: TODAY }),
+  );
   const card = { kindLabel: 'Choice', title: 'Pick', summary: '', decisionState: 'open' } as const;
   const sections = withLivePlanChatCards(
     build({ sessions: waiting, limit: 2 }),

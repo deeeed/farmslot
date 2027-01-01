@@ -23,7 +23,10 @@ function rowText(row: ActiveWorkRow): { title: string; detail: string; tag: stri
     };
   }
   const name = leadSessionLabel(row.session);
-  if (row.kind === 'session') return { title: name, detail: '', tag: 'Turn running' };
+  if (row.kind === 'session') {
+    const queued = row.session.state === 'idle' && (row.session.queuedCount ?? 0) > 0;
+    return { title: name, detail: '', tag: queued ? 'Message queued' : 'Turn running' };
+  }
   const prs = row.session.workLinks?.prs.length ?? 0;
   return {
     title: row.work.title,

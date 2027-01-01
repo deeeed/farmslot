@@ -102,3 +102,70 @@ test('an open decision card of the chat is a pressable row and opens in the chat
   assert.match(markup, new RegExp(`companion-live-plan-row-card:${cards[0]!.cardKey}`));
   assert.match(markup, /Ship it\?/);
 });
+
+test('root session pendingRequests drive Needs your call while transient waiting stays In flight', async () => {
+  const { NativeLivePlanSheet } = await import('./NativeLivePlanSheet.js');
+  const { LivePlanCardsContext } = await import('./live-plan-cards-context.js');
+  const rootWaiting = {
+    id: 'session-1',
+    executionNodeId: 'local',
+    state: 'waiting',
+    name: 'Lead',
+  } as NativeSessionInfo;
+
+  // Snapshot session without pendingRequestSince but with a live unanswered approval -> Needs your call.
+  const withApproval = renderToStaticMarkup(
+    React.createElement(
+      LivePlanCardsContext.Provider,
+      {
+        value: {
+          cards: [],
+          pendingRequests: [
+            {
+              sessionId: 'session-1',
+              generation: 'g1',
+              sequence: 2,
+              at: '2026-12-25T09:05:00.000Z',
+              type: 'approval.requested',
+              request: { id: 'req-1', title: 'Approve command?' },
+            },
+          ],
+        },
+      },
+      React.createElement(NativeLivePlanSheet, {
+        session: rootWaiting,
+        onClose: () => undefined,
+      }),
+    ),
+  );
+  assert.match(withApproval, /Needs your call \(1\)/);
+  assert.match(withApproval, /Waiting on your answer/);
+
+  // Transient waiting with zero open pendingRequests -> In flight, never Needs your call.
+  const transientWaiting = renderToStaticMarkup(
+    React.createElement(
+      LivePlanCardsContext.Provider,
+      { value: { cards: [], pendingRequests: [] } },
+      React.createElement(NativeLivePlanSheet, {
+        session: { ...rootWaiting, queuedCount: 1 },
+        onClose: () => undefined,
+      }),
+    ),
+  );
+  assert.match(transientWaiting, /Needs your call \(0\)/);
+  assert.match(transientWaiting, /In flight \(1\)/);
+
+  // Oversized approval omitted from stream metadata (pendingRequests: [] + pendingRequestsOmitted: 1) -> Needs your call.
+  const omittedApproval = renderToStaticMarkup(
+    React.createElement(
+      LivePlanCardsContext.Provider,
+      { value: { cards: [], pendingRequests: [], pendingRequestsOmitted: 1 } },
+      React.createElement(NativeLivePlanSheet, {
+        session: rootWaiting,
+        onClose: () => undefined,
+      }),
+    ),
+  );
+  assert.match(omittedApproval, /Needs your call \(1\)/);
+  assert.match(omittedApproval, /Waiting on your answer/);
+});

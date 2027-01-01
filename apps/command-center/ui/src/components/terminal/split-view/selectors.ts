@@ -149,13 +149,21 @@ export function workerFilterCounts(
 export function readCachedNativeActivity(
   ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
 ): NativeSessionActivityHint | undefined {
-  const data = getResourceCache()?.conversations?.peek?.({
+  const peeked = getResourceCache()?.conversations?.peek?.({
     sessionId: ref.sessionId,
     executionNodeId: ref.executionNodeId,
-  })?.data;
+  });
+  const data = peeked?.data;
   if (!data) return undefined;
+  // Only live-subscribed (`ready`) snapshots can assert pending requests; detached (`stale`)
+  // snapshots defer to fresh `native.session.list` inventory so resolved approvals never linger.
+  const pendingRequestsCount =
+    peeked.status === 'ready'
+      ? (data.pendingRequests?.filter((event) => Boolean(event.request) && !event.responseState)
+          .length ?? 0) + (data.metadataOmitted?.pendingRequests ?? 0)
+      : undefined;
   return {
-    pendingRequestsCount: data.pendingRequests?.length ?? 0,
+    ...(pendingRequestsCount !== undefined ? { pendingRequestsCount } : {}),
     events: data.events,
     lastEventAt: data.lastEventAt,
   };

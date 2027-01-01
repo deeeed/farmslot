@@ -237,3 +237,36 @@ test('a worker that exits while no client reads it still settles its node', asyn
     sessions.resetSessionObservationsForTests();
   }
 });
+
+test('detail reads with sibling pendingRequests preserve graph gates while transient waiting stays running', async () => {
+  const graphId = await activeGraph();
+  await addSession(graphId, 'sess-gate');
+
+  // Detail read with an unanswered sibling pendingRequest gates the node even when session lacks pendingRequestSince.
+  sessionLinks.decorateNativeResult({
+    session: { id: 'sess-gate', executionNodeId: 'local', state: 'waiting' },
+    pendingRequests: [
+      {
+        at: '2026-12-18T00:05:00.000Z',
+        request: { id: 'req-1', title: 'Approve?' },
+      },
+    ],
+  });
+  await workGraph.schedulerTick({ graphId });
+  assert.equal(sessionNode(graphId, 'sess-gate').status, 'gated');
+
+  // An inspect/rename result without pendingRequests array does not clear the gate while still waiting.
+  sessionLinks.decorateNativeResult({
+    session: { id: 'sess-gate', executionNodeId: 'local', state: 'waiting' },
+  });
+  await workGraph.schedulerTick({ graphId });
+  assert.equal(sessionNode(graphId, 'sess-gate').status, 'gated');
+
+  // A detail read with empty pendingRequests clears the gate (transient waiting is running).
+  sessionLinks.decorateNativeResult({
+    session: { id: 'sess-gate', executionNodeId: 'local', state: 'waiting' },
+    pendingRequests: [],
+  });
+  await workGraph.schedulerTick({ graphId });
+  assert.equal(sessionNode(graphId, 'sess-gate').status, 'running');
+});

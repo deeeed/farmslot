@@ -270,7 +270,7 @@ test('lane rows and toggles take hover and focus feedback from the shell stylesh
 test('lane rows and toggles set no inline style that would beat :hover', () => {
   const sessions = indexNativeSessions([
     session('lead', 'running'),
-    lane('asks', 'waiting'),
+    lane('asks', 'waiting', { pendingRequestSince: iso(-5 * MIN) }),
     lane('busy', 'running'),
     lane('done', 'closed', { closedAt: iso(-25 * 60 * MIN) }),
   ]);

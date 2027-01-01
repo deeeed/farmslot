@@ -2,8 +2,10 @@
 import {
   chatSearchMetadata,
   foreignSearchMetadata,
+  nativeSessionHasPendingRequest,
   nativeSessionPrKey,
   type NativeSessionTaskProgress,
+  nativeSessionWorkbenchExecutionState,
   normalizeNativeSessionObservableWork,
   type SessionTmuxLink,
   visibleSessionTmuxLinks,
@@ -34,15 +36,6 @@ import {
   type WorkbenchProjectionSnapshot,
 } from './types.js';
 
-function nativeExecutionState(state: string | undefined): WorkbenchExecutionState {
-  if (state === 'running' || state === 'active') return 'active';
-  if (state === 'starting') return 'starting';
-  if (state === 'idle' || state === 'waiting') return 'idle';
-  if (state === 'failed') return 'failed';
-  if (state === 'closed' || state === 'closing') return 'closed';
-  return 'unknown';
-}
-
 function collectNativePrs(
   workLinks: SessionLinksRecord['workLinks'] | undefined,
   prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
@@ -64,15 +57,14 @@ function collectNativePrs(
 
 function buildNativeAttention(
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
-  linkRecord: SessionLinksRecord | undefined,
   executionNodeId: string,
   sessionId: string,
   scope: WorkbenchPrincipalScope,
 ): WorkbenchAttention | undefined {
-  if (!live?.pendingRequestSince && live?.state !== 'waiting') return undefined;
+  if (!live || !nativeSessionHasPendingRequest(live)) return undefined;
   return {
     reason: 'pending-request',
-    since: live.pendingRequestSince ?? linkRecord?.updatedAt ?? new Date(0).toISOString(),
+    since: live.pendingRequestSince!,
     ...(scope.callerAuthorized && live.generation && live.pendingRequestId
       ? {
           action: {
@@ -247,15 +239,9 @@ export function buildNativeItem(
   const hierarchy = ownedRecord?.hierarchy ?? live?.hierarchy;
   const parentKey = resolveNativeParentKey(hierarchy);
   const { prs, failingChecks } = collectNativePrs(workLinks, prCiByKey);
-  const execState = nativeExecutionState(live?.state ?? ownedRecord?.state);
+  const execState = nativeSessionWorkbenchExecutionState(live, ownedRecord?.state);
   const current = buildNativeCurrent(live, ownedRecord, executionNodeId, sessionId, execState);
-  const directAttention = buildNativeAttention(
-    live,
-    ownedRecord,
-    executionNodeId,
-    sessionId,
-    scope,
-  );
+  const directAttention = buildNativeAttention(live, executionNodeId, sessionId, scope);
   const workGraphId = workGraphInfo?.workGraphId ?? workLinks?.workGraphId;
   const archetype: WorkbenchRowArchetype = isCopilot
     ? 'copilot'

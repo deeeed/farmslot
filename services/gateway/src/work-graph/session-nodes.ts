@@ -127,7 +127,56 @@ export interface ObservedSessionRow {
   executionNodeId?: string;
   state?: WorkSessionLifecycleState;
   pendingRequestSince?: string;
+  /**
+   * False when the read came from a single-session RPC that omits pending-request metadata
+   * (e.g. `inspect`, `rename`, `commandStatus`), so an already-observed gate is not cleared
+   * while the session remains in `waiting`.
+   */
+  pendingKnown?: boolean;
   ownerPrincipalId?: string;
+}
+
+/**
+ * Derives `pendingRequestSince` and `pendingKnown` for a single-session RPC result so detail
+ * reads with sibling `pendingRequests` preserve graph gates while `inspect`/`rename` reads
+ * never clear an active `waiting` gate.
+ */
+export function pendingObservationFromNativeResult(
+  result: object,
+  session: Pick<ObservedSessionRow, 'pendingRequestSince'>,
+): Pick<ObservedSessionRow, 'pendingRequestSince' | 'pendingKnown'> {
+  const hasPendingArray =
+    'pendingRequests' in result &&
+    Array.isArray((result as { pendingRequests?: unknown }).pendingRequests);
+  if (!hasPendingArray) {
+    return {
+      ...(session.pendingRequestSince ? { pendingRequestSince: session.pendingRequestSince } : {}),
+      pendingKnown: Boolean(session.pendingRequestSince),
+    };
+  }
+  let first: string | undefined;
+  for (const item of (result as { pendingRequests: readonly unknown[] }).pendingRequests) {
+    if (!item || typeof item !== 'object') continue;
+    const event = item as { at?: unknown; request?: unknown; responseState?: unknown };
+    if (!event.request || event.responseState) continue;
+    const at = typeof event.at === 'string' && event.at ? event.at : undefined;
+    if (at && (!first || at < first)) first = at;
+  }
+  if (!first) {
+    const omitted = (result as { metadataOmitted?: unknown }).metadataOmitted;
+    if (
+      omitted &&
+      typeof omitted === 'object' &&
+      typeof (omitted as { pendingRequests?: unknown }).pendingRequests === 'number' &&
+      (omitted as { pendingRequests: number }).pendingRequests > 0
+    ) {
+      first = new Date().toISOString();
+    }
+  }
+  return {
+    ...(first ? { pendingRequestSince: first } : { pendingRequestSince: undefined }),
+    pendingKnown: true,
+  };
 }
 
 /**
@@ -138,8 +187,11 @@ export interface ObservedSessionRow {
 export function observeWorkGraphSessionState(row: ObservedSessionRow): void {
   if (!row.state) return;
   const key = sessionKey(row.executionNodeId ?? 'local', row.id);
-  const pending = Boolean(row.pendingRequestSince);
   const previous = lastObserved.get(key);
+  const pending =
+    row.pendingKnown === false && !row.pendingRequestSince && row.state === 'waiting'
+      ? Boolean(previous?.pending)
+      : Boolean(row.pendingRequestSince);
   if (previous?.state === row.state && previous.pending === pending) return;
   lastObserved.delete(key);
   lastObserved.set(key, {

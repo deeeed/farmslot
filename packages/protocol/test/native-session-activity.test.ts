@@ -152,6 +152,15 @@ test('an open approval blocks queued work, and an idle session shows no stale to
   assert.equal(waiting.pendingRequests[0]!.command, 'rm -rf build');
   assert.equal(waiting.queuedCommands[0]!.blockedBy, 'Blocked on approval: Run rm -rf build?');
   assert.equal(waiting.pill.blocked, true);
+  const submitting = deriveNativeSessionActivity({
+    session: { state: 'waiting', generation: 'g1', capabilities },
+    events: [],
+    receipts,
+    pendingRequests: [],
+    nowMs: Date.parse('2026-12-19T00:00:10.000Z'),
+  });
+  assert.equal(submitting.queuedCommands[0]!.blockedBy, 'Waits for the submitted turn to start');
+  assert.equal(submitting.pill.blocked, false);
   const idle = deriveNativeSessionActivity({
     session: { state: 'idle', generation: 'g1', capabilities },
     events: tools,

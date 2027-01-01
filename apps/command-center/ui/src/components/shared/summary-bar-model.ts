@@ -1,9 +1,10 @@
-import type {
-  GitHubQuotaObservation,
-  GitHubRateLimitPayload,
-  NativeSessionInfo,
-  RunListRow,
-  RunStatus,
+import {
+  type GitHubQuotaObservation,
+  type GitHubRateLimitPayload,
+  nativeSessionHasPendingRequest,
+  type NativeSessionInfo,
+  type RunListRow,
+  type RunStatus,
 } from '@farmslot/protocol';
 
 /** Counts behind the slim activity bar's jump pills. */
@@ -27,7 +28,10 @@ const GATED_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
 
 export interface ShellActivityInput {
   /** Standalone native sessions visible to this operator (worker-managed rows are skipped). */
-  sessions: readonly Pick<NativeSessionInfo, 'state' | 'workerManaged'>[];
+  sessions: readonly Pick<
+    NativeSessionInfo,
+    'state' | 'workerManaged' | 'pendingRequestSince' | 'queuedCount'
+  >[];
   /** Standalone sessions waiting on an approval or question (already Co-Pilot filtered). */
   waitingSessions: number;
   /** The attention feed includes unarchived failures. Running does not. */
@@ -38,7 +42,11 @@ export interface ShellActivityInput {
 
 export function shellActivityCounts(input: ShellActivityInput): ShellActivityCounts {
   const sessionsRunning = input.sessions.filter(
-    (session) => !session.workerManaged && session.state === 'running',
+    (session) =>
+      !session.workerManaged &&
+      (session.state === 'running' ||
+        (session.state === 'waiting' && !nativeSessionHasPendingRequest(session)) ||
+        (session.state === 'idle' && (session.queuedCount ?? 0) > 0)),
   ).length;
   let runsActive = 0;
   let runsGated = 0;
