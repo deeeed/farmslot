@@ -8,6 +8,7 @@ import { sessionWorkRoot, workStoreId } from '../observable-work/index.js';
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import { setup } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
+import { recordedSessionFarmHome } from './session-farm-home.js';
 
 test('a launched runner process receives its server-injected session and node identity', async () => {
   const fixture = setup();
@@ -22,9 +23,11 @@ test('a launched runner process receives its server-injected session and node id
     executable,
     readFileSync(executable, 'utf8').replace(
       "const fs = require('node:fs');",
-      `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ session: process.env.FARMSLOT_NATIVE_SESSION_ID, node: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID, units: process.env.OBSERVABLE_WORK_ROOT, home: process.env.HOME }));`,
+      `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ session: process.env.FARMSLOT_NATIVE_SESSION_ID, node: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID, units: process.env.OBSERVABLE_WORK_ROOT, home: process.env.HOME, farm: process.env.FARMSLOT_HOME }));`,
     ),
   );
+  const farmHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = join(fixture.cwd, 'farm');
   const manager = new NativeSessionManager(fixture.root);
   try {
     // Some named profiles give their runner another home; the observer stays in this process's.
@@ -36,13 +39,18 @@ test('a launched runner process receives its server-injected session and node id
         node: 'local',
         units,
         home: env?.HOME ?? process.env.HOME,
+        farm: join(fixture.cwd, 'farm'),
       });
+      // The CLI finds this again when a pane keeps only the session id.
+      assert.equal(recordedSessionFarmHome(fixture.root, session.id), join(fixture.cwd, 'farm'));
       assert.equal(session.observableWorkStore, workStoreId({ OBSERVABLE_WORK_ROOT: units }));
     }
   } finally {
     for (const session of manager.list('owner')) await manager.close('owner', session.id);
     if (inherited === undefined) delete process.env.FARMSLOT_NATIVE_SESSION_ID;
     else process.env.FARMSLOT_NATIVE_SESSION_ID = inherited;
+    if (farmHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = farmHome;
     if (state !== undefined) process.env.XDG_STATE_HOME = state;
     fixture.restore();
   }

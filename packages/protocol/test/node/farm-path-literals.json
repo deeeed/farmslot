@@ -216,6 +216,18 @@
     "count": 1
   },
   {
+    "file": "packages/agent-runtime/src/native/session-farm-home.ts",
+    "literal": "~/.farmslot",
+    "reason": "Default home expanded against the session runner's own HOME, which a named profile can set apart from the host's; the FarmPaths resolvers expand against this process's home.",
+    "count": 1
+  },
+  {
+    "file": "packages/cli/src/session-farm-home.ts",
+    "literal": ".farmslot",
+    "reason": "Name prefix of the candidate farm homes (.farmslot*) in the user's home directory, searched for the session's records; savedHome adds a custom one, and each home's paths come from currentFarmPaths.",
+    "count": 1
+  },
+  {
     "file": "packages/cli/src/commands/credential.ts",
     "literal": "For farmdev, use $HOME/.farmslot-automation/<machine>-node-automation.secret and restart farmdev.\n",
     "reason": "Operator diagnostic names an existing credential wrapper; provisioning is outside this selector switch.",

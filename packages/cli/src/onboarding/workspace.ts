@@ -21,6 +21,8 @@ import {
   WorkspaceLockedError,
 } from '@farmslot/slot-config';
 
+import { sessionFarmHome, sessionFarmHomeLost } from '../session-farm-home.js';
+
 import { generatePool, poolFileName, writeJsonAtomic, writePool } from './pool-config.js';
 import { commandPath } from './prereqs.js';
 import { repoRoot } from './repo-root.js';
@@ -311,9 +313,14 @@ function acquireWorkspaceLocks(ws: Workspace, opts: WorkspaceLockOptions = {}): 
  * not already set. Call this once at CLI startup, before anything resolves the home
  * (gateway profiles, pid/log, doctor, the spawned gateway which inherits this env) —
  * otherwise a custom install home silently reverts to ~/.farmslot in any new shell.
+ * Inside a native session, the home that records the session comes first.
  */
 export function bootstrapFarmslotHome(env: NodeJS.ProcessEnv = process.env): void {
   if (env.FARMSLOT_HOME) return;
+  const sessionHome = sessionFarmHome(env);
+  if (sessionHome) env.FARMSLOT_HOME = sessionHome;
+  // No other home stands in for a session's lost one: leave it unset, so a sign-in is refused.
+  if (sessionHome || sessionFarmHomeLost(env)) return;
   const ws = resolveWorkspace(env);
   if (!ws || !existsSync(ws.statePath)) return;
   let state: WorkspaceState | null;

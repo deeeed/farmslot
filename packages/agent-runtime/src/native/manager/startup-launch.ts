@@ -19,6 +19,7 @@ import { sessionInstructions } from '../observable-work-rule.js';
 import type { NativeProcessSpawned } from '../process.js';
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeProcessSandbox } from '../review-sandbox.js';
+import { recordSessionFarmHome } from '../session-farm-home.js';
 import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
 import type { NativeEventInput } from '../types.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
@@ -216,6 +217,7 @@ function launchEnvironment(
   const { info } = record;
   if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
+  recordSessionFarmHome(state.root, info.id, identified, info.cwd);
   if (workerLaunch) return identified;
   const reporting = {
     ...identified,
