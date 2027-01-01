@@ -36,7 +36,7 @@ function startSessions() {
   const shell = ['-c', temporary, 'sh'];
   tmux('new-session', '-d', '-s', 'demo-agent', ...shell);
   tmux('split-window', '-t', 'demo-agent', ...shell);
-  tmux('send-keys', '-t', 'demo-agent:0.1', 'while :; do date; sleep 1; done', 'Enter');
+  tmux('send-keys', '-t', 'demo-agent', 'while :; do date; sleep 1; done', 'Enter');
   for (const name of IDLE) tmux('new-session', '-d', '-s', name, ...shell);
 }
 

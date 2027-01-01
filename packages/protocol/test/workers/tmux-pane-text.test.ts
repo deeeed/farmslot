@@ -12,7 +12,18 @@ test('a shell is recognised as a login shell or by its path, and nothing else is
 
 test('a pane title that only repeats its node, session, folder or shell says nothing', () => {
   const at = { cwd: '/Users/me/Repo', nodeId: 'node-a', session: 'work' };
-  for (const title of [undefined, ' ', 'repo', 'Repo', 'node-a', 'work', 'zsh', '-zsh', 'tmux'])
+  for (const title of [
+    undefined,
+    ' ',
+    'repo',
+    'Repo',
+    'node-a',
+    'node-a.local',
+    'work',
+    'zsh',
+    '-zsh',
+    'tmux',
+  ])
     assert.equal(meaningfulTmuxPaneTitle(title, at), null, String(title));
   assert.equal(meaningfulTmuxPaneTitle(' API server ', at), 'API server');
 });

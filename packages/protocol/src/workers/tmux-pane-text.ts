@@ -25,9 +25,12 @@ export function meaningfulTmuxPaneTitle(
   const trimmed = title?.trim();
   if (!trimmed) return null;
   const cwdBase = context.cwd?.split('/').filter(Boolean).pop();
-  const repeats = [context.nodeId, context.session, cwdBase].some(
-    (name) => name?.toLowerCase() === trimmed.toLowerCase(),
-  );
+  const repeats = [
+    context.nodeId,
+    `${context.nodeId}.local`, // tmux titles a pane with the hostname until a program sets one.
+    context.session,
+    cwdBase,
+  ].some((name) => name?.toLowerCase() === trimmed.toLowerCase());
   return repeats || isTmuxShellCommand(trimmed) || GENERIC_TITLES.has(trimmed.toLowerCase())
     ? null
     : trimmed;
