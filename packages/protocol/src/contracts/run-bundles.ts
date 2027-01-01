@@ -1,3 +1,4 @@
+import { isFullCommit } from '../evals/suite-launch.js';
 import { isRecord } from '../recipe/common.js';
 
 import type { Run, RunDecisionPayload } from './runs.js';
@@ -150,11 +151,9 @@ export function isRunBundleImportMode(value: unknown): value is RunBundleImportM
   return value === 'reference-only' || value === 'seed' || value === 'mirror';
 }
 
-const FULL_COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
 export function isSkillOnlyOrigin(value: unknown): value is SkillOnlyOrigin {
   const sha = (commit: unknown) =>
-    commit === null || (typeof commit === 'string' && FULL_COMMIT_SHA.test(commit));
+    commit === null || (typeof commit === 'string' && isFullCommit(commit));
   return (
     isRecord(value) &&
     value.kind === 'skill-only' &&

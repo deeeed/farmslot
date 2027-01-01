@@ -3,7 +3,13 @@ import { readFileSync, statSync } from 'node:fs';
 
 import { isRecord, type RunBundleTranscriptRunner } from '@farmslot/protocol';
 
-import { decodeText, type PackTaskScrubber, parseJson, refusePack } from './types.js';
+import {
+  decodeText,
+  isPrivateName,
+  type PackTaskScrubber,
+  parseJson,
+  refusePack,
+} from './types.js';
 
 /** The gateway's session archive limit. */
 export const TRANSCRIPT_MAX_BYTES = 32 * 1024 * 1024;
@@ -54,7 +60,7 @@ export function readTranscript(
   if (
     typeof sessionId !== 'string' ||
     !TRANSCRIPT_SESSION_KEY.test(sessionId) ||
-    scrubber.name(sessionId).text !== sessionId
+    isPrivateName(scrubber, sessionId)
   )
     refusePack('the transcript has no usable session id.');
   const { text, refused } = scrubber.text(replacePaths(raw), 'jsonl');

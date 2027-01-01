@@ -46,3 +46,12 @@ test('a name with a credential is refused and a private name is replaced', () =>
   assert.equal(refused, undefined);
   assert.doesNotMatch(text, /alice/);
 });
+
+test('a private name joined by an underscore is replaced in names and text', () => {
+  assert.equal(scrubber.name('alice_notes.md').text, 'REDACTED-username_notes.md');
+  for (const text of ['see my_alice_notes.md', 'on alice-laptop_1', 'by _alice'])
+    assert.doesNotMatch(scrubber.text(text, 'text').text, /alice/, text);
+  assert.equal(scrubber.text('malice_x alicea_x', 'text').text, 'malice_x alicea_x');
+  const two = taskScrubber({ secretValues: [], usernames: ['alice', 'bob'], machines: [] });
+  assert.equal(two.text('{"alice_a":1,"bob_a":2}', 'json').refused, 'duplicate-json-key');
+});

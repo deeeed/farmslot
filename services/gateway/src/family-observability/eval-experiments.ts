@@ -4,7 +4,6 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  evalComparisonEligibility,
   type EvalExperimentManifest,
   type EvalExperimentProjection,
   type EvalPackageSource,
@@ -21,12 +20,22 @@ import {
   fileExists,
   readResultPackageManifest,
 } from '../evals/package-store.js';
+import { packageComparisonEligibility } from '../evals/trial-comparison-eligibility.js';
 import {
   readOptionalRetainedRunText,
   retainedRunTaskDirectory,
 } from '../run-completion/retained-artifacts.js';
+import { getRun } from '../runs/store.js';
 
 const EXPERIMENT_MANIFEST_RELATIVE_PATH = `artifacts/${EXPERIMENT_MANIFEST_FILENAME}` as const;
+
+/** The projected role decides what a missing record means, not the one the package names. */
+function projectedEligibility(
+  { role, runId }: Pick<ResultPackageProjection, 'role' | 'runId'>,
+  pkg: ResultPackageManifest,
+) {
+  return packageComparisonEligibility(getRun(runId ?? pkg.runId ?? ''), { ...pkg, role });
+}
 
 function sourceBacklinksForSource(
   source: EvalPackageSource | undefined,
@@ -186,7 +195,7 @@ async function experimentManifestProjection(
       ...((pkg.harnessProfile ?? input.harnessProfile)
         ? { harnessProfile: pkg.harnessProfile ?? input.harnessProfile }
         : {}),
-      comparisonEligibility: evalComparisonEligibility({ ...pkg, role: input.role }),
+      comparisonEligibility: projectedEligibility(input, pkg),
       status: pkg.status,
       diff: pkg.diff,
       metrics: pkg.metrics,

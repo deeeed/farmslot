@@ -32,6 +32,8 @@ An optional file that exists but does not parse stops the pack.
 `turns`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` and `totalTokens`.
 Numbers must be zero or more.
 
+A known field that holds the wrong kind of value stops the pack, here and in `SIGNAL.json`.
+
 ## Missing data
 
 The run entry's `missingData` list says what the pack lacks. Nothing is guessed.
@@ -61,6 +63,7 @@ Import copies it to `importProvenance.origin`, and export copies it back. A run 
 
 Importing one pack twice returns the first run in `existingRunIds` and changes nothing. That holds
 between the writable and `--read-only` modes too: delete the run to import it the other way.
+An import that stopped before its images and video were stored is finished by the next one.
 `--keep-ids` is refused. A task that changed after its first pack imports as a separate run.
 
 Task files go to `.sandbox/imported/tasks/<run id>/`. They stay until an operator deletes them.

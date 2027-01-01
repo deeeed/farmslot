@@ -18,7 +18,8 @@ function git(cwd: string, args: readonly string[]): string | null {
   );
   const result = spawnSync('git', ['-C', cwd, ...args], {
     encoding: 'utf8',
-    env: { ...env, GIT_OPTIONAL_LOCKS: '0' },
+    // A partial clone must not fetch a missing object, and nothing may wait for a password.
+    env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
     maxBuffer: 64 * 1024 * 1024,
   });
   return result.status === 0 ? result.stdout.trim() : null;

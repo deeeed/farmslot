@@ -5,6 +5,12 @@ export interface PackTaskScrubber {
   name(name: string): { text: string; refused?: string };
 }
 
+/** Whether a value the archive must hold as it is contains a credential or a private name. */
+export function isPrivateName(scrubber: PackTaskScrubber, name: string): boolean {
+  const { text, refused } = scrubber.name(name);
+  return refused !== undefined || text !== name;
+}
+
 /** Messages name a rule and a scrubbed path, never the text that matched. */
 export function refusePack(message: string): never {
   throw Object.assign(new Error(`Refusing to pack: ${message}`), { code: 'PACK_TASK_REFUSED' });

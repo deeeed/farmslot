@@ -40,7 +40,7 @@ mock.module('@farmslot/run-bundle', {
     },
     importBundle: async () => {
       wrote.push('import');
-      return {};
+      return { importedRunIds: [] };
     },
   },
 });

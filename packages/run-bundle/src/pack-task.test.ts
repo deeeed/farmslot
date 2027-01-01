@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,8 +23,8 @@ import {
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol';
 
-import { unpackFarmrunArchive } from './archive.js';
-import { sha256File } from './hashing.js';
+import { packFarmrunDirectory, unpackFarmrunArchive, writeBundleManifest } from './archive.js';
+import { sha256File, sha256Text } from './hashing.js';
 import {
   exportRunsToBundle,
   importBundle,
@@ -67,6 +68,34 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout.trim();
 }
 
+const signal = (fields: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    status: 'complete',
+    timestamp: '2026-12-02T00:00:00.000Z',
+    outcome: 'success',
+    disposition: 'fixed',
+    unknownField: 'dropped',
+    ...fields,
+  });
+
+const handoff = (fields: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    attemptId: ATTEMPT,
+    project: 'demo-farm',
+    repo: 'owner/repo',
+    flow: 'dev',
+    startedAt: '2026-12-01T10:00:00.000Z',
+    task: { title: 'Demo work', ticket: 'DEMO-1', acceptanceCriteria: ['It works'] },
+    ...fields,
+  });
+
+/** The run record inside an archive. */
+function packedRun(t: TestContext, outputPath: string, runId: string): Run {
+  const unpacked = unpackFarmrunArchive(outputPath);
+  t.after(() => rmSync(path.dirname(unpacked), { recursive: true, force: true }));
+  return JSON.parse(readFileSync(path.join(unpacked, 'runs', `${runId}.json`), 'utf8'));
+}
+
 interface Fixture {
   root: string;
   repo: string;
@@ -104,27 +133,8 @@ function fixture(t: TestContext, checkout = true): Fixture {
   write('TASK.md', '# Demo\n\n## Description\n\nFix it for alice.\n\n## Notes\n\nNo.\n');
   write('CHECKLIST.md', '- [x] 1. Done\n');
   write('mark', '#!/bin/sh\n');
-  write(
-    'SIGNAL.json',
-    JSON.stringify({
-      status: 'complete',
-      timestamp: '2026-12-02T00:00:00.000Z',
-      outcome: 'success',
-      disposition: 'fixed',
-      unknownField: 'dropped',
-    }),
-  );
-  write(
-    'inputs/handoff.json',
-    JSON.stringify({
-      attemptId: ATTEMPT,
-      project: 'demo-farm',
-      repo: 'owner/repo',
-      flow: 'dev',
-      startedAt: '2026-12-01T10:00:00.000Z',
-      task: { title: 'Demo work', ticket: 'DEMO-1', acceptanceCriteria: ['It works'] },
-    }),
-  );
+  write('SIGNAL.json', signal());
+  write('inputs/handoff.json', handoff());
   write('artifacts/pr-description.md', `See ${taskDir}/artifacts and ${repo}/a.txt\n`);
   write(
     'artifacts/acceptance-status.json',
@@ -268,6 +278,29 @@ test('a refused task leaves no file', async (t) => {
     ],
     ['bad ledger', ({ write }) => write('artifacts/acceptance-status.json', '{}'), /ledger/],
     ['bad cost', ({ write }) => write('artifacts/live-cost.json', '{"costUsd":"1"}'), /costUsd/],
+    [
+      'credential attempt id',
+      ({ write }) => write('inputs/handoff.json', handoff({ attemptId: 'REFUSE-ME' })),
+      /attemptId/,
+    ],
+    [
+      'credential project',
+      ({ write }) => write('inputs/handoff.json', handoff({ project: 'REFUSE-ME' })),
+      /private name/,
+    ],
+    ['bad runner', ({ write }) => write('artifacts/live-cost.json', '{"runner":3}'), /runner/],
+    ['bad outcome', ({ write }) => write('SIGNAL.json', signal({ outcome: 'ok' })), /outcome/],
+    [
+      'bad checklist event',
+      ({ write }) =>
+        write('SIGNAL.json', signal({ checklistTiming: { schemaVersion: 1, events: [{}] } })),
+      /events\[0\]\.stepNumber/,
+    ],
+    [
+      'unreadable file',
+      ({ taskDir }) => chmodSync(path.join(taskDir, 'artifacts/review.html'), 0),
+      /^Error: Refusing to pack: open failed with EACCES on artifacts\/review\.html\.$/,
+    ],
     ['no checklist', ({ taskDir }) => rmSync(path.join(taskDir, 'CHECKLIST.md')), /CHECKLIST/],
   ];
   for (const [name, change, message] of cases)
@@ -373,4 +406,127 @@ test('an exported import keeps its origin, and its transcript goes to the sessio
     async () => pack({ transcriptPath: path.join(root, 'out.farmrun') }),
     /transcript/,
   );
+});
+
+test('format words and checklist fields survive, and unknown ledger data does not', (t) => {
+  const { pack, write } = fixture(t, false);
+  const events = [
+    { stepNumber: 1, label: 'One', checkedAt: '2026-12-01T11:00:00.000Z', caller: 42, extra: 1 },
+  ];
+  const outOfOrder = [{ stepNumber: 1, checkedAt: '2026-12-01T11:00:00.000Z', after: 2 }];
+  write('SIGNAL.json', signal({ checklistTiming: { schemaVersion: 1, events, outOfOrder } }));
+  write(
+    'artifacts/acceptance-status.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      recording: { status: { private: 'x' }, segments: [] },
+      criteria: [
+        {
+          id: 'AC-1',
+          text: 'It works',
+          verdict: 'proven',
+          evidence: [],
+          recipeNodes: [],
+          updatedAt: '2026-12-01T11:00:00.000Z',
+          kind: { private: 'x' },
+        },
+      ],
+    }),
+  );
+  // This machine's user is called after words of the run format.
+  const words = (text: string) => text.replace(/\b(?:runner|manual|success|proven)\b/g, 'user');
+  const named: PackTaskScrubber = {
+    text: (content) => ({ text: words(content) }),
+    name: (name) => ({ text: words(name) }),
+  };
+  const { outputPath, runId } = pack({ scrubber: named });
+  const run = packedRun(t, outputPath, runId);
+  assert.equal(run.metrics.runner, 'claude');
+  assert.equal(run.metrics.outcome, 'success');
+  assert.equal(run.ticketData?.source, 'manual');
+  assert.equal(run.completionAcceptance?.criteria[0]?.verdict, 'proven');
+  assert.equal(JSON.stringify(run.completionAcceptance).includes('private'), false);
+  assert.deepEqual(run.metrics.checklistTiming?.events, [
+    { stepNumber: 1, label: 'One', checkedAt: '2026-12-01T11:00:00.000Z', caller: 42 },
+  ]);
+  assert.deepEqual(run.metrics.checklistTiming?.outOfOrder, outOfOrder);
+});
+
+test('an import that stopped before its media was retained is finished by the next one', async (t) => {
+  const { root, pack } = fixture(t, false);
+  const farm = gatewayRoot(root, 'farm');
+  const retentionStore = await fixtureBundleStore(farm);
+  const bundlePath = pack().outputPath;
+  const load = () => importBundle({ farmslotRoot: farm, bundlePath, mode: 'seed', retentionStore });
+  const [id] = (await load()).importedRunIds;
+  const run = readRun(farm, id!);
+  const retained = await readRetainedRunBundle(retentionStore, run.artifactBundle!, id!);
+  const payload = path.join(retained.directory, `tasks/${id}/artifacts/shot.png`);
+  const bytes = readFileSync(payload);
+
+  // The state a stopped import leaves: the run is saved, its image is still in the task copy.
+  rmSync(payload, { force: true });
+  writeFileSync(path.join(path.dirname(run.taskFile!), 'artifacts/shot.png'), bytes);
+  const intents = path.join(farm, '.runs', 'bundle-intents');
+  const [intent] = readdirSync(intents).filter((file) => file.endsWith('.json'));
+  const saved = JSON.parse(readFileSync(path.join(intents, intent!), 'utf8'));
+  writeFileSync(path.join(intents, intent!), JSON.stringify({ ...saved, committed: false }));
+
+  const resumed = await load();
+  assert.deepEqual(resumed.importedRunIds, [id]);
+  assert.equal(resumed.existingRunIds, undefined);
+  assert.deepEqual(readFileSync(payload), bytes);
+  assert.deepEqual(readRun(farm, id!).output?.retentionMissingData, []);
+  assert.deepEqual((await load()).existingRunIds, [id]);
+});
+
+test('a bundle cannot import a trial link, lose its task files or hide a failure', async (t) => {
+  const { root, pack, write } = fixture(t, false);
+  write('SIGNAL.json', signal({ status: 'blocked', reason: 'No key', disposition: undefined }));
+  const packed = pack();
+  const forge = (name: string, change: (run: Run, entries: Record<string, unknown>) => void) => {
+    const unpacked = unpackFarmrunArchive(packed.outputPath);
+    t.after(() => rmSync(path.dirname(unpacked), { recursive: true, force: true }));
+    const manifest = structuredClone(packed.manifest);
+    const runPath = `runs/${packed.runId}.json`;
+    const run: Run = JSON.parse(readFileSync(path.join(unpacked, runPath), 'utf8'));
+    change(run, manifest.entries);
+    const content = JSON.stringify(run);
+    writeFileSync(path.join(unpacked, runPath), content);
+    manifest.entries[runPath] = {
+      path: runPath,
+      sha256: sha256Text(content),
+      bytes: Buffer.byteLength(content),
+    };
+    writeBundleManifest(unpacked, JSON.stringify(manifest));
+    const target = path.join(root, `${name}.farmrun`);
+    packFarmrunDirectory(unpacked, target);
+    return target;
+  };
+  const load = async (name: string, bundlePath: string) => {
+    const farm = gatewayRoot(root, name);
+    const retentionStore = await fixtureBundleStore(farm);
+    const result = await importBundle({
+      farmslotRoot: farm,
+      bundlePath,
+      mode: 'reference-only',
+      retentionStore,
+    });
+    return readRun(farm, result.importedRunIds[0]!);
+  };
+  const linked = forge('linked', (run) => {
+    run.engineState = {
+      evalExperiment: { experimentManifestPath: '/tmp/x' },
+    } as Run['engineState'];
+  });
+  const run = await load('linked-farm', linked);
+  assert.equal(run.engineState?.evalExperiment, undefined);
+  assert.equal(run.status, 'failed');
+  assert.equal(run.metrics.disposition, 'blocked');
+
+  const empty = forge('empty', (_, entries) => {
+    for (const key of Object.keys(entries)) if (key.startsWith('tasks/')) delete entries[key];
+  });
+  await assert.rejects(load('empty-farm', empty), /no task files/);
+  assert.equal(existsSync(path.join(root, 'empty-farm/.sandbox/imported')), false);
 });

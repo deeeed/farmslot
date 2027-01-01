@@ -88,3 +88,9 @@ test('a run without a repository, a base or a supported flow is refused, and so 
   );
   assert.throws(() => addCaseParams({ ...options, file: 'case.json' }), /--file holds the whole/);
 });
+
+test('an uppercase commit makes the same case as its lowercase form', () => {
+  const upper = skillOnlyRun({ baseSha: BASE.toUpperCase(), headSha: HEAD.toUpperCase() });
+  const options = { dataset: 'wave', run: 'run-1' };
+  assert.deepEqual(addCaseParams(options, upper).case, addCaseParams(options, skillOnlyRun()).case);
+});

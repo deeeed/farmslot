@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   buildEvalRunDisplay,
   type CandidateStrategy,
-  evalComparisonEligibility,
   type EvalExperimentCreateParams,
   type EvalExperimentCreateResult,
   type EvalExperimentManifest,
@@ -92,7 +91,10 @@ import {
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
-import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
+import {
+  FIRST_OUTPUT_PENDING,
+  packageComparisonEligibility,
+} from '../evals/trial-comparison-eligibility.js';
 import {
   assertProofKeepsRecipes,
   resolveTrialRecipeLibraries,
@@ -1142,7 +1144,7 @@ export async function evalTrialResultGet(
   return {
     run,
     candidatePackage,
-    comparisonEligibility: evalComparisonEligibility(candidatePackage),
+    comparisonEligibility: packageComparisonEligibility(run, candidatePackage),
     candidatePackagePath: link.packagePath,
     experimentManifest,
   };

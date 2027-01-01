@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,10 +16,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
+  ACCEPTANCE_PROOF_MODES,
+  ACCEPTANCE_VERDICTS,
   canonicalRecipeJson,
   isRecord,
   isRunBundleManifest,
   isSkillOnlyOrigin,
+  RECIPE_EVIDENCE_CLASSES,
   type Run,
   RUN_BUNDLE_VERSION,
   type RunBundleEntryMeta,
@@ -31,6 +35,9 @@ import {
 
 import { readTaskGit, type TaskGit } from './pack-task/task-git.js';
 import {
+  CONFIDENCES,
+  DISPOSITIONS,
+  OUTCOMES,
   readHandoff,
   readSignal,
   type TaskHandoff,
@@ -41,7 +48,7 @@ import {
 } from './pack-task/task-record.js';
 import { readTaskTree, type TaskTreeFile } from './pack-task/task-tree.js';
 import { readTranscript } from './pack-task/transcript.js';
-import { decodeText, type PackTaskScrubber, parseJson, refusePack } from './pack-task/types.js';
+import { decodeText, isPrivateName, type PackTaskScrubber, refusePack } from './pack-task/types.js';
 import { packFarmrunDirectory, writeBundleManifest } from './archive.js';
 import { isRunBundleMedia } from './copy-tree.js';
 import { uuidFromText } from './deterministic-id.js';
@@ -193,13 +200,33 @@ function readTaskInputs(files: readonly TaskTreeFile[], missingData: string[]): 
   };
 }
 
+/**
+ * Words of the run format, by field. The mapping accepted only these, so a name on this machine
+ * that equals one, such as a user called `manual`, must not change them.
+ */
+const FORMAT_WORDS: Record<string, readonly string[]> = {
+  source: ['manual'],
+  outcome: OUTCOMES,
+  disposition: DISPOSITIONS,
+  confidence: CONFIDENCES,
+  verdict: ACCEPTANCE_VERDICTS,
+  proofMode: ACCEPTANCE_PROOF_MODES,
+  evidenceClass: RECIPE_EVIDENCE_CLASSES,
+  kind: ['acceptance', 'qa-case', 'qa-check'],
+};
+
+/** Scrubs every text value. The keys are the run format's own, so they stay as they are. */
 function scrubRecordFields(context: PackContext, fields: TaskRecordText): TaskRecordText {
-  const scrubbed = parseJson(
-    scrubText(context, JSON.stringify(fields), 'json', 'the run record'),
-  ) as TaskRecordText;
-  const ledger = scrubbed.completionAcceptance;
-  // A name on this host can equal a word of the ledger's own format, such as a verdict.
-  if (fields.completionAcceptance && validateAcceptanceStatusLedger(ledger).length)
+  const scrubbed: TaskRecordText = JSON.parse(JSON.stringify(fields), (key, value: unknown) =>
+    typeof value === 'string' && !FORMAT_WORDS[key]?.includes(value)
+      ? scrubText(context, value, 'text', 'the run record')
+      : value,
+  );
+  // The ledger has more format words, such as its recording status.
+  if (
+    fields.completionAcceptance &&
+    validateAcceptanceStatusLedger(scrubbed.completionAcceptance).length
+  )
     refusePack('a name on this machine matches a word the acceptance ledger needs.');
   return scrubbed;
 }
@@ -279,7 +306,7 @@ function projectName(request: PackTaskRequest, handoff: TaskHandoff): string {
   const project = request.project ?? handoff.project;
   if (!project) refusePack('the handoff names no project. Pass --project <name>.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(project)) refusePack('the project name is not valid.');
-  if (request.scrubber.name(project).text !== project)
+  if (isPrivateName(request.scrubber, project))
     refusePack('the project name holds a private name of this machine. Pass --project <name>.');
   return project;
 }
@@ -290,10 +317,7 @@ function skillOnlyOrigin(
   git: TaskGit,
 ): SkillOnlyOrigin {
   const { attemptId } = handoff;
-  if (
-    !/^[A-Za-z0-9._-]{1,128}$/.test(attemptId) ||
-    request.scrubber.name(attemptId).text !== attemptId
-  )
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(attemptId) || isPrivateName(request.scrubber, attemptId))
     refusePack('inputs/handoff.json has no valid attemptId.');
   const origin: SkillOnlyOrigin = {
     kind: 'skill-only',
@@ -339,7 +363,40 @@ function skillOnlyBundleId(
   return uuidFromText(`${JSON.stringify(hashes)}\n${canonicalRecipeJson(entry)}`);
 }
 
+/** Node's own message quotes the full path, so a failed read or write names only its role. */
+function fileSystemRefusal(error: unknown, request: PackTaskRequest): string | undefined {
+  if (!(error instanceof Error) || !('syscall' in error) || !('code' in error)) return undefined;
+  const file = 'path' in error && typeof error.path === 'string' ? error.path : '';
+  const inTask = [path.resolve(request.taskDir), realpathOrSelf(request.taskDir)]
+    .map((root) => path.relative(root, file))
+    .find((relative) => relative && !relative.startsWith('..') && !path.isAbsolute(relative));
+  const role = inTask
+    ? inTask
+        .split(path.sep)
+        .map((name) => request.scrubber.name(name))
+        .map(({ text, refused }) => (refused ? '<name>' : text))
+        .join('/')
+    : request.transcriptPath && path.resolve(request.transcriptPath) === path.resolve(file)
+      ? 'the transcript'
+      : 'the output or a temporary file';
+  return `${String(error.syscall)} failed with ${String(error.code)} on ${role}.`;
+}
+
+function realpathOrSelf(directory: string): string {
+  return existsSync(directory) ? realpathSync(directory) : path.resolve(directory);
+}
+
 export function packTask(request: PackTaskRequest): PackTaskResult {
+  try {
+    return packTaskDirectory(request);
+  } catch (error) {
+    const refusal = fileSystemRefusal(error, request);
+    if (refusal) refusePack(refusal);
+    throw error;
+  }
+}
+
+function packTaskDirectory(request: PackTaskRequest): PackTaskResult {
   if (!statSync(request.taskDir, { throwIfNoEntry: false })?.isDirectory())
     refusePack('the task directory does not exist.');
   const taskDir = realpathSync(request.taskDir);

@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { Command } from 'commander';
 
 import { bold, cyan, dim, green, yellow } from '../colors.js';
-import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
+import { OutputContext } from '../output.js';
 
 interface PackTaskOptions {
   output?: string;
@@ -23,7 +23,8 @@ export function registerRunsPackTaskCommand(runs: Command): void {
     .option('--project <name>', 'Project, instead of the one in inputs/handoff.json')
     .option('--repo <owner/repo>', 'Repository, instead of the one in inputs/handoff.json')
     .action(async (taskDir: string, opts: PackTaskOptions, cmd: Command) => {
-      const { output } = resolveContext(cmd);
+      // No gateway target: an unknown FARMSLOT_URL or profile must not stop an offline command.
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       const emit = createEmitter(output, cmd);
       try {
         const { taskScrubber } = await import('@farmslot/trace-scrubber');

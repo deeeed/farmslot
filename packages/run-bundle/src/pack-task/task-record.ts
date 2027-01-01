@@ -10,7 +10,9 @@ import {
   type RunMetrics,
   validateAcceptanceStatusLedger,
   type WorkerSignalChecklistEvent,
+  type WorkerSignalChecklistTiming,
   type WorkerTerminalDisposition,
+  type WorkerTerminalEvidence,
 } from '@farmslot/protocol';
 
 import { parseJson, refusePack } from './types.js';
@@ -35,8 +37,9 @@ export interface TaskSignal {
   raw: Json;
 }
 
-const OUTCOMES = ['success', 'failure', 'partial'] as const;
-const DISPOSITIONS: readonly WorkerTerminalDisposition[] = [
+export const CONFIDENCES = ['low', 'medium', 'high'] as const;
+export const OUTCOMES = ['success', 'failure', 'partial'] as const;
+export const DISPOSITIONS: readonly WorkerTerminalDisposition[] = [
   'fixed',
   'already_fixed',
   'not_reproducible',
@@ -122,51 +125,97 @@ export function taskDescription(taskMarkdown: string): string {
   return lines.join('\n').trim();
 }
 
-function checklistTiming(value: unknown): RunMetrics['checklistTiming'] {
-  if (!isRecord(value) || !Array.isArray(value.events)) return undefined;
-  const events = value.events.flatMap((event): WorkerSignalChecklistEvent[] => {
-    if (!isRecord(event) || typeof event.stepNumber !== 'number') return [];
-    const checkedAt = isoDate(event.checkedAt);
-    if (!checkedAt || typeof event.label !== 'string') return [];
-    const { reason, note, remarkedAt } = event;
-    return [
-      {
-        stepNumber: event.stepNumber,
-        label: event.label,
-        checkedAt,
-        ...(event.skipped === true ? { skipped: true } : {}),
-        ...(typeof reason === 'string' ? { reason } : {}),
-        ...(typeof note === 'string' ? { note } : {}),
-        ...(typeof remarkedAt === 'string' ? { remarkedAt } : {}),
-      },
-    ];
+/** An optional input field: absent or null stays out of the run, and a malformed one is refused. */
+function supplied<T>(
+  value: unknown,
+  parse: (value: unknown) => T | undefined,
+  field: string,
+): T | undefined {
+  if (value === undefined || value === null) return undefined;
+  return parse(value) ?? refusePack(`${field} is not valid.`);
+}
+const anyText = (value: unknown) => (typeof value === 'string' ? value : undefined);
+const positiveInteger = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+const defined = <T extends object>(fields: T): T =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
+
+function checklistEvent(event: unknown, index: number): WorkerSignalChecklistEvent {
+  const field = (name: string) => `SIGNAL.json checklistTiming.events[${index}].${name}`;
+  if (!isRecord(event)) return refusePack(`${field('')} is not an object.`);
+  const required = <T>(value: unknown, parse: (value: unknown) => T | undefined, name: string) =>
+    supplied(value, parse, field(name)) ?? refusePack(`${field(name)} is missing.`);
+  const skipped = supplied(
+    event.skipped,
+    (value) => (typeof value === 'boolean' ? value : undefined),
+    field('skipped'),
+  );
+  return {
+    stepNumber: required(event.stepNumber, positiveInteger, 'stepNumber'),
+    label: required(event.label, anyText, 'label'),
+    checkedAt: required(event.checkedAt, isoDate, 'checkedAt'),
+    ...(skipped ? { skipped } : {}),
+    ...defined({
+      reason: supplied(event.reason, anyText, field('reason')),
+      note: supplied(event.note, anyText, field('note')),
+      remarkedAt: supplied(event.remarkedAt, isoDate, field('remarkedAt')),
+      caller: supplied(event.caller, positiveInteger, field('caller')),
+    }),
+  };
+}
+
+function checklistTiming(value: unknown): WorkerSignalChecklistTiming | undefined {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.events))
+    return undefined;
+  const late = (row: unknown) => {
+    if (!isRecord(row)) return undefined;
+    const stepNumber = positiveInteger(row.stepNumber);
+    const checkedAt = isoDate(row.checkedAt);
+    const after = positiveInteger(row.after);
+    return stepNumber && checkedAt && after ? [{ stepNumber, checkedAt, after }] : undefined;
+  };
+  const source = supplied(value.source, anyText, 'SIGNAL.json checklistTiming.source');
+  const outOfOrder = supplied(
+    value.outOfOrder,
+    (rows) => {
+      const parsed = Array.isArray(rows) ? rows.map(late) : [undefined];
+      return parsed.includes(undefined) ? undefined : parsed.flatMap((row) => row ?? []);
+    },
+    'SIGNAL.json checklistTiming.outOfOrder',
+  );
+  return {
+    schemaVersion: 1,
+    events: value.events.map(checklistEvent),
+    ...defined({ source, outOfOrder }),
+  };
+}
+
+function terminalEvidence(value: unknown): WorkerTerminalEvidence | undefined {
+  if (!isRecord(value)) return undefined;
+  const field = (name: string) => `SIGNAL.json evidence.${name}`;
+  return defined({
+    reportPath: supplied(value.reportPath, anyText, field('reportPath')),
+    artifacts: supplied(value.artifacts, strings, field('artifacts')),
+    confidence: supplied(
+      value.confidence,
+      (entry) => oneOf(CONFIDENCES, entry),
+      field('confidence'),
+    ),
   });
-  const source = text(value.source);
-  return { schemaVersion: 1, ...(source ? { source } : {}), events };
 }
 
 function signalMetrics({ raw, blocked }: TaskSignal): Partial<RunMetrics> {
-  const outcome = oneOf(OUTCOMES, raw.outcome);
-  const disposition = blocked ? 'blocked' : oneOf(DISPOSITIONS, raw.disposition);
-  const timing = checklistTiming(raw.checklistTiming);
-  const evidence = isRecord(raw.evidence) ? raw.evidence : undefined;
-  const reportPath = text(evidence?.reportPath);
-  const artifacts = strings(evidence?.artifacts);
-  const confidence = oneOf(['low', 'medium', 'high'] as const, evidence?.confidence);
-  return {
-    ...(outcome ? { outcome } : {}),
-    ...(disposition ? { disposition } : {}),
-    ...(evidence
-      ? {
-          terminalEvidence: {
-            ...(reportPath ? { reportPath } : {}),
-            ...(artifacts ? { artifacts } : {}),
-            ...(confidence ? { confidence } : {}),
-          },
-        }
-      : {}),
-    ...(timing ? { checklistTiming: timing } : {}),
-  };
+  const disposition = supplied(
+    raw.disposition,
+    (value) => oneOf(DISPOSITIONS, value),
+    'SIGNAL.json disposition',
+  );
+  return defined({
+    outcome: supplied(raw.outcome, (value) => oneOf(OUTCOMES, value), 'SIGNAL.json outcome'),
+    disposition: blocked ? ('blocked' as const) : disposition,
+    terminalEvidence: supplied(raw.evidence, terminalEvidence, 'SIGNAL.json evidence'),
+    checklistTiming: supplied(raw.checklistTiming, checklistTiming, 'SIGNAL.json checklistTiming'),
+  });
 }
 
 /** `live-cost.json` uses the field names of `LiveSessionUsage`. */
@@ -190,29 +239,34 @@ export function readLiveCost(raw: string): Partial<RunMetrics> {
     sessionTotalTokens: amount('totalTokens'),
   };
   return {
-    runner: text(cost.runner) ?? null,
-    model: text(cost.model) ?? null,
-    ...Object.fromEntries(Object.entries(amounts).filter(([, value]) => value !== undefined)),
+    runner: supplied(cost.runner, text, `${file} runner`) ?? null,
+    model: supplied(cost.model, text, `${file} model`) ?? null,
+    ...defined(amounts),
   };
 }
 
-function ledgerCriterion(row: AcceptanceCriterionStatus): AcceptanceCriterionStatus {
-  const { id, verdict, evidence, recipeNodes, kind, parentId, assertionIndices } = row;
-  const { proofMode, evidenceClass, note, updatedAt, retainedFrom, recipeRunId } = row;
-  const moments = row.moments?.map((moment) => ({
-    recipeRunId: moment.recipeRunId,
-    videoDigest: moment.videoDigest,
-    traceIndex: moment.traceIndex,
+/** Only the fields `validateAcceptanceStatusLedger` checks for this schema, plus plain text. */
+function ledgerCriterion(
+  row: AcceptanceCriterionStatus,
+  schemaVersion: AcceptanceStatusLedger['schemaVersion'],
+): AcceptanceCriterionStatus {
+  const { id, verdict, evidence, recipeNodes, proofMode, evidenceClass, note } = row;
+  const { kind, assertionIndices, retainedFrom, recipeRunId } = row;
+  const moments = row.moments?.map?.(({ recipeRunId: run, videoDigest, traceIndex }) => ({
+    recipeRunId: run,
+    videoDigest,
+    traceIndex,
   }));
-  const known = { proofMode, evidenceClass, note, updatedAt, kind, parentId, assertionIndices };
-  const optional = { ...known, moments, retainedFrom, recipeRunId };
+  const execution = { kind, assertionIndices, moments, retainedFrom, recipeRunId };
   return {
     id,
     text: row.text,
     verdict,
     evidence,
     recipeNodes,
-    ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)),
+    ...defined({ proofMode, evidenceClass, note }),
+    ...defined({ updatedAt: text(row.updatedAt), parentId: text(row.parentId) }),
+    ...(schemaVersion === 2 ? defined(execution) : {}),
   };
 }
 
@@ -220,11 +274,11 @@ function ledgerCriterion(row: AcceptanceCriterionStatus): AcceptanceCriterionSta
 function ledgerRecording(recording: unknown) {
   if (!isRecord(recording) || !Array.isArray(recording.segments)) return {};
   const segments = recording.segments.filter(isRecord).map((segment) => ({
-    videoPath: segment.videoPath,
-    videoDigest: segment.videoDigest,
-    ...(typeof segment.timelinePath === 'string' ? { timelinePath: segment.timelinePath } : {}),
+    videoPath: text(segment.videoPath),
+    videoDigest: text(segment.videoDigest),
+    ...defined({ timelinePath: text(segment.timelinePath) }),
   }));
-  return { recording: { status: recording.status, segments } };
+  return { recording: { status: text(recording.status), segments } };
 }
 
 /** The ledger as the skill reported it. The gateway does not claim to have verified it. */
@@ -233,13 +287,15 @@ export function readAcceptance(raw: string): AcceptanceStatusLedger {
   const ledger = jsonObject(raw, file);
   const valid = (value: unknown): value is AcceptanceStatusLedger =>
     validateAcceptanceStatusLedger(value).length === 0;
-  const recording = ledgerRecording(ledger.recording);
+  const { recording } = ledger;
   if (!valid(ledger)) refusePack(`${file} is not a valid acceptance ledger.`);
+  const { schemaVersion } = ledger;
   return {
-    schemaVersion: ledger.schemaVersion,
-    ...(ledger.recipeRunId ? { recipeRunId: ledger.recipeRunId } : {}),
-    ...recording,
-    criteria: ledger.criteria.map(ledgerCriterion),
+    schemaVersion,
+    ...(schemaVersion === 2
+      ? { recipeRunId: ledger.recipeRunId, ...ledgerRecording(recording) }
+      : {}),
+    criteria: ledger.criteria.map((row) => ledgerCriterion(row, schemaVersion)),
   };
 }
 
@@ -258,7 +314,8 @@ export type TaskRecordText = Pick<Run, 'ticketOrPr' | 'branch' | 'metrics'> &
 
 export function taskRecordText(input: TaskRecordInput): TaskRecordText {
   const { handoff, signal } = input;
-  const reason = signal.status === 'failed' ? text(signal.raw.reason) : undefined;
+  const given = supplied(signal.raw.reason, anyText, 'SIGNAL.json reason');
+  const reason = signal.status === 'failed' ? given : undefined;
   return {
     ticketOrPr: handoff.ticket ?? handoff.title,
     summary: handoff.title,
@@ -287,9 +344,5 @@ export function taskRecordText(input: TaskRecordInput): TaskRecordText {
   };
 }
 
-export function taskPrNumber(signal: TaskSignal): number | undefined {
-  const { prNumber } = signal.raw;
-  return typeof prNumber === 'number' && Number.isSafeInteger(prNumber) && prNumber > 0
-    ? prNumber
-    : undefined;
-}
+export const taskPrNumber = (signal: TaskSignal): number | undefined =>
+  supplied(signal.raw.prNumber, positiveInteger, 'SIGNAL.json prNumber');

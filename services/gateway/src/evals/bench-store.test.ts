@@ -94,6 +94,31 @@ test('configured index reads actual records, refreshes edits and rejects escapin
     readEvalBench(root, async () => skillOnly as Run),
     /skill-only run/,
   );
+  // The cost a trial is compared with cannot come from one either.
+  await writeFile(
+    path.join(root, 'reference-usage.json'),
+    JSON.stringify({
+      schema: 'bench-reference-usage/1',
+      originals: [
+        {
+          repo: 'owner/repo',
+          head: 'head',
+          runId: 'original-run',
+          model: 'Original',
+          scope: 'initial worker',
+          startedAt: '2026-01-01T00:00:00Z',
+          completedAt: '2026-01-01T01:00:00Z',
+          sourceSha256: 'source-hash',
+          usage: {},
+        },
+      ],
+    }),
+  );
+  assert.equal((await readEvalBench(root)).trials[0]?.original?.runId, 'original-run');
+  await assert.rejects(
+    readEvalBench(root, async (id) => (id === 'original-run' ? (skillOnly as Run) : undefined)),
+    /skill-only run/,
+  );
   await writeFile(file, JSON.stringify({ ...fixture(), outcome: { unscored: 'policy-cancel' } }));
   assert.equal((await readEvalBench(root)).rollups[0].unscored, 1);
   await writeIndex('../outside.json');

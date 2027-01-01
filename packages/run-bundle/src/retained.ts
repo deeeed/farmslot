@@ -1,5 +1,6 @@
 export { forgetAcquisitionFootprints } from './retained/acquisition-scan.js';
 export { reserveRunBundleMetadata, runBundleAdmissionUsage } from './retained/admission.js';
+export { isCaptureUnfinished } from './retained/capture-intent.js';
 export {
   forgetRunBundleStoreChargeCache,
   runBundleStableChargeWalks,

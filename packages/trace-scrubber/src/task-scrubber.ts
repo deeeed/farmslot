@@ -57,7 +57,27 @@ function traceScrub(scrubber: TraceScrubber, content: string, kind: TaskTextKind
   return JSON.stringify(JSON.parse(scrubbed), null, indent) + (content.endsWith('\n') ? '\n' : '');
 }
 
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Private names joined to another word by `_`, as in `alice_notes.md`. The trace rules stop at a
+ * word boundary, and `_` is a word character.
+ */
+function joinedNames(names: readonly string[], marker: string) {
+  if (!names.length) return (content: string) => content;
+  const any = `(?:${names.map(escape).join('|')})`;
+  const pattern = new RegExp(`(?<=_)${any}(?![A-Za-z0-9])|(?<![A-Za-z0-9])${any}(?=_)`, 'g');
+  return (content: string) => content.replace(pattern, marker);
+}
+
 export function taskScrubber(inputs: ScrubInputs): TaskScrubber {
+  const joined = (usernameMarker: string) => {
+    const usernames = joinedNames(inputs.usernames, usernameMarker);
+    const machines = joinedNames(inputs.machines, '<machine>');
+    return (content: string) => machines(usernames(content));
+  };
+  const joinedInText = joined('[REDACTED:username]');
+  const joinedInName = joined('REDACTED-username');
   const records = (content: string, kind: TaskTextKind) =>
     (kind === 'text' ? null : scrubRecordText(content, kind === 'jsonl')) ?? {
       ...redactCommandCredentials(content),
@@ -75,11 +95,16 @@ export function taskScrubber(inputs: ScrubInputs): TaskScrubber {
       if (repeatsKey(content, kind)) return { text: '', refused: 'duplicate-json-key' };
       const text = traceScrub(new TraceScrubber(inputs), records(content, kind).text, kind);
       const refused = remaining(text, kind);
-      return refused ? { text: '', refused } : { text };
+      if (refused) return { text: '', refused };
+      const named = joinedInText(text);
+      // Two keys can differ only in the names they held.
+      return named !== text && repeatsKey(named, kind)
+        ? { text: '', refused: 'duplicate-json-key' }
+        : { text: named };
     },
     name(name) {
       const trace = new TraceScrubber(inputs);
-      const text = trace.name(name);
+      const text = joinedInName(trace.name(name));
       const refused = redactCommandCredentials(name).count
         ? 'credential'
         : EVIDENCE_REFUSING_RULES.find((rule) => trace.counts.has(rule));

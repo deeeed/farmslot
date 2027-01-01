@@ -1,7 +1,14 @@
 // eval dataset add-case --run — an eval case from a finished run (ADR-039 Amendment 14)
-import type { EvalDatasetCaseFields, EvalTaskProfile, Run } from '@farmslot/protocol';
+import {
+  type EvalDatasetCaseFields,
+  type EvalTaskProfile,
+  isFullCommit,
+  type Run,
+} from '@farmslot/protocol';
 
-const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** Lowercase, so the dataset store matches the same commit however a run spelled it. */
+const fullCommit = (value: string | null | undefined) =>
+  isFullCommit(value ?? undefined) ? value?.toLowerCase() : undefined;
 
 const refuse = (runId: string, reason: string) =>
   Object.assign(new Error(`Run ${runId} cannot become an eval case: ${reason}`), {
@@ -34,12 +41,10 @@ export function caseFromRun(run: Run): EvalDatasetCaseFields {
   const taskProfile = caseProfile(run);
   const origin = run.importProvenance?.origin;
   const repository = origin?.repo ?? run.prPublications?.at(-1)?.pr.repo;
-  const baseSha = origin ? origin.baseSha : run.startRef?.resolvedSha;
-  const headSha = origin ? origin.headSha : run.finalHead;
+  const baseSha = fullCommit(origin ? origin.baseSha : run.startRef?.resolvedSha);
+  const head = fullCommit(origin ? origin.headSha : run.finalHead);
   if (!repository) throw refuse(run.id, 'it records no repository.');
-  if (!baseSha || !FULL_COMMIT.test(baseSha))
-    throw refuse(run.id, 'it records no full base commit.');
-  const head = headSha && FULL_COMMIT.test(headSha) ? headSha : undefined;
+  if (!baseSha) throw refuse(run.id, 'it records no full base commit.');
   return {
     source: {
       kind: 'git-ref',
