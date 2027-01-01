@@ -156,13 +156,22 @@ export async function watchCheckoutUpdateChanges(
 async function restoreUnbuilt(
   root: string,
   { branch, previous, target }: NonNullable<StoredOperation['restore']>,
-): Promise<void> {
+): Promise<string> {
+  const stopped = 'The update worker stopped before the build finished.';
   const git = async (...args: string[]) =>
     (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
   const current = await git('rev-parse', '--abbrev-ref', 'HEAD');
   // Anyone who switched or moved the branch since owns the checkout now.
-  if (current !== branch || (await git('rev-parse', 'HEAD')) !== target) return;
-  await git('reset', '--keep', previous);
+  if (current !== branch || (await git('rev-parse', 'HEAD')) !== target)
+    return `${stopped} The checkout has changed since, so it was left as it is.`;
+  try {
+    await git('reset', '--keep', previous);
+  } catch (error) {
+    // Local edits conflict. The stopped update must still be reported and release its lock.
+    return `${stopped} Could not restore ${previous.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  // Some packages may already be newer builds; updating again builds everything to one commit.
+  return `${stopped} Refresh the checkout status and update again to finish it.`;
 }
 
 export async function readCheckoutUpdate(
@@ -203,7 +212,7 @@ export async function readCheckoutUpdate(
       };
       // The checkout may already be on a commit that was never built. Left there it would look up
       // to date, with nothing to retry.
-      if (restore) await restoreUnbuilt(root, restore);
+      if (restore) operation.message = await restoreUnbuilt(root, restore);
       await writeOperation(path, operation);
       await rm(`${path}.lock`, { recursive: true, force: true });
     }
@@ -246,11 +255,12 @@ async function restartingUnit(): Promise<string[]> {
       .split('\n')
       .map((line) => line.split(/=(.*)/s, 2) as [string, string]),
   );
+  const lists143 = (name: string) => property.get(name)?.split(/\s+/).includes('143');
   const restarts =
     property.get('MainPID') === String(process.pid) &&
-    !property.get('RestartPreventExitStatus') &&
+    !lists143('RestartPreventExitStatus') &&
     (property.get('Restart') === 'always' ||
-      (property.get('Restart') === 'on-failure' && !property.get('SuccessExitStatus')));
+      (property.get('Restart') === 'on-failure' && !lists143('SuccessExitStatus')));
   return restarts ? [unit, ...scope] : [];
 }
 

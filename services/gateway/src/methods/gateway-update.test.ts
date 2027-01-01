@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -139,6 +148,28 @@ test('a worker that died while building leaves the update available for a retry'
   c.write(running);
   await readCheckoutUpdate(c.root);
   assert.equal(git(c.root, 'rev-parse', 'HEAD'), c.headSha);
+});
+
+test('a rollback that local edits block still ends the stopped update', async (t) => {
+  const c = checkout(t);
+  writeFileSync(path.join(c.root, 'file.txt'), 'committed\n');
+  git(c.root, 'add', '.');
+  git(c.root, 'commit', '-q', '-m', 'chore: target');
+  const target = git(c.root, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(c.root, 'file.txt'), 'local edit\n');
+  c.write({
+    phase: 'running',
+    localSha: target,
+    pid: deadPid(),
+    updatedAt: stale(),
+    restore: { branch: 'main', previous: c.headSha, target },
+  });
+  mkdirSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock'));
+  const operation = await readCheckoutUpdate(c.root);
+  assert.equal(operation?.phase, 'error');
+  assert.match(operation?.message ?? '', /Could not restore/);
+  assert.equal(readFileSync(path.join(c.root, 'file.txt'), 'utf8'), 'local edit\n');
+  assert.equal(existsSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock')), false);
 });
 
 test('owning atomic operation and Git ref writes notify without viewer polling', async (t) => {
