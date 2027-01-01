@@ -9,10 +9,18 @@ import { watch } from 'chokidar';
 
 import type { CheckoutUpdateOperation, GatewayUpdateParams } from '@farmslot/protocol';
 
+import {
+  beginGatewayDrain,
+  cancelGatewayDrain,
+  gatewayDrainStatus,
+  isGatewayDraining,
+} from '../core/gateway-drain.js';
 import { farmslotRoot } from '../core/index.js';
 import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 const exec = promisify(execFile);
+const DRAIN_TIMEOUT_MS = 5 * 60_000;
+
 async function recordPath(root = farmslotRoot()): Promise<string> {
   const { stdout } = await exec(
     'git',
@@ -232,13 +240,36 @@ export async function readCheckoutUpdate(
 }
 
 /**
- * The systemd unit that starts this compiled gateway again after the update worker ends it, as
- * worker arguments, or none. The gateway answers SIGTERM with exit code 143, which `on-failure`
- * restarts unless the unit redefines that code.
+ * The supervisor that starts this compiled gateway again once it exits, as worker arguments, or
+ * none. Only then can an update build and restart it.
  */
-async function restartingUnit(): Promise<string[]> {
-  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return [];
+async function restartingSupervisor(): Promise<string[]> {
   if (!import.meta.url.includes('/services/gateway/dist/')) return [];
+  if (process.platform === 'darwin') return restartingLaunchdJob();
+  return process.platform === 'linux' ? restartingSystemdUnit() : [];
+}
+
+async function restartingLaunchdJob(): Promise<string[]> {
+  const label = process.env.XPC_SERVICE_NAME;
+  // launchd sets `0` for processes that are not a job of their own.
+  if (!label || label === '0' || !process.getuid) return [];
+  const target = `gui/${process.getuid()}/${label}`;
+  const job = await exec('launchctl', ['print', target], { timeout: 8000 }).catch(
+    (error: { code?: unknown }) => {
+      // 113: no such service in this domain, so nothing here restarts the gateway.
+      if (error.code === 113) return { stdout: '' };
+      throw error;
+    },
+  );
+  const restarts =
+    new RegExp(`^\\s*pid = ${process.pid}$`, 'm').test(job.stdout) &&
+    /^\s*properties = .*\bkeepalive\b/m.test(job.stdout);
+  return restarts ? ['launchd', target] : [];
+}
+
+/** The gateway answers SIGTERM with exit code 143, which `on-failure` restarts unless redefined. */
+async function restartingSystemdUnit(): Promise<string[]> {
+  if (!process.env.INVOCATION_ID) return [];
   const cgroup = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('\n').at(-1) ?? '';
   const unit = basename(cgroup);
   if (!unit.endsWith('.service')) return [];
@@ -261,7 +292,44 @@ async function restartingUnit(): Promise<string[]> {
     !lists143('RestartPreventExitStatus') &&
     (property.get('Restart') === 'always' ||
       (property.get('Restart') === 'on-failure' && !lists143('SuccessExitStatus')));
-  return restarts ? [unit, ...scope] : [];
+  return restarts ? ['systemd', unit, ...scope] : [];
+}
+
+/**
+ * Ends this gateway for its supervisor to start on the new build, once no disruptive step is in
+ * flight. New steps wait meanwhile and resume after the restart. A drain that runs out or is
+ * cancelled leaves the gateway running and says so.
+ */
+export async function restartWhenDrained(
+  root = farmslotRoot(),
+  timeoutMs = DRAIN_TIMEOUT_MS,
+  exit: () => void = () => process.kill(process.pid, 'SIGTERM'),
+): Promise<void> {
+  const { holdId } = beginGatewayDrain({
+    reason: 'gateway update',
+    ttlSec: Math.ceil(timeoutMs / 1000) + 60,
+  });
+  const deadline = Date.now() + timeoutMs;
+  while (!gatewayDrainStatus().drained && isGatewayDraining() && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  const drained = gatewayDrainStatus().drained && isGatewayDraining();
+  const path = await recordPath(root);
+  const operation = JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
+  const sha = operation.targetSha.slice(0, 8);
+  if (drained) {
+    await writeOperation(path, {
+      ...operation,
+      message: `Gateway and Command Center updated to ${sha}.`,
+    });
+    exit();
+    return;
+  }
+  cancelGatewayDrain(holdId);
+  await writeOperation(path, {
+    ...operation,
+    gatewayRestartRequired: true,
+    message: `Built ${sha}, but running steps did not finish in time. Restart the gateway to use it.`,
+  });
 }
 
 export async function gatewayUpdate(params: GatewayUpdateParams): Promise<CheckoutUpdateOperation> {
@@ -293,14 +361,14 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
   };
   try {
     await writeOperation(path, operation);
-    const unit = await restartingUnit();
+    const supervisor = await restartingSupervisor();
     const child = spawn(
       process.execPath,
       [
         fileURLToPath(new URL('../../../../scripts/update-checkout.mjs', import.meta.url)),
         farmslotRoot(),
         path,
-        ...unit,
+        ...supervisor,
       ],
       {
         detached: true,

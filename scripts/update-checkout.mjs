@@ -57,16 +57,14 @@ async function buildCheckout(root, { install, progress }) {
   await step(root, process.execPath, ['scripts/build-ui-atomic.mjs', root]);
 }
 
-/** Ends the unit's current gateway, which may be newer than the one that started this worker. */
-async function restartUnit(scope, unit) {
-  const { stdout } = await exec(
-    'systemctl',
-    [...scope, 'show', '--property=MainPID', '--value', unit],
-    { timeout: 8000 },
-  );
-  const pid = Number(stdout);
-  // 0: systemd is between two processes, and the next one loads the new build.
-  if (pid > 0) process.kill(pid, 'SIGTERM');
+/** The pid `supervisor` runs now, which may be newer than the gateway that started this worker. */
+async function supervisedPid([kind, target, ...scope]) {
+  const [command, args, pattern] =
+    kind === 'launchd'
+      ? ['launchctl', ['print', target], /^\s*pid = (\d+)/m]
+      : ['systemctl', [...scope, 'show', '--property=MainPID', target], /^MainPID=(\d+)/m];
+  const { stdout } = await exec(command, args, { timeout: 8000 });
+  return Number(pattern.exec(stdout)?.[1] ?? 0);
 }
 
 /**
@@ -84,7 +82,8 @@ export async function restoreCheckout(root, { branch, previous, target }) {
 
 /**
  * `deploy` belongs to a compiled gateway whose supervisor starts it again after it exits:
- * `build` brings the checkout's output up to date, `restart` ends the running process.
+ * `build` brings the checkout's output up to date, `restart` asks the running process to drain and
+ * exit, and returns false when none runs, as the next one starts on the new build anyway.
  * Without it the update stops after the fast-forward.
  */
 export async function updateCheckout(root, recordPath, deploy = null) {
@@ -214,7 +213,7 @@ export async function updateCheckout(root, recordPath, deploy = null) {
     await save({
       phase: 'complete',
       message: deploy
-        ? `Gateway and Command Center updated to ${target.slice(0, 8)}.`
+        ? `Built ${target.slice(0, 8)}. Restarting once running steps finish…`
         : `Checkout updated to ${target.slice(0, 8)}.`,
       targetSha: target,
       restore: undefined,
@@ -228,7 +227,10 @@ export async function updateCheckout(root, recordPath, deploy = null) {
   if (!deployed) return;
   // Last: a supervisor may end this worker together with the gateway.
   try {
-    await deploy.restart();
+    if (!(await deploy.restart()))
+      await save({
+        message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
+      });
   } catch (error) {
     await save({
       gatewayRestartRequired: true,
@@ -238,10 +240,20 @@ export async function updateCheckout(root, recordPath, deploy = null) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [, , root, recordPath, unit, ...scope] = process.argv;
+  const [, , root, recordPath, ...supervisor] = process.argv;
   await updateCheckout(
     root,
     recordPath,
-    unit ? { build: buildCheckout, restart: () => restartUnit(scope, unit) } : null,
+    supervisor.length
+      ? {
+          build: buildCheckout,
+          restart: async () => {
+            const pid = await supervisedPid(supervisor);
+            // The gateway drains on SIGUSR2; one too old to know it ends here and is started again.
+            if (pid > 0) process.kill(pid, 'SIGUSR2');
+            return pid > 0;
+          },
+        }
+      : null,
   );
 }
