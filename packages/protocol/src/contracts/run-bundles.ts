@@ -76,7 +76,13 @@ export interface RunBundleDebriefEvidence {
 }
 
 /** Runners whose native session JSONL a skill-only pack may carry. */
-export const RUN_BUNDLE_TRANSCRIPT_RUNNERS = ['claude', 'codex', 'pi', 'antigravity'] as const;
+export const RUN_BUNDLE_TRANSCRIPT_RUNNERS = [
+  'claude',
+  'codex',
+  'pi',
+  'antigravity',
+  'grok',
+] as const;
 export type RunBundleTranscriptRunner = (typeof RUN_BUNDLE_TRANSCRIPT_RUNNERS)[number];
 
 /** One opt-in transcript, outside the task tree at `transcripts/<taskKey>/<sessionKey>.jsonl`. */

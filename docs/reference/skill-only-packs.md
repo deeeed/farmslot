@@ -79,10 +79,11 @@ as every other text file.
 
 ## Transcripts
 
-`--transcript <path>` adds one Claude, Codex, Pi or Antigravity (`transcript.jsonl` /
-`transcript_full.jsonl` or `stream.jsonl`) session file of at most 32 MiB. The command never looks
-for one. It is stored at `transcripts/<task key>/<session id>.jsonl`, and import puts it in the
-gateway's session archive, where `farmslot runs traces export` finds it.
+`--transcript <path>` adds one Claude, Codex, Pi, Antigravity (`transcript.jsonl` /
+`transcript_full.jsonl` or `stream.jsonl`) or Grok (`updates.jsonl`, `chat_history.jsonl`, or
+`events.jsonl`) session file of at most 32 MiB. The command never looks for one. It is stored at
+`transcripts/<task key>/<session id>.jsonl`, and import puts it in the gateway's session archive,
+where `farmslot runs traces export` finds it.
 
 ## Before sharing a pack
 

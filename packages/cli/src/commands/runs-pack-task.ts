@@ -33,7 +33,7 @@ export function registerRunsPackTaskCommand(runs: Command): void {
     .option('-o, --output <path>', 'Archive to write (default: ./<task-dir-name>.farmrun)')
     .option(
       '--transcript <path>',
-      'Runner session JSONL to include (Claude, Codex, Pi or Antigravity)',
+      'Runner session JSONL to include (Claude, Codex, Pi, Antigravity or Grok)',
     )
     .option(
       '--review-dir <path>',

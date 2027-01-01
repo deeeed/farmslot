@@ -24,13 +24,15 @@ const ANTIGRAVITY_STEP_TYPES = new Set([
   'GENERIC',
   'ERROR_MESSAGE',
 ]);
+const GROK_CHAT_ROLES = new Set(['user', 'assistant', 'system', 'tool']);
+const GROK_EVENT_TYPES = new Set(['turn_started', 'turn_ended', 'tool_started', 'tool_completed']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface IdentifiedSession {
   runner: RunBundleTranscriptRunner;
   sessionId: unknown;
-  /** Antigravity transcript_full.jsonl steps may omit conversation_id; derive from scrubbed hash. */
-  deriveFromContent?: boolean;
+  /** Prefix for content-hash fallback when a runner format omits session id in its JSONL lines. */
+  derivePrefix?: 'agy' | 'grok';
 }
 
 function isAntigravityStream(records: readonly Record<string, unknown>[]): boolean {
@@ -70,6 +72,47 @@ function isAntigravityTranscript(records: readonly Record<string, unknown>[]): b
   return hasKnownStepType;
 }
 
+function isGrokUpdates(records: readonly Record<string, unknown>[]): boolean {
+  if (records.length === 0) return false;
+  return records.some((record) => {
+    if (record.method !== '_x.ai/session/update') return false;
+    const params = isRecord(record.params) ? record.params : undefined;
+    const update = isRecord(params?.update) ? params.update : undefined;
+    return typeof update?.sessionUpdate === 'string' && update.sessionUpdate.length > 0;
+  });
+}
+
+function isGrokEvents(records: readonly Record<string, unknown>[]): boolean {
+  if (records.length === 0) return false;
+  let hasKnownEvent = false;
+  for (const record of records) {
+    if (typeof record.type !== 'string' || !record.type) return false;
+    if (typeof record.ts !== 'string' || !record.ts) return false;
+    if (GROK_EVENT_TYPES.has(record.type)) hasKnownEvent = true;
+  }
+  return hasKnownEvent;
+}
+
+function isGrokChatHistory(records: readonly Record<string, unknown>[]): boolean {
+  if (records.length === 0) return false;
+  let hasConversationTurn = false;
+  for (const record of records) {
+    const role = typeof record.role === 'string' ? record.role : record.type;
+    if (typeof role !== 'string' || !GROK_CHAT_ROLES.has(role)) return false;
+    const hasContent = typeof record.content === 'string' || Array.isArray(record.content);
+    if (!hasContent) return false;
+    if (
+      (role === 'user' || role === 'assistant') &&
+      (typeof record.prompt_index === 'number' ||
+        typeof record.role === 'string' ||
+        Array.isArray(record.content))
+    ) {
+      hasConversationTurn = true;
+    }
+  }
+  return hasConversationTurn;
+}
+
 function uuidFromTranscriptPath(file: string): string | undefined {
   const segments = path.resolve(file).split(path.sep);
   for (let i = segments.length - 1; i >= 0; i--) {
@@ -79,10 +122,71 @@ function uuidFromTranscriptPath(file: string): string | undefined {
   return undefined;
 }
 
+/** Extracts `<session-id>` from `.grok/sessions/<repo>/<session-id>/<file>.jsonl` when present. */
+function grokSessionIdFromPath(file: string): string | undefined {
+  const segments = path.resolve(file).split(path.sep);
+  const idx = segments.lastIndexOf('.grok');
+  if (idx >= 0 && segments[idx + 1] === 'sessions' && segments.length >= idx + 5) {
+    return segments[idx + 3];
+  }
+  return uuidFromTranscriptPath(file);
+}
+
+function grokExplicitSessionId(records: readonly Record<string, unknown>[]): unknown {
+  for (const record of records) {
+    if (record.session_id !== undefined) return record.session_id;
+    if (record.sessionId !== undefined) return record.sessionId;
+    if (record.sid !== undefined) return record.sid;
+    if (isRecord(record.params)) {
+      if (record.params.sessionId !== undefined) return record.params.sessionId;
+      if (record.params.session_id !== undefined) return record.params.session_id;
+    }
+  }
+  return undefined;
+}
+
 function antigravityStreamConversationId(records: readonly Record<string, unknown>[]): unknown {
   const init = records.find((record) => record.event === 'init');
   if (!init) return undefined;
   return init.conversation_id ?? (isRecord(init.init) ? init.init.conversation_id : undefined);
+}
+
+function identifyAntigravity(
+  records: readonly Record<string, unknown>[],
+  file: string,
+): IdentifiedSession | undefined {
+  if (isAntigravityStream(records)) {
+    return { runner: 'antigravity', sessionId: antigravityStreamConversationId(records) };
+  }
+  if (!isAntigravityTranscript(records)) return undefined;
+  const explicit = records.find(
+    (record) => record.conversation_id !== undefined || record.conversationId !== undefined,
+  );
+  if (explicit) {
+    return {
+      runner: 'antigravity',
+      sessionId: explicit.conversation_id ?? explicit.conversationId,
+    };
+  }
+  const pathUuid = uuidFromTranscriptPath(file);
+  return pathUuid
+    ? { runner: 'antigravity', sessionId: pathUuid }
+    : { runner: 'antigravity', sessionId: undefined, derivePrefix: 'agy' };
+}
+
+function identifyGrok(
+  records: readonly Record<string, unknown>[],
+  file: string,
+): IdentifiedSession | undefined {
+  if (!isGrokUpdates(records) && !isGrokEvents(records) && !isGrokChatHistory(records)) {
+    return undefined;
+  }
+  const explicit = grokExplicitSessionId(records);
+  if (explicit !== undefined) return { runner: 'grok', sessionId: explicit };
+  const fromPath = grokSessionIdFromPath(file);
+  return fromPath
+    ? { runner: 'grok', sessionId: fromPath }
+    : { runner: 'grok', sessionId: undefined, derivePrefix: 'grok' };
 }
 
 /** The runner and session id, from the structured records each runner writes. */
@@ -106,25 +210,7 @@ function identifySession(
         typeof record.sessionId === 'string',
     );
   if (turn) return { runner: 'claude', sessionId: turn.sessionId };
-  if (isAntigravityStream(records)) {
-    return { runner: 'antigravity', sessionId: antigravityStreamConversationId(records) };
-  }
-  if (isAntigravityTranscript(records)) {
-    const explicit = records.find(
-      (record) => record.conversation_id !== undefined || record.conversationId !== undefined,
-    );
-    if (explicit) {
-      return {
-        runner: 'antigravity',
-        sessionId: explicit.conversation_id ?? explicit.conversationId,
-      };
-    }
-    const pathUuid = uuidFromTranscriptPath(file);
-    return pathUuid
-      ? { runner: 'antigravity', sessionId: pathUuid }
-      : { runner: 'antigravity', sessionId: undefined, deriveFromContent: true };
-  }
-  return undefined;
+  return identifyAntigravity(records, file) ?? identifyGrok(records, file);
 }
 
 export function readTranscript(
@@ -145,12 +231,13 @@ export function readTranscript(
     return [record];
   });
   const session = identifySession(records, file);
-  if (!session) refusePack('the transcript is not a Claude, Codex, Pi or Antigravity session.');
+  if (!session)
+    refusePack('the transcript is not a Claude, Codex, Pi, Antigravity or Grok session.');
   const { text, refused } = scrubber.text(replacePaths(raw), 'jsonl');
   if (refused) refusePack(`the transcript matches ${refused}.`);
   if (Buffer.byteLength(text) > TRANSCRIPT_MAX_BYTES) tooLarge();
-  const sessionId = session.deriveFromContent
-    ? `agy-${sha256Text(text).slice(0, 16)}`
+  const sessionId = session.derivePrefix
+    ? `${session.derivePrefix}-${sha256Text(text).slice(0, 16)}`
     : session.sessionId;
   if (
     typeof sessionId !== 'string' ||

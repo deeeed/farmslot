@@ -300,3 +300,112 @@ test('packTask --review-dir attaches only allowlisted review files, scrubs them,
   );
   assert.equal(existsSync(path.join(root, 'secret-review.farmrun')), false);
 });
+
+test('packTask accepts native Grok CLI session JSONL (updates, chat_history, events) and imports into session-archives', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pack-task-grok-transcript-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const taskDir = createTaskDir(root);
+
+  const sessionId = 'grok-session-40081';
+  const grokSessionDir = path.join(root, '.grok', 'sessions', '%2Frepo', sessionId);
+  mkdirSync(grokSessionDir, { recursive: true });
+
+  // 1. updates.jsonl (_x.ai/session/update) with explicit params.sessionId
+  const updatesPath = path.join(grokSessionDir, 'updates.jsonl');
+  writeFileSync(
+    updatesPath,
+    [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        method: '_x.ai/session/update',
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: 'turn_completed',
+            usage: { inputTokens: 100, outputTokens: 25, totalTokens: 125 },
+          },
+          _meta: { eventId: 'evt-1', agentTimestampMs: 1_764_587_200_000 },
+        },
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  const packedUpdates = packTask({
+    taskDir,
+    outputPath: path.join(root, 'grok-updates.farmrun'),
+    transcriptPath: updatesPath,
+    scrubber: SCRUBBER,
+  });
+  assert.equal(packedUpdates.manifest.runs[0]?.transcripts?.[0]?.runner, 'grok');
+  assert.equal(packedUpdates.manifest.runs[0]?.transcripts?.[0]?.sessionKey, sessionId);
+
+  // 2. chat_history.jsonl inside .grok/sessions/<repo>/<sessionId>/ extracts path session id
+  const chatPath = path.join(grokSessionDir, 'chat_history.jsonl');
+  writeFileSync(
+    chatPath,
+    [
+      JSON.stringify({
+        type: 'user',
+        prompt_index: 0,
+        content: [{ type: 'text', text: '<user_query>\nFix bug for alice\n</user_query>' }],
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        content: [{ type: 'text', text: 'Done for alice.' }],
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  const packedChat = packTask({
+    taskDir,
+    outputPath: path.join(root, 'grok-chat.farmrun'),
+    transcriptPath: chatPath,
+    scrubber: SCRUBBER,
+  });
+  assert.equal(packedChat.manifest.runs[0]?.transcripts?.[0]?.runner, 'grok');
+  assert.equal(packedChat.manifest.runs[0]?.transcripts?.[0]?.sessionKey, sessionId);
+
+  // Verify full import round-trip restores runner='grok' into session-archives.
+  const farm = path.join(root, 'farm');
+  const home = path.join(root, 'home');
+  mkdirSync(path.join(farm, '.runs'), { recursive: true });
+  mkdirSync(home, { recursive: true });
+  const store = await openRunBundleStore({ runsDir: path.join(farm, '.runs'), home, create: true });
+  const imported = await importBundle({
+    farmslotRoot: farm,
+    bundlePath: packedChat.outputPath,
+    mode: 'seed',
+    retentionStore: store,
+  });
+  const run = JSON.parse(
+    readFileSync(path.join(farm, '.runs', `${imported.importedRunIds[0]}.json`), 'utf8'),
+  ) as Run;
+  const archive = run.agentContexts?.[0]?.runnerSessionArchives?.[0];
+  assert.equal(archive?.runner, 'grok');
+  assert.equal(archive?.sessionKey, sessionId);
+  assert.match(
+    readFileSync(path.join(farm, '.runs', archive!.relativeDir!, 'transcript.jsonl'), 'utf8'),
+    /Fix bug for user/,
+  );
+
+  // 3. events.jsonl with turn_started + explicit session_id
+  const eventsPath = path.join(root, 'events.jsonl');
+  writeFileSync(
+    eventsPath,
+    `${JSON.stringify({
+      type: 'turn_started',
+      ts: '2026-12-01T11:00:01+00:00',
+      session_id: 'grok-evt-99',
+      turn_number: 0,
+    })}\n`,
+    'utf8',
+  );
+  const packedEvents = packTask({
+    taskDir,
+    outputPath: path.join(root, 'grok-events.farmrun'),
+    transcriptPath: eventsPath,
+    scrubber: SCRUBBER,
+  });
+  assert.equal(packedEvents.manifest.runs[0]?.transcripts?.[0]?.runner, 'grok');
+  assert.equal(packedEvents.manifest.runs[0]?.transcripts?.[0]?.sessionKey, 'grok-evt-99');
+});
