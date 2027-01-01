@@ -1,0 +1,2 @@
+- A Mac becomes ready for computer use without a manual locked-screen test. Every call to a locked Mac is still refused as `SCREEN_LOCKED` and ends the lease.
+- `locked-screen-test` is optional, passes with `cua-driver 0.82.1`, and takes `--permissions-only` to check the permissions and background input without locking the screen.

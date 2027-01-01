@@ -62,6 +62,7 @@ const stack = await startComputerUseStack({
 });
 const steps: Record<string, Seen> = {};
 try {
+  const restoreTeam = await stack.breakPin('teamId');
   await stack.startNode();
   // Approving takes a person's account; the stack's own connection is an automation account.
   const { principal } = await stack.gateway.call<{ principal: { id: string } }>(
@@ -138,9 +139,9 @@ try {
     'blocked',
     ({ status, blockers }) => status === 'blocked' && blockers.length > 0,
   );
-  assert.match(blocked.blockers.join('\n'), /locked-screen test has not passed/);
+  assert.match(blocked.blockers.join('\n'), /is not signed by team/);
 
-  await stack.writeReceipt();
+  await restoreTeam();
   await click('check');
   await see('ready', ({ status, outcome }) => status === 'ready' && outcome.includes('is ready'));
 

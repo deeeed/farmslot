@@ -1,7 +1,6 @@
 // rpc.ts: gateway → node computer-use requests (NODE_COMPUTER_USE_METHODS).
 import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { expandTilde } from '@farmslot/capabilities/fs-watch';
@@ -24,23 +23,12 @@ const INSTALL_TIMEOUT_MS = 10 * 60_000;
 type Params = Record<string, unknown>;
 
 export function computerUseHome(farmPaths: NodeFarmPaths): ComputerUseHome {
-  const receiptPath = path.join(
-    path.dirname(farmPaths.state.nodeLink),
-    'computer-use/locked-screen.json',
-  );
-  const toolsDir = path.join(path.dirname(farmPaths.code.support), 'tools/cua-driver');
-  const running = fileURLToPath(import.meta.url);
-  const script = path.join(path.dirname(running), `locked-screen-test${path.extname(running)}`);
-  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
   return {
-    toolsDir,
-    receiptPath,
-    lockedScreenCommand: (app, pin) =>
-      [
-        quote(process.execPath),
-        ...(script.endsWith('.ts') ? ['--import tsx'] : []),
-        ...[script, app, receiptPath, pin.executableSha256, pin.teamId].map(quote),
-      ].join(' '),
+    toolsDir: path.join(path.dirname(farmPaths.code.support), 'tools/cua-driver'),
+    receiptPath: path.join(
+      path.dirname(farmPaths.state.nodeLink),
+      'computer-use/locked-screen.json',
+    ),
   };
 }
 

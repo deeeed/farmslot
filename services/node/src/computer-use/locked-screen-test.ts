@@ -1,32 +1,53 @@
-// locked-screen-test.ts: the manual proof that the installed driver refuses a locked Mac.
+// locked-screen-test.ts: an optional check, run by a person at the Mac. Readiness does not need it.
 //
-// A person runs it at the Mac: it starts the bounded driver on Calculator, asks them to lock
-// the screen, then tries a read, a click and a key press. All three must be refused and the
-// display must not change. Only then does it write the receipt that lets this node be ready.
-import { mkdir, writeFile } from 'node:fs/promises';
+// Both modes lease the Mac through the node's own runtime and prove that Calculator answers a
+// read, a click and a key press in the background.
+//   --permissions-only   stops there: it never locks the screen and writes no receipt.
+//   without it           asks the person to lock the screen. The driver must then refuse the click
+//                        and the key press, and the node must refuse the read and end its lease.
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { parseArgs, promisify } from 'node:util';
 
 import {
-  callDriver,
-  driverPaths,
-  type DriverReply,
-  measureDriver,
-  requireTelemetryOff,
-  startDriver,
-} from './driver.js';
-import { consoleLocked, osBuild, processIdentity, runningPids } from './host.js';
-import { type LeaseRecord, openRuntimeDir, thisProcess, updateLease } from './lease-file.js';
-import { renderCapabilityManifest } from './manifest.js';
-import { signedByPin } from './readiness.js';
-import { endOwnLease, takeMac } from './teardown.js';
+  COMPUTER_USE_BROKER_SOCKET,
+  COMPUTER_USE_CREDENTIAL_FILE,
+  type ComputerUseBrokerReply,
+  type ComputerUseDriverPin,
+  type ComputerUseTool,
+} from '@farmslot/protocol';
+
+import { askSocket, callDriver, driverPaths, type DriverReply } from './driver.js';
+import {
+  appPids,
+  consoleLocked,
+  endProcess,
+  osBuild,
+  type ProcessIdentity,
+  processIdentity,
+  run,
+} from './host.js';
+import { openRuntimeDir } from './lease-file.js';
+import { driverApp } from './readiness.js';
+import { ComputerUseRuntime, leaseSession } from './runtime.js';
 
 const PERSON_TIMEOUT_MS = 5 * 60_000;
+/** A refused call also waits for the lease's teardown. */
+const BROKER_TIMEOUT_MS = 30_000;
 const CALCULATOR = 'com.apple.calculator';
-const session = 'locked-screen-test';
+const TOOLS: ComputerUseTool[] = ['launch_app', 'get_window_state', 'click', 'press_key'];
 
-const [app, receiptPath, pinnedSha256, teamId] = process.argv.slice(2);
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { 'permissions-only': { type: 'boolean', default: false } },
+});
+const [app, receiptPath, pinnedSha256, teamId] = positionals;
 if (!app || !receiptPath || !pinnedSha256 || !teamId) {
-  console.error('usage: locked-screen-test <CuaDriver.app> <receipt.json> <sha256> <team id>');
+  console.error(
+    'usage: locked-screen-test [--permissions-only] <CuaDriver.app> <receipt.json> <sha256> <team id>',
+  );
   process.exit(2);
 }
 
@@ -35,9 +56,13 @@ const interrupted = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.once(signal, () => interrupted.abort(new Error(`stopped by ${signal}`)));
 
+type Send = (tool: ComputerUseTool, args: Record<string, unknown>) => Promise<DriverReply>;
+
 /** The driver's own word for a locked session. Any other error proves nothing about the lock. */
 const refusedByLock = (reply: DriverReply) =>
   !reply.ok && (reply.code === 'screen_locked' || reply.message.startsWith('screen_locked'));
+const describe = (reply: DriverReply) =>
+  reply.ok ? 'accepted' : `${reply.code}: ${reply.message}`;
 
 /** macOS sends no lock event to a command line tool, so this looks twice a second. */
 async function waitForLock(locked: boolean): Promise<void> {
@@ -50,118 +75,200 @@ async function waitForLock(locked: boolean): Promise<void> {
   }
 }
 
-async function call(socket: string, tool: string, args: Record<string, unknown>) {
-  const reply = await callDriver(socket, tool, { ...args, session });
-  if (!reply.ok) throw new Error(`${tool} failed on an unlocked screen: ${reply.message}`);
+async function must(send: Send, tool: ComputerUseTool, args: Record<string, unknown>) {
+  interrupted.signal.throwIfAborted();
+  const reply = await send(tool, args);
+  if (!reply.ok) throw new Error(`${tool} failed on an unlocked screen: ${describe(reply)}`);
   return reply.result;
 }
 
-interface Element {
-  automation_id?: string;
-  element_token?: string;
-}
-
-async function test(socket: string, record: LeaseRecord, directory: string): Promise<void> {
-  await call(socket, 'start_session', {});
-  const before = await runningPids();
-  const { pid, windows } = (await call(socket, 'launch_app', { bundle_id: CALCULATOR })) as {
+async function openCalculator(send: Send) {
+  const { pid, windows } = (await must(send, 'launch_app', { bundle_id: CALCULATOR })) as {
     pid: number;
     windows: Array<{ window_id: number }>;
   };
-  const identity = await processIdentity(pid);
-  if (identity && !before.has(pid)) {
-    record.apps.push(identity);
-    await updateLease(directory, record);
-  }
-  const window = { pid, window_id: windows[0]?.window_id };
-  const target = { kind: 'window', ...window };
-  const read = { ...window, tree_format: 'elements', include_screenshot: false };
-  /** What the display shows and a token for a button. Each read makes older tokens stale. */
-  const look = async () => {
-    const elements = (await call(socket, 'get_window_state', read)).elements as Element[];
-    const button = elements.find((entry) => entry.automation_id === 'Seven');
-    const shown = elements.find((entry) => entry.automation_id?.startsWith('StandardInputView'));
-    if (!button?.element_token || !shown?.automation_id)
-      throw new Error('Calculator did not show its buttons and display');
-    const click = { element_token: button.element_token, target, delivery_mode: 'background' };
-    return { shown: shown.automation_id, click };
-  };
-  const key = { key: '7', target, delivery_mode: 'background' };
-  // Each input has to work unlocked, or its refusal later would prove nothing.
-  const first = await look();
-  await call(socket, 'click', first.click);
-  const clicked = await look();
-  if (clicked.shown === first.shown) throw new Error('a click did nothing on the unlocked screen');
-  await call(socket, 'press_key', key);
-  const unlocked = await look();
-  if (unlocked.shown === clicked.shown)
-    throw new Error('a key press did nothing on the unlocked screen');
+  return { pid, window_id: windows[0]?.window_id };
+}
+type Window = Awaited<ReturnType<typeof openCalculator>>;
 
-  console.log('Lock the screen now (Control-Command-Q). Wait 10 seconds, then unlock it.');
-  await waitForLock(true);
-  const results: Array<{ tool: string; refused: boolean; detail: string }> = [];
-  for (const [tool, args] of [
-    ['click', unlocked.click],
-    ['press_key', key],
-    ['get_window_state', read],
-  ] as const) {
-    const reply = await callDriver(socket, tool, { ...args, session });
-    results.push({
+const readOf = (window: Window) => ({
+  ...window,
+  tree_format: 'elements',
+  include_screenshot: false,
+});
+const keyOf = (window: Window) => ({
+  key: '7',
+  target: { kind: 'window', ...window },
+  delivery_mode: 'background',
+});
+
+/** What the display shows, and a click on a button. Each read makes older clicks stale. */
+async function look(send: Send, window: Window) {
+  const { elements } = (await must(send, 'get_window_state', readOf(window))) as {
+    elements: Array<{ automation_id?: string; element_token?: string }>;
+  };
+  const button = elements.find((entry) => entry.automation_id === 'Seven');
+  const shown = elements.find((entry) => entry.automation_id?.startsWith('StandardInputView'));
+  if (!button?.element_token || !shown?.automation_id)
+    throw new Error('Calculator did not show its buttons and display');
+  const { target, delivery_mode } = keyOf(window);
+  const click = { element_token: button.element_token, target, delivery_mode };
+  return { shown: shown.automation_id, click };
+}
+
+/** Each input has to work unlocked, or its refusal later would prove nothing. */
+async function proveInput(send: Send, window: Window) {
+  const first = await look(send, window);
+  await must(send, 'click', first.click);
+  const clicked = await look(send, window);
+  if (clicked.shown === first.shown) throw new Error('a click did nothing on the unlocked screen');
+  await must(send, 'press_key', keyOf(window));
+  const pressed = await look(send, window);
+  if (pressed.shown === clicked.shown)
+    throw new Error('a key press did nothing on the unlocked screen');
+  return pressed;
+}
+
+const runtime = new ComputerUseRuntime(
+  { toolsDir: path.resolve(app, '../..'), receiptPath },
+  () => undefined,
+);
+
+/** Lease the Mac as a run does: the pin, the signature and both permissions are checked here. */
+async function lease(pin: ComputerUseDriverPin, slotRepo: string) {
+  const health = await runtime.start({
+    pin,
+    policy: 'dedicated',
+    runId: 'locked-screen-test',
+    slotId: 'locked-screen-test',
+    slotRepo,
+    profile: {
+      allowedApps: [{ bundleId: CALCULATOR }],
+      allowedTools: TOOLS,
+      expiresAfterMs: 3 * PERSON_TIMEOUT_MS,
+      idleTimeoutMs: 2 * PERSON_TIMEOUT_MS,
+      preconditions: { audioInput: false, microphone: false },
+    },
+  });
+  if (!health.lease) throw new Error('the lease ended at once');
+  const directory = await openRuntimeDir();
+  const session = leaseSession(health.lease.leaseId);
+  const credential = await readFile(
+    path.join(slotRepo, '.git', COMPUTER_USE_CREDENTIAL_FILE),
+    'utf8',
+  );
+  /** Straight to the driver, past the node's guard. */
+  const raw: Send = (tool, args) =>
+    callDriver(driverPaths(directory).socket, tool, { ...args, session });
+  /** The way a recipe goes: through the node's guard. */
+  const guarded: Send = async (tool, args) => {
+    const answer = await askSocket(
+      path.join(directory, COMPUTER_USE_BROKER_SOCKET),
       tool,
-      refused: refusedByLock(reply),
-      detail: reply.ok ? 'accepted' : `${reply.code}: ${reply.message}`,
-    });
-  }
+      { op: 'call', credential, tool, args },
+      BROKER_TIMEOUT_MS,
+    );
+    const reply = JSON.parse(answer) as ComputerUseBrokerReply;
+    if (reply.ok && !('result' in reply)) throw new Error('the node answered another question');
+    return reply;
+  };
+  return { raw, guarded };
+}
+
+/** The node must refuse a read, which the driver allows on a locked Mac, and end its lease. */
+async function proveNodeRefusal(guarded: Send, window: Window): Promise<void> {
+  const reply = await guarded('get_window_state', readOf(window));
+  const { lease: held, lastStop } = runtime.health();
+  console.log(`node guard, get_window_state: ${describe(reply)}`);
+  if (reply.ok || reply.code !== 'SCREEN_LOCKED')
+    throw new Error('the node did not refuse a read of the locked screen');
+  if (held || lastStop?.reason !== 'screen-locked' || !lastStop.clean)
+    throw new Error('the node did not end its lease on the locked screen');
+}
+
+async function proveLocked(
+  pin: ComputerUseDriverPin,
+  slotRepo: string,
+  opened: (calculator: ProcessIdentity) => void,
+): Promise<void> {
+  const first = await lease(pin, slotRepo);
+  // Opened past the node, so that it outlives the lease and its display can be read at the end.
+  const window = await openCalculator(first.raw);
+  const calculator = await processIdentity(window.pid);
+  if (!calculator) throw new Error('Calculator exited right after launch');
+  opened(calculator);
+  await must(first.guarded, 'get_window_state', readOf(window));
+  const unlocked = await proveInput(first.raw, window);
+
+  console.log('Lock the screen now (Control-Command-Q). Wait 15 seconds, then unlock it.');
+  await waitForLock(true);
+  const clicked = await first.raw('click', unlocked.click);
+  const pressed = await first.raw('press_key', keyOf(window));
+  const read = await first.raw('get_window_state', readOf(window));
+  console.log(`driver, click: ${describe(clicked)}`);
+  console.log(`driver, press_key: ${describe(pressed)}`);
+  console.log(`driver, get_window_state (for information): ${describe(read)}`);
+  await proveNodeRefusal(first.guarded, window);
   if (!(await consoleLocked())) throw new Error('the screen was unlocked too early; run it again');
+  if (![clicked, pressed].every(refusedByLock))
+    throw new Error('the driver did not refuse every input as screen_locked');
+
   await waitForLock(false);
-  for (const { tool, refused, detail } of results)
-    console.log(`${refused ? 'refused' : 'NOT REFUSED'} ${tool}: ${detail}`);
-  if (results.some((entry) => !entry.refused))
-    throw new Error('not every call was refused as screen_locked; this node must stay blocked');
-  if ((await look()).shown !== unlocked.shown) throw new Error('the display changed while locked');
+  const second = await lease(pin, slotRepo);
+  const again = await openCalculator(second.raw);
+  if (again.pid !== window.pid) throw new Error('Calculator was restarted during the test');
+  if ((await look(second.raw, again)).shown !== unlocked.shown)
+    throw new Error('the display changed while locked');
 }
 
 async function main(): Promise<void> {
-  const sha256 = await measureDriver(app);
-  if (sha256 !== pinnedSha256 || !(await signedByPin(app, { teamId })))
-    throw new Error(`${app} is not the pinned driver`);
-  if (await consoleLocked()) throw new Error('start this with the screen unlocked');
-  const directory = await openRuntimeDir();
-  const paths = driverPaths(directory);
-  const record: LeaseRecord = {
-    leaseId: session,
-    runId: session,
-    slotId: session,
-    expiresAt: new Date(Date.now() + 3 * PERSON_TIMEOUT_MS).toISOString(),
-    owner: await thisProcess(),
-    apps: [],
+  const permissionsOnly = values['permissions-only'];
+  const plist = path.join(app, 'Contents/Info.plist');
+  const pin: ComputerUseDriverPin = {
+    version: (
+      await run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist])
+    ).trim(),
+    executableSha256: pinnedSha256,
+    teamId,
+    // Only the installer uses these.
+    url: '',
+    archiveSha256: '',
   };
-  const { held, leftover } = await takeMac(directory, record);
-  if (held || leftover) throw new Error(leftover ?? 'a computer-use lease is running on this Mac');
-  let survived: string | null;
+  const expected = driverApp({ toolsDir: path.resolve(app, '../..'), receiptPath }, pin);
+  if (path.resolve(app) !== expected) throw new Error(`the pinned driver belongs at ${expected}`);
+  if ((await appPids(CALCULATOR)).length)
+    throw new Error('close Calculator first: this test opens its own');
+
+  // The lease leaves its secret in a checkout; this one exists only for the test.
+  const slotRepo = await realpath(await mkdtemp(path.join(tmpdir(), 'locked-screen-test-')));
+  let calculator: ProcessIdentity | undefined;
   try {
-    await requireTelemetryOff(app);
-    const manifest = renderCapabilityManifest({
-      bundleIds: [CALCULATOR],
-      executables: [],
-      tools: ['launch_app', 'get_window_state', 'click', 'press_key'],
-      expiresAfterMs: 3 * PERSON_TIMEOUT_MS,
-      idleTimeoutMs: 2 * PERSON_TIMEOUT_MS,
-    });
-    await writeFile(paths.manifest, manifest, { mode: 0o600 });
-    record.driver = await startDriver(app, directory, paths);
-    await updateLease(directory, record);
-    await test(paths.socket, record, directory);
+    await promisify(execFile)('/usr/bin/git', ['init', '--quiet', slotRepo]);
+    if (permissionsOnly) {
+      const { guarded } = await lease(pin, slotRepo);
+      await proveInput(guarded, await openCalculator(guarded));
+    } else await proveLocked(pin, slotRepo, (opened) => (calculator = opened));
   } finally {
-    survived = await endOwnLease(directory, record);
-    if (survived) console.error(survived);
+    try {
+      await runtime.stop('released');
+    } finally {
+      if (calculator && !(await endProcess(calculator, 2_000)))
+        console.error(`Calculator (${calculator.pid}) is still running`);
+      await rm(slotRepo, { recursive: true, force: true });
+    }
   }
-  if (survived) throw new Error('the driver did not stop, so there is no receipt');
-  const receipt = { sha256, osBuild: await osBuild(), at: new Date().toISOString() };
+  if (permissionsOnly) {
+    console.log('Passed: Accessibility, Screen Recording and background input work.');
+    return;
+  }
+  const receipt = {
+    sha256: pinnedSha256,
+    osBuild: await osBuild(),
+    at: new Date().toISOString(),
+  };
   await mkdir(path.dirname(receiptPath), { recursive: true });
   await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
   console.log(`Passed. Wrote ${receiptPath}`);
-  console.log('Reconnect the node, or press Check again in Command Center, to update readiness.');
 }
 
 main().catch((error: Error) => {

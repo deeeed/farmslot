@@ -9,7 +9,6 @@ import {
   COMPUTER_USE_LEASE_LIMIT_MS,
   type ComputerUseBrokerReply,
   type ComputerUseBrokerRequest,
-  computerUseCallRefusal,
   type ComputerUseDriverPin,
   type ComputerUseEvidence,
   type ComputerUseEvidenceAction,
@@ -33,8 +32,9 @@ import {
   startDriver,
   watchDriver,
 } from './driver.js';
+import { guardedCall, type GuardedLease } from './guarded-call.js';
 import { describeHealth } from './health.js';
-import { consoleLocked, focusChanges, runningPids } from './host.js';
+import { focusChanges, runningPids } from './host.js';
 import { adoptApp, drainAppWork, endApp, noteUnreported } from './launched-apps.js';
 import { type LeaseRecord, openRuntimeDir, thisProcess, updateLease } from './lease-file.js';
 import { renderCapabilityManifest } from './manifest.js';
@@ -56,13 +56,14 @@ import {
 /** How long the driver may live when it only reads its permissions. */
 const PROBE_LEASE_MS = 30_000;
 
-interface ActiveLease {
+/** The driver session that every call of a lease belongs to. */
+export const leaseSession = (leaseId: string) => `farmslot-${leaseId}`;
+
+interface ActiveLease extends GuardedLease {
   record: LeaseRecord;
   session: string;
   profile: NodeComputerUseStartParams['profile'];
   apps: ResolvedApps;
-  /** The focus-change count when the lease began; any later change ends the lease. */
-  focusCount: string;
   evidence: ComputerUseEvidence;
   credential: LeaseCredential;
   /** App launches and quits under way: each may still change the lease's record. */
@@ -71,7 +72,6 @@ interface ActiveLease {
   unwatch?: () => void;
   expiry?: NodeJS.Timeout;
   idle?: NodeJS.Timeout;
-  ending?: Promise<boolean>;
 }
 
 type Permissions = { accessibility: boolean; screenRecording: boolean };
@@ -270,7 +270,7 @@ export class ComputerUseRuntime {
       const missing = permissionBlockers(this.permissions);
       if (missing.length)
         throw new ComputerUseRefusedError('COMPUTER_USE_BLOCKED', missing.join(' '));
-      const session = `farmslot-${record.leaseId}`;
+      const session = leaseSession(record.leaseId);
       const opened = await callDriver(paths.socket, 'start_session', { session });
       if (!opened.ok) throw new Error(`start_session: ${opened.message}`);
       const opening: ActiveLease = {
@@ -398,7 +398,14 @@ export class ComputerUseRuntime {
         },
       };
     this.touch(lease);
-    const reply = await this.guardedCall(lease, request);
+    const reply = await guardedCall(lease, request, {
+      end: (reason) => this.end(lease, reason),
+      quit: (pid) => this.appWork(lease, () => endApp(lease, pid)),
+      send: (tool, args) =>
+        tool === 'launch_app'
+          ? this.appWork(lease, () => this.launch(lease, args))
+          : this.callTool(lease, tool, args),
+    });
     const input = COMPUTER_USE_INPUT_TOOLS.has(request.tool);
     const action: ComputerUseEvidenceAction = {
       at: new Date().toISOString(),
@@ -412,30 +419,6 @@ export class ComputerUseRuntime {
     if (input || !reply.ok || request.tool === 'launch_app' || request.tool === 'kill_app')
       lease.evidence.actions.push(action);
     return { ...reply, evidence: lease.evidence };
-  }
-
-  private async guardedCall(
-    lease: ActiveLease,
-    { tool, args }: Extract<ComputerUseBrokerRequest, { op: 'call' }>,
-  ): Promise<DriverReply> {
-    const refusal = computerUseCallRefusal(tool, args, lease.profile.allowedTools);
-    if (refusal) return { ok: false, ...refusal };
-    const before = await this.screenRefusal(lease);
-    if (before) return before;
-    // The lease may have ended while the screen was read.
-    if (lease.ending) return this.endedReply(lease);
-    if (tool === 'kill_app') return this.appWork(lease, () => endApp(lease, Number(args.pid)));
-    let reply: DriverReply;
-    try {
-      reply = await (tool === 'launch_app'
-        ? this.appWork(lease, () => this.launch(lease, args))
-        : this.callTool(lease, tool, args));
-    } catch (error) {
-      if (lease.ending) return this.endedReply(lease);
-      await this.end(lease, 'driver-exited');
-      return { ok: false, code: 'DRIVER_EXITED', message: (error as Error).message };
-    }
-    return (await this.screenRefusal(lease)) ?? reply;
   }
 
   private async launch(lease: ActiveLease, args: Record<string, unknown>): Promise<DriverReply> {
@@ -468,30 +451,5 @@ export class ComputerUseRuntime {
     const running = work().finally(() => lease.appWork.delete(running));
     lease.appWork.add(running);
     return running;
-  }
-
-  private async endedReply(lease: ActiveLease): Promise<DriverReply> {
-    await lease.ending;
-    const { teardown } = lease.evidence;
-    const reason = teardown === 'active' ? 'ended' : teardown.reason;
-    return { ok: false, code: 'COMPUTER_USE_ENDED', message: `The lease ended: ${reason}.` };
-  }
-
-  /** Stop the lease when the screen is locked or a different app came to the front. */
-  private async screenRefusal(lease: ActiveLease): Promise<DriverReply | null> {
-    if (lease.ending) return this.endedReply(lease);
-    const [locked, focusCount] = await Promise.all([consoleLocked(), focusChanges()]);
-    if (locked) {
-      await this.end(lease, 'screen-locked');
-      return { ok: false, code: 'SCREEN_LOCKED', message: 'The Mac is locked; nothing was sent.' };
-    }
-    if (focusCount === lease.focusCount) return null;
-    lease.evidence.focusViolations += 1;
-    await this.end(lease, 'focus-moved');
-    return {
-      ok: false,
-      code: 'FOCUS_MOVED',
-      message: 'Another app came to the front, so the lease was ended.',
-    };
   }
 }
