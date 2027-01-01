@@ -1,6 +1,8 @@
 import type { TerminalSnapshotParams, TerminalSnapshotResult } from '@farmslot/protocol';
+import { currentProjectSources } from '@farmslot/slot-config';
 
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, type SlotVars } from '../core/config.js';
+import { currentSlotCommandExecutor } from '../core/exec-scope.js';
 import { resolveTmuxSession } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
@@ -25,14 +27,18 @@ export interface TerminalSnapshotDeps {
   ) => Promise<boolean>;
 }
 
-async function resolveSnapshotLinkedTmux(machine: string): Promise<string | undefined> {
-  if (!usesNodeLink(machine) || !getNode(machine)) return undefined;
+function canUseLinkedSnapshot(vars: SlotVars): boolean {
+  return !currentSlotCommandExecutor() && !currentProjectSources() && usesNodeLink(vars.machine);
+}
+
+async function resolveSnapshotLinkedTmux(vars: SlotVars): Promise<string | undefined> {
+  if (!canUseLinkedSnapshot(vars) || !getNode(vars.machine)) return undefined;
   try {
-    return await nodeLinkTmuxBinary(machine);
+    return await nodeLinkTmuxBinary(vars.machine);
   } catch (err) {
     // Missing tmux or an unavailable binary lookup safely falls back to the shell snapshot path.
     console.warn(
-      `[terminal] snapshot tmux lookup failed for ${machine}: ${err instanceof Error ? err.message : String(err)}`,
+      `[terminal] snapshot tmux lookup failed for ${vars.machine}: ${err instanceof Error ? err.message : String(err)}`,
     );
     return undefined;
   }
@@ -49,14 +55,18 @@ export async function runTerminalSnapshot(
   }
   const linesCount = params.lines ?? 200;
   const vars = await loadSlotVars(params.slotId);
-  const linked = usesNodeLink(vars.machine);
+  const linked = canUseLinkedSnapshot(vars);
   const linkedTmux =
     linked && getNode(vars.machine)?.nodeLink?.ephemeralCapture === 1
-      ? await resolveSnapshotLinkedTmux(vars.machine)
+      ? await resolveSnapshotLinkedTmux(vars)
       : undefined;
   if (!params.target?.trim()) {
+    let usedResolveSession = false;
     const resolved = await deps.resolveTarget(params.slotId, params, {
-      resolveSession: (_slotId, slotVars) => slotVars.session || params.slotId,
+      resolveSession: (_slotId, slotVars) => {
+        usedResolveSession = true;
+        return slotVars.session || params.slotId;
+      },
     });
     if (resolved.target === resolved.session) {
       const direct = await capturePaneWithStatus(
@@ -74,11 +84,15 @@ export async function runTerminalSnapshot(
           timestamp: Date.now(),
         };
       }
-      const fallbackSession = await resolveTmuxSession(params.slotId, vars, { strict: true });
-      const lines =
-        fallbackSession !== resolved.session
-          ? await snapshot(params.slotId, fallbackSession, linesCount, { vars, linkedTmux })
-          : [''];
+      // Only walk alias candidates when resolveSession supplied the default session; a pinned
+      // run context whose session is gone must never silently return another session's pane.
+      let lines: string[] = [''];
+      if (usedResolveSession) {
+        const fallbackSession = await resolveTmuxSession(params.slotId, vars, { strict: true });
+        if (fallbackSession !== resolved.session) {
+          lines = await snapshot(params.slotId, fallbackSession, linesCount, { vars, linkedTmux });
+        }
+      }
       return {
         slotId: params.slotId,
         role: resolved.role,
@@ -87,7 +101,7 @@ export async function runTerminalSnapshot(
         timestamp: Date.now(),
       };
     }
-    const checkTmux = linkedTmux ?? (await resolveSnapshotLinkedTmux(vars.machine));
+    const checkTmux = linkedTmux ?? (await resolveSnapshotLinkedTmux(vars));
     if (!(await deps.isTargetReady(params.slotId, resolved.target, resolved.session, checkTmux))) {
       return {
         slotId: params.slotId,
@@ -115,7 +129,7 @@ export async function runTerminalSnapshot(
     params,
     linkedProbe ? { resolveSession: linkedProbe.resolveSession } : undefined,
   );
-  const checkTmux = linkedTmux ?? (await resolveSnapshotLinkedTmux(vars.machine));
+  const checkTmux = linkedTmux ?? (await resolveSnapshotLinkedTmux(vars));
   if (!(await deps.isTargetReady(params.slotId, resolved.target, resolved.session, checkTmux))) {
     return {
       slotId: params.slotId,

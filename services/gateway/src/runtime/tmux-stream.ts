@@ -1,6 +1,6 @@
 // tmux-stream.ts — Poll tmux capture-pane for terminal data, stream to subscribed clients
 
-import type { TerminalData } from '@farmslot/protocol';
+import { NodeLinkFailure, type TerminalData } from '@farmslot/protocol';
 import { currentProjectSources } from '@farmslot/slot-config';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
@@ -11,6 +11,7 @@ import {
   runsInGatewayProcess,
 } from '../core/exec.js';
 import { currentSlotCommandExecutor } from '../core/exec-scope.js';
+import { readSlotRow } from '../core/state.js';
 import { pasteTmuxText, shellQuote, tmuxSendTextCommand, tmuxShellSnippet } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
@@ -90,6 +91,15 @@ function normalizeCaptureLines(lines: number | undefined): number | undefined {
   return Math.min(Math.floor(lines), 999_999);
 }
 
+function captureSlotFence(row: Readonly<Record<string, unknown>> | null): string {
+  return JSON.stringify([
+    row?.slot_epoch,
+    row?.current_run_id ?? null,
+    row?.handoff_run_id ?? null,
+    row?.cleanup_run_id ?? null,
+  ]);
+}
+
 async function capturePaneViaNode(
   vars: SlotVars,
   session: string,
@@ -105,7 +115,7 @@ async function capturePaneViaNode(
     return undefined;
   }
   const node = getNode(vars.machine);
-  if (!node) return undefined;
+  if (!node || !node.observationAuthority?.()) return undefined;
   if (node.nodeLink?.ephemeralCapture === 1) {
     const tmux = linkedTmux ?? (await nodeLinkTmuxBinary(vars.machine));
     const argv = [tmux, 'capture-pane', '-t', session, '-p'];
@@ -128,12 +138,23 @@ async function capturePaneViaNode(
     return undefined;
   }
   try {
+    const expectedFence = captureSlotFence(await readSlotRow(vars.slotId));
     const payload = (await sendNodeRequest(
       node,
       'tmux.capture',
       { session, lines: lines ?? 200 },
-      { timeout: 5000 },
+      { timeout: 5000, requireSameConnection: true },
     )) as { lines?: unknown };
+    if (
+      getNode(vars.machine) !== node ||
+      !node.observationAuthority?.() ||
+      captureSlotFence(await readSlotRow(vars.slotId)) !== expectedFence
+    ) {
+      throw new NodeLinkFailure(
+        'STALE_AUTHORITY',
+        'Workspace or enrolled node changed during terminal capture.',
+      );
+    }
     if (Array.isArray(payload?.lines)) {
       const captured = payload.lines.filter((line): line is string => typeof line === 'string');
       return { ok: captured.length > 0, lines: captured };

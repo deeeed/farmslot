@@ -376,13 +376,22 @@ async function settleConfirmedReceipt(
   intent: NodeLinkIntent,
   pending: PendingInvocation | undefined,
 ): Promise<void> {
-  const releaseWasPending = intent.observationReleasePending === true;
+  const outcomeUnknown =
+    intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN';
+  const releaseWasPending = intent.observationReleasePending === true || outcomeUnknown;
+  if (outcomeUnknown) {
+    // Persist observationReleasePending=true before releasing so a crash mid-release never lets
+    // reconciliation treat an unconfirmed file-write grant as already revoked.
+    intent.observationReleasePending = true;
+    await writeIntent(file, intent);
+  }
   const ackPromise = pending
     ? pending.acknowledgments.then((acknowledged) => {
         if (!acknowledged.ok) pending.deliveryError = acknowledged.error;
       })
     : Promise.resolve();
   // Observation cleanup has its own durable status; it cannot change a known execution outcome.
+  let releasePending = outcomeUnknown;
   const releasePromise = (async (): Promise<unknown> => {
     try {
       if (getNode(node.machine) !== node || !node.observationAuthority?.())
@@ -395,7 +404,7 @@ async function settleConfirmedReceipt(
         requireSameConnection: true,
         timeout: 5000,
       });
-      intent.observationReleasePending = false;
+      releasePending = false;
       return undefined;
     } catch (error) {
       if (
@@ -403,14 +412,18 @@ async function settleConfirmedReceipt(
         !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
       )
         return error;
-      intent.observationReleasePending = true;
+      releasePending = true;
       return undefined;
     }
   })();
-  const persistPromise = writeIntent(file, intent).then(() =>
-    pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key)),
-  );
+  // Snapshot before parallel release so in-flight flags cannot mutate the first write payload.
+  const persistPromise = outcomeUnknown
+    ? pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key))
+    : writeIntent(file, { ...intent }).then(() =>
+        pruneSettledIntents(path.dirname(file), file, (key) => pendingInvocations.has(key)),
+      );
   const [, releaseError] = await Promise.all([ackPromise, releasePromise, persistPromise]);
+  intent.observationReleasePending = releasePending;
   if (releaseError !== undefined) throw releaseError;
   if (releaseWasPending || intent.observationReleasePending) await writeIntent(file, intent);
 }

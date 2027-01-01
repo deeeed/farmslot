@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -43,10 +44,12 @@ process.env.FARMSLOT_RUNS_DIR = path.join(suite, 'runs');
 after(() => rm(suite, { recursive: true, force: true }));
 
 const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
+const { withSlotCommandExecutor } = await import('../core/exec-scope.js');
 const { acceptNodeLinkStream, createNodeLinkCommandId, invokeNodeLink } =
   await import('../fleet/node-link.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { terminalSnapshot } = await import('./terminal.js');
+const { runTerminalSnapshot } = await import('./terminal-snapshot.js');
 const { slotCheck } = await import('./slot/check.js');
 
 function openSocket(): WebSocket {
@@ -206,9 +209,15 @@ async function connectInstrumentedNode(
   };
 }
 
-function createTempTmuxSession(t: TestContext, suffix: string): string {
+function createTempTmuxSession(t: TestContext, suffix: string, marker?: string): string {
   const session = `fs-lat-${process.pid}-${suffix}`;
-  execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', repoDir]);
+  const command = marker ? `printf '${marker}\\n'; sleep 60` : undefined;
+  execFileSync(
+    'tmux',
+    command
+      ? ['new-session', '-d', '-s', session, '-c', repoDir, 'sh', '-c', command]
+      : ['new-session', '-d', '-s', session, '-c', repoDir],
+  );
   t.after(() => {
     try {
       execFileSync('tmux', ['kill-session', '-t', session]);
@@ -219,8 +228,22 @@ function createTempTmuxSession(t: TestContext, suffix: string): string {
   return session;
 }
 
+async function waitForPaneMarker(session: string, marker: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    const out = execFileSync('tmux', ['capture-pane', '-t', `=${session}:`, '-p'], {
+      encoding: 'utf8',
+    });
+    if (out.includes(marker)) return;
+    await delay(10);
+  }
+  throw new Error(`Timed out waiting for marker ${marker} in tmux session ${session}`);
+}
+
 test('terminal.snapshot completes in 1 ephemeral node-link RPC with zero durable intents', async (t) => {
-  const session = createTempTmuxSession(t, 'ephem');
+  const marker = `EPHEM_MARKER_${process.pid}`;
+  const session = createTempTmuxSession(t, 'ephem', marker);
+  await waitForPaneMarker(session, marker);
   const node = await connectInstrumentedNode(t, { sessionName: session, rttMs: 20 });
 
   // Warm one-time connection readiness and tmux binary discovery.
@@ -229,7 +252,10 @@ test('terminal.snapshot completes in 1 ephemeral node-link RPC with zero durable
   node.resetStats();
 
   const snap = await terminalSnapshot({ slotId: node.slotId, lines: 50 });
-  assert.ok(snap.lines.length > 0);
+  assert.ok(
+    snap.lines.some((line) => line.includes(marker)),
+    `expected captured pane to contain ${marker}, got ${JSON.stringify(snap.lines)}`,
+  );
   const commands = node.frames.filter((f) => f.method === 'node.link.command');
   assert.equal(
     commands.length,
@@ -276,7 +302,18 @@ test('terminal.snapshot falls back to alias session resolution when configured s
 
   // Alias candidate list includes slotId; create a session matching slotId to exercise fallback.
   const aliasSession = node.slotId;
-  execFileSync('tmux', ['new-session', '-d', '-s', aliasSession, '-c', repoDir]);
+  const aliasMarker = `ALIAS_MARKER_${process.pid}`;
+  execFileSync('tmux', [
+    'new-session',
+    '-d',
+    '-s',
+    aliasSession,
+    '-c',
+    repoDir,
+    'sh',
+    '-c',
+    `printf '${aliasMarker}\\n'; sleep 60`,
+  ]);
   t.after(() => {
     try {
       execFileSync('tmux', ['kill-session', '-t', aliasSession]);
@@ -284,10 +321,172 @@ test('terminal.snapshot falls back to alias session resolution when configured s
       // Session may already have exited.
     }
   });
+  await waitForPaneMarker(aliasSession, aliasMarker);
 
   const snap = await terminalSnapshot({ slotId: node.slotId, lines: 20 });
-  assert.ok(snap.lines.length > 0);
+  assert.ok(
+    snap.lines.some((line) => line.includes(aliasMarker)),
+    `expected alias pane marker ${aliasMarker}, got ${JSON.stringify(snap.lines)}`,
+  );
   assert.deepEqual(await node.intents(), [], 'alias fallback must remain completely ephemeral');
+});
+
+test('terminal.snapshot does not fall back to an alias when a pinned run context session is absent', async (t) => {
+  const aliasSession = createTempTmuxSession(t, 'pinned-alias');
+  const node = await connectInstrumentedNode(t, {
+    sessionName: aliasSession,
+    configuredSession: aliasSession,
+  });
+
+  const pinnedMarker = `UNRELATED_ALIAS_${process.pid}`;
+  execFileSync('tmux', ['send-keys', '-t', `=${aliasSession}:`, `echo ${pinnedMarker}`, 'Enter']);
+  await waitForPaneMarker(aliasSession, pinnedMarker);
+
+  const snap = await runTerminalSnapshot(
+    { slotId: node.slotId, lines: 20 },
+    {
+      execArgv: async () => {
+        throw new Error('should not be called');
+      },
+      // Return a pinned session without invoking options.resolveSession.
+      resolveTarget: async () => ({
+        target: `${aliasSession}-gone`,
+        session: `${aliasSession}-gone`,
+        role: 'dev',
+        contextId: 'dev',
+      }),
+      isTargetReady: async () => true,
+    },
+  );
+  assert.deepEqual(snap.lines, ['']);
+});
+
+test('terminal.snapshot honors scoped slot command executor on explicit targets', async (t) => {
+  const session = createTempTmuxSession(t, 'scoped');
+  const node = await connectInstrumentedNode(t, { sessionName: session });
+  const scopedCommands: string[] = [];
+
+  const snap = await withSlotCommandExecutor(
+    async (_vars, cmd) => {
+      scopedCommands.push(cmd);
+      return { exitCode: 0, stdout: 'SCOPED_OUTPUT\n', stderr: '' };
+    },
+    () => terminalSnapshot({ slotId: node.slotId, target: `${session}:0`, lines: 10 }),
+  );
+  assert.equal(node.frames.length, 0, 'scoped executor must prevent direct node-link RPC bypass');
+  assert.ok(scopedCommands.length >= 1);
+  assert.ok(snap.lines.some((line) => line.includes('SCOPED_OUTPUT')));
+});
+
+test('legacy tmux.capture rejects responses when slot fence changes mid-flight', async (t) => {
+  const session = createTempTmuxSession(t, 'stale-fence');
+  const node = await connectInstrumentedNode(t, {
+    sessionName: session,
+    rttMs: 40,
+    withhold: ['inlineGrant', 'ephemeralCapture'],
+    tmuxCaptureLines: ['STALE_PANE_CONTENT'],
+  });
+
+  await writeFile(
+    process.env.FARMSLOT_TEST_STATUS_FILE!,
+    JSON.stringify({ slots: [{ slot: node.slotId, slot_epoch: 1, current_run_id: 'run-1' }] }),
+  );
+  const pending = terminalSnapshot({ slotId: node.slotId, lines: 20 });
+  await delay(10);
+  await writeFile(
+    process.env.FARMSLOT_TEST_STATUS_FILE!,
+    JSON.stringify({ slots: [{ slot: node.slotId, slot_epoch: 2, current_run_id: 'run-2' }] }),
+  );
+  const snap = await pending;
+  assert.ok(
+    !snap.lines.some((line) => line.includes('STALE_PANE_CONTENT')),
+    'stale tmux.capture output must never leak across a slot fence change',
+  );
+});
+
+test('slot.check reports invalid git-identity.json as a failed git.signing check without aborting', async (t) => {
+  const session = createTempTmuxSession(t, 'bad-git-id');
+  const node = await connectInstrumentedNode(t, { sessionName: session });
+  await writeFile(path.join(node.root, 'git-identity.json'), '{invalid json');
+
+  const res = await slotCheck({ slotId: node.slotId, force: true }, () => {});
+  const signing = res.checks.find((c) => c.name === 'git.signing');
+  assert.ok(signing, 'git.signing step must be present');
+  assert.equal(signing.status, 'fail');
+  assert.match(signing.detail, /Invalid .*git-identity\.json/);
+  assert.ok(
+    res.checks.some((c) => c.name === 'tmux'),
+    'sibling checks must still complete',
+  );
+});
+
+test('OUTCOME_UNKNOWN persists observationReleasePending=true before release confirms', async (t) => {
+  const session = createTempTmuxSession(t, 'outcome-unknown');
+  const node = await connectInstrumentedNode(t, { sessionName: session });
+  const commandId = createNodeLinkCommandId(30_000);
+  const intentPath = path.join(
+    node.root,
+    'node-link-intents',
+    node.machine,
+    `${createHash('sha256').update(commandId).digest('hex')}.json`,
+  );
+  let releasePendingDuringRelease: boolean | undefined;
+  const origHandle = node.agent.handle.bind(node.agent);
+  t.mock.method(node.agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.command') {
+      const env = value as NodeLinkCommandEnvelope;
+      return {
+        commandId,
+        digest: 'a'.repeat(64),
+        operation: env.command.operation,
+        target: env.command.target,
+        authority: env.command.authority,
+        expiresAt: env.command.expiresAt,
+        admittedAt: Date.now(),
+        state: 'failed',
+        closeoutConfirmed: false,
+        error: { code: 'OUTCOME_UNKNOWN', message: 'Interrupted before closeout.' },
+      };
+    }
+    if (method === 'node.link.release') {
+      const persisted = JSON.parse(await readFile(intentPath, 'utf8')) as {
+        observationReleasePending?: boolean;
+      };
+      releasePendingDuringRelease = persisted.observationReleasePending;
+      return { released: true };
+    }
+    return origHandle(method, value);
+  });
+
+  const receipt = await invokeNodeLink(
+    {
+      operation: 'file.write',
+      input: { root: repoDir, relPath: 'noop.txt', content: 'x', expectedHash: null },
+    },
+    {
+      commandId,
+      target: { nodeId: node.machine, resourceId: node.slotId },
+      root: repoDir,
+      authority: {
+        requester: { kind: 'system' },
+        executor: node.principal,
+        grantId: commandId,
+        approvalId: commandId,
+        approval: 'framework',
+      },
+      assertCurrent: () => undefined,
+    },
+  );
+  assert.equal(receipt.error?.code, 'OUTCOME_UNKNOWN');
+  assert.equal(
+    releasePendingDuringRelease,
+    true,
+    'observationReleasePending must be persisted as true before node.link.release confirms',
+  );
+  const finalIntent = JSON.parse(await readFile(intentPath, 'utf8')) as {
+    observationReleasePending?: boolean;
+  };
+  assert.equal(finalIntent.observationReleasePending, false);
 });
 
 test('slot.check uses ephemeral probes, avoids duplicate has-session, and overlaps independent checks', async (t) => {

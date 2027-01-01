@@ -168,13 +168,17 @@ async function slotCheckWithSources(
           ),
         ),
         emitAndReturn(
-          checkCommitSigning(slotVars, loadGitIdentity(undefined, slotVars.projectName)).catch(
-            (err): CheckStep => ({
-              name: 'git.signing',
-              status: 'fail',
-              detail: (err as Error).message,
-            }),
-          ),
+          Promise.resolve()
+            .then(() =>
+              checkCommitSigning(slotVars, loadGitIdentity(undefined, slotVars.projectName)),
+            )
+            .catch(
+              (err): CheckStep => ({
+                name: 'git.signing',
+                status: 'fail',
+                detail: (err as Error).message,
+              }),
+            ),
         ),
         // Streams each probe as it completes; pushed below without re-emitting.
         checkRunnerLaunch(slotVars, projectJson, projectVars, {
