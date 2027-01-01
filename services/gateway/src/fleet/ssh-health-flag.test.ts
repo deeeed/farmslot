@@ -156,17 +156,19 @@ test('connected node-link machine clears stale FAIL ssh health on fleet reads an
   });
   assert.equal(eligibility.allowed, true, eligibility.detail);
 
-  // A fresh probe failure on this same wedged socket must NOT be masked back to OK.
+  // A fresh probe failure on this same wedged socket must NOT be masked back to OK,
+  // and a late 'ok' from an older connection must NOT clear this connection's failure.
   const connAt = connectedMachineAt('biggy');
   assert.ok(connAt);
   noteHostProbeResult('biggy', 'fail', connAt);
+  noteHostProbeResult('biggy', 'ok', '2026-01-01T00:00:00.000Z');
   assert.equal(
     getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1')?.health.ssh,
     'FAIL',
-    'fresh probe failure on wedged open socket is not masked',
+    'fresh probe failure on wedged open socket is not masked or cleared by obsolete ok',
   );
 
-  // A fresh probe success clears the wedged failure for this connection.
+  // A fresh probe success for this connection clears the wedged failure.
   noteHostProbeResult('biggy', 'ok', connAt);
   assert.equal(getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1')?.health.ssh, 'OK');
 
@@ -174,6 +176,51 @@ test('connected node-link machine clears stale FAIL ssh health on fleet reads an
   const afterDisconnect = getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1');
   assert.equal(afterDisconnect?.health.ssh, 'FAIL', 'disconnect restores underlying FAIL');
   assert.equal(invalidated.length, 4, 'connect, probe fail/ok, and disconnect all invalidate');
+});
+
+test('disconnecting a live node flips persisted ssh OK rows to FAIL until reconnect', async (t) => {
+  const { ws, close } = await openLoopbackSocket();
+  registerNode('biggy-ok', 4243, ws);
+  t.after(async () => {
+    unregisterByWs(ws);
+    await close();
+  });
+  const okRow: SlotStatus = {
+    slot: 'biggy-ok-1',
+    machine: 'biggy-ok',
+    platform: 'cli',
+    project: 'demo',
+    health: { ssh: 'OK', device: '-', devserver: '-', cdp: '-', fixtures: 'OK' },
+    branch: 'main',
+    agent: 'idle',
+    enabled: true,
+    dispatchable: true,
+    lifecycle: 'ready',
+    phase: null,
+    warm: true,
+    taskId: null,
+    taskFile: null,
+    dispatchedAt: null,
+    completedAt: null,
+    runner: null,
+    model: null,
+    deviceName: null,
+    taskPhase: null,
+    taskStepProgress: null,
+  };
+  const { applyLiveConnectivityOverlay } = await import('./live-connectivity.js');
+  const invalidated: Array<readonly string[]> = [];
+  const stop = watchNodeConnectivityOverlay(
+    () => [okRow],
+    (ids) => invalidated.push(ids),
+  );
+  t.after(stop);
+
+  unregisterByWs(ws);
+  const disconnectedCopy = { ...okRow, health: { ...okRow.health } };
+  applyLiveConnectivityOverlay(disconnectedCopy);
+  assert.equal(disconnectedCopy.health.ssh, 'FAIL');
+  assert.deepEqual(invalidated, [['biggy-ok-1']]);
 });
 
 test('slotCheckResult overrides stale cached ssh FAIL when live node-link check passes', () => {

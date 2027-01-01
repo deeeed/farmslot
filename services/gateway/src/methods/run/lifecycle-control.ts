@@ -39,6 +39,7 @@ import type { RunResumeAcknowledgement } from '../../run-lifecycle/resume-types.
 import {
   buildCleanupReentryPatch,
   cleanupFailureBlocker,
+  needsCancelledCheckoutReturn,
 } from '../../run-lifecycle/slot-release-policy.js';
 import {
   RESUMABLE_STEPS,
@@ -498,7 +499,11 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     }
     const retainedCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
     const returnsToIdle =
-      run.status === 'done' || retainedCandidate || parksOnRelease || preWorkerFailure;
+      run.status === 'done' ||
+      retainedCandidate ||
+      parksOnRelease ||
+      preWorkerFailure ||
+      needsCancelledCheckoutReturn(run);
     // Recovery refuses a checkout a cancelled run still owns, so a cancelled run gives the slot up
     // first and returns the checkout below, as its cancel does. Trying here would hold it forever.
     if (!blocker && returnsToIdle && run.status !== 'cancelled') {

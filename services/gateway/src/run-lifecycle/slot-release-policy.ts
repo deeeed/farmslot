@@ -78,6 +78,16 @@ export function cleanupFailureBlocker(
   return `${preWorkerFailure ? 'Pre-worker' : 'Finished run'} checkout return failed: ${reason}`;
 }
 
+/** Whether a released cancelled run may have touched the checkout and must return to idle. */
+export function needsCancelledCheckoutReturn(run: Run): boolean {
+  if (run.status !== 'cancelled') return false;
+  return Boolean(
+    run.engineState?.evalExperiment?.blind?.firstOutput ||
+    run.steps.some((step) => step.name === 'prepare') ||
+    parksBranchCommits(run),
+  );
+}
+
 export function shouldDeferCompleteSlotRelease(
   current: Pick<Run, 'flowType' | 'completionPolicy' | 'lane' | 'engineState' | 'reviewWorkspace'>,
   artifactOnly: boolean,
