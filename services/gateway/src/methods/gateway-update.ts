@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -201,6 +201,33 @@ export async function readCheckoutUpdate(
   return operation;
 }
 
+/**
+ * Whether systemd starts this compiled gateway again after the update worker ends it, so an update
+ * can build and restart it. `on-failure` counts: the gateway answers SIGTERM with exit code 143.
+ */
+async function systemdRestartsGateway(): Promise<boolean> {
+  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return false;
+  if (!import.meta.url.includes('/services/gateway/dist/')) return false;
+  const cgroup = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('\n').at(-1) ?? '';
+  const unit = basename(cgroup);
+  if (!unit.endsWith('.service')) return false;
+  const { stdout } = await exec(
+    'systemctl',
+    [
+      ...(cgroup.includes('/user.slice/') ? ['--user'] : []),
+      'show',
+      '--property=Restart,MainPID',
+      unit,
+    ],
+    { timeout: 8000 },
+  );
+  const properties = stdout.trim().split('\n');
+  return (
+    properties.includes(`MainPID=${process.pid}`) &&
+    properties.some((property) => /^Restart=(always|on-failure)$/.test(property))
+  );
+}
+
 export async function gatewayUpdate(params: GatewayUpdateParams): Promise<CheckoutUpdateOperation> {
   if (
     !params ||
@@ -230,12 +257,14 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
   };
   try {
     await writeOperation(path, operation);
+    const restarts = await systemdRestartsGateway();
     const child = spawn(
       process.execPath,
       [
         fileURLToPath(new URL('../../../../scripts/update-checkout.mjs', import.meta.url)),
         farmslotRoot(),
         path,
+        ...(restarts ? [String(process.pid)] : []),
       ],
       {
         detached: true,

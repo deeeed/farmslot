@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -36,7 +37,7 @@ async function fixture(t, checkoutName = 'checkout') {
     git(publisher, 'push', 'origin', 'main');
     return git(publisher, 'rev-parse', 'HEAD');
   };
-  const run = async (targetSha) => {
+  const run = async (targetSha, deploy) => {
     const record = join(root, '.git/farmslot-checkout-update.json');
     await mkdir(`${record}.lock`);
     await writeFile(
@@ -49,7 +50,7 @@ async function fixture(t, checkoutName = 'checkout') {
         updatedAt: new Date().toISOString(),
       }),
     );
-    await updateCheckout(root, record);
+    await updateCheckout(root, record, deploy);
     return JSON.parse(await readFile(record, 'utf8'));
   };
   return { root, localSha, publish, run, git };
@@ -102,6 +103,49 @@ for (const kind of ['dirty', 'branch', 'diverged', 'stale-target', 'dependencies
     }
   });
 }
+
+test('a supervised gateway installs, builds and then restarts on the new commit', async (t) => {
+  const f = await fixture(t);
+  const target = await f.publish('package.json', '{"dependencies":{"example":"1.0.0"}}');
+  const record = join(f.root, '.git/farmslot-checkout-update.json');
+  const steps = [];
+  const result = await f.run(target, {
+    build: async (root, { install, progress }) => {
+      await progress('Building…');
+      steps.push(['build', install, f.git(root, 'rev-parse', 'HEAD')]);
+    },
+    restart: () => {
+      // The supervisor may end the worker here, so the finished record has to be on disk.
+      const { phase } = JSON.parse(readFileSync(record, 'utf8'));
+      steps.push(['restart', phase, existsSync(`${record}.lock`)]);
+    },
+  });
+  assert.equal(result.phase, 'complete');
+  assert.equal(result.gatewayRestartRequired, false);
+  assert.deepEqual(steps, [
+    ['build', true, target],
+    ['restart', 'complete', false],
+  ]);
+});
+
+test('a failed build restores the previous commit and never restarts', async (t) => {
+  const f = await fixture(t);
+  const target = await f.publish();
+  const built = [];
+  const result = await f.run(target, {
+    build: async (root) => {
+      const head = f.git(root, 'rev-parse', 'HEAD');
+      built.push(head);
+      if (head === target) throw new Error('compiler said no');
+    },
+    restart: () => assert.fail('restarted after a failed build'),
+  });
+  assert.equal(result.phase, 'error');
+  assert.match(result.message, /previous version is restored.*\ncompiler said no$/);
+  assert.deepEqual(built, [target, f.localSha]);
+  assert.equal(f.git(f.root, 'rev-parse', 'HEAD'), f.localSha);
+  assert.equal(await readFile(join(f.root, 'README.md'), 'utf8'), 'before\n');
+});
 
 test('version-only manifest changes do not require dependency installation', async (t) => {
   const f = await fixture(t);

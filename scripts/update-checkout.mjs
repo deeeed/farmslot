@@ -8,7 +8,48 @@ import { promisify } from 'node:util';
 import { shSingleQuote } from './lib/shell-quote.mjs';
 
 const exec = promisify(execFile);
-export async function updateCheckout(root, recordPath) {
+const STEP_TIMEOUT_MS = 20 * 60_000;
+
+/** Runs one install or build step; a failure carries the end of the step's own output. */
+async function step(root, command, args) {
+  try {
+    await exec(command, args, {
+      cwd: root,
+      timeout: STEP_TIMEOUT_MS,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, CI: '1' },
+    });
+  } catch (error) {
+    const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim();
+    throw new Error(output.split('\n').slice(-6).join('\n').slice(-800) || error.message, {
+      cause: error,
+    });
+  }
+}
+
+/** Brings node_modules and the compiled gateway and UI in line with the checked-out commit. */
+async function buildCheckout(root, { install, progress }) {
+  if (install) {
+    await progress('Installing dependencies…');
+    await step(root, 'yarn', ['install', '--immutable']);
+  }
+  await progress('Building the gateway…');
+  await step(root, process.execPath, [
+    'scripts/build-dist-atomic.mjs',
+    root,
+    '@farmslot/gateway',
+    '@farmslot/node',
+  ]);
+  await progress('Building Command Center…');
+  await step(root, process.execPath, ['scripts/build-ui-atomic.mjs', root]);
+}
+
+/**
+ * `deploy` belongs to a compiled gateway whose supervisor starts it again after it exits:
+ * `build` brings the checkout's output up to date, `restart` ends the running process.
+ * Without it the update stops after the fast-forward.
+ */
+export async function updateCheckout(root, recordPath, deploy = null) {
   const operation = JSON.parse(await readFile(recordPath, 'utf8'));
   const git = async (...args) =>
     (
@@ -24,6 +65,7 @@ export async function updateCheckout(root, recordPath) {
     await writeFile(`${recordPath}.tmp`, JSON.stringify(operation), { mode: 0o600 });
     await rename(`${recordPath}.tmp`, recordPath);
   };
+  let deployed = false;
   try {
     await save({
       phase: 'running',
@@ -84,7 +126,7 @@ export async function updateCheckout(root, recordPath) {
       )
         dependenciesChanged = true;
     }
-    if (dependenciesChanged)
+    if (dependenciesChanged && !deploy)
       throw new Error(
         `This update changes dependencies. Nothing was changed. Run in a terminal: cd ${shSingleQuote(root)} && git merge --ff-only --no-overwrite-ignore ${target.slice(0, 12)} && yarn install --immutable`,
       );
@@ -93,29 +135,63 @@ export async function updateCheckout(root, recordPath) {
       desktopRebuildRequired: files.some((file) =>
         /^apps\/command-center-desktop\/(src\/|settings\/|build\/|package\.json$)/.test(file),
       ),
-      gatewayRestartRequired: files.some(
-        (file) =>
-          /^(services\/gateway|packages)\//.test(file) &&
-          /\.(?:[cm]?js|ts|json)$/.test(file) &&
-          !/\.test\.[cm]?[jt]s$/.test(file),
-      ),
+      gatewayRestartRequired:
+        !deploy &&
+        files.some(
+          (file) =>
+            /^(services\/gateway|packages)\//.test(file) &&
+            /\.(?:[cm]?js|ts|json)$/.test(file) &&
+            !/\.test\.[cm]?[jt]s$/.test(file),
+        ),
     });
     await checkLocal();
+    const previous = await git('rev-parse', 'HEAD');
     await git('merge', '--ff-only', '--no-overwrite-ignore', target);
     if ((await git('rev-parse', 'HEAD')) !== target)
       throw new Error('The checkout did not reach the expected commit. Check it in a terminal.');
+    if (deploy) {
+      const progress = (message) => save({ message });
+      try {
+        await deploy.build(root, { install: dependenciesChanged, progress });
+      } catch (error) {
+        // The running gateway still has its old code. Go back to the commit it was built from, so
+        // the checkout matches it, the error stays visible and the update can be tried again.
+        await progress('The build failed. Restoring the previous commit…');
+        await git('reset', '--keep', previous);
+        const restored = await deploy.build(root, { install: dependenciesChanged, progress }).then(
+          () => 'The previous version is restored and still running.',
+          (failure) => `Rebuilding the previous version also failed: ${failure.message}`,
+        );
+        throw new Error(
+          `Could not build ${target.slice(0, 8)}. ${restored}\n${error instanceof Error ? error.message : error}`,
+          { cause: error },
+        );
+      }
+    }
     await save({
       phase: 'complete',
-      message: `Checkout updated to ${target.slice(0, 8)}.`,
+      message: deploy
+        ? `Updated to ${target.slice(0, 8)}. The gateway is restarting on it.`
+        : `Checkout updated to ${target.slice(0, 8)}.`,
       targetSha: target,
     });
+    // Last: a supervisor may end this worker together with the gateway.
+    if (deploy) deployed = true;
   } catch (error) {
     await save({ phase: 'error', message: error instanceof Error ? error.message : String(error) });
   } finally {
     await rm(`${recordPath}.lock`, { recursive: true, force: true });
   }
+  if (deployed) deploy.restart();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await updateCheckout(process.argv[2], process.argv[3]);
+  const [, , root, recordPath, gatewayPid] = process.argv;
+  await updateCheckout(
+    root,
+    recordPath,
+    gatewayPid
+      ? { build: buildCheckout, restart: () => process.kill(Number(gatewayPid), 'SIGTERM') }
+      : null,
+  );
 }
