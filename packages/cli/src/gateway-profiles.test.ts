@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { redactProfile } from './commands/gateway.js';
+import { loadCheckoutEnv } from './onboarding/env-file.js';
 import {
   assertGatewayUrl,
   assertProfileName,
@@ -428,6 +429,61 @@ test('resolveGatewayTarget honors FARMSLOT_URL ahead of GW_URL, reuses matching 
     name: 'GW_URL',
     url: 'wss://remote.example:7777',
   });
+  // Unrelated commands ignore GATEWAY_URL by default (keep active profile).
+  assert.equal(resolveEnvGatewayUrl({ GATEWAY_URL: 'wss://remote.example:7777' }), undefined);
+  assert.equal(
+    resolveGatewayTarget({}, { GATEWAY_URL: 'ws://localhost:7777' }, profiles).profileName,
+    'remote',
+  );
+  // Opt-in allowGatewayUrl honors GATEWAY_URL (including matching profile and loopback fallback).
+  assert.deepEqual(
+    resolveEnvGatewayUrl({ GATEWAY_URL: 'wss://remote.example:7777' }, { allowGatewayUrl: true }),
+    { name: 'GATEWAY_URL', url: 'wss://remote.example:7777' },
+  );
+  assert.deepEqual(
+    resolveGatewayTarget(
+      { allowGatewayUrl: true },
+      { GATEWAY_URL: 'ws://localhost:8844' },
+      profiles,
+    ),
+    { url: 'ws://localhost:8844', source: 'env' },
+  );
+  assert.deepEqual(
+    resolveGatewayTarget(
+      { allowGatewayUrl: true },
+      { GATEWAY_URL: 'wss://remote.example:7777' },
+      profiles,
+    ),
+    {
+      url: 'wss://remote.example:7777',
+      credential: { token: 'remote-secret' },
+      profileName: 'remote',
+      source: 'env',
+    },
+  );
+  assert.throws(
+    () =>
+      resolveGatewayTarget(
+        { allowGatewayUrl: true },
+        { GATEWAY_URL: 'wss://unknown.example:7777' },
+        profiles,
+      ),
+    /No stored gateway profile matches GATEWAY_URL/,
+  );
+  // Shell GATEWAY_URL beats a checkout-derived GW_URL synthesized from .env.ports GATEWAY_PORT.
+  const checkout = mkdtempSync(join(tmpdir(), 'fs-gw-checkout-'));
+  try {
+    writeFileSync(join(checkout, '.env.ports'), 'GATEWAY_PORT=7801\n');
+    const envWithCheckout: NodeJS.ProcessEnv = { GATEWAY_URL: 'wss://remote.example:7777' };
+    loadCheckoutEnv(checkout, envWithCheckout);
+    assert.equal(envWithCheckout.GW_URL, 'ws://localhost:7801');
+    assert.equal(
+      resolveGatewayTarget({ allowGatewayUrl: true }, envWithCheckout, profiles).profileName,
+      'remote',
+    );
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
   assert.equal(resolveEnvGatewayUrl({}), undefined);
 });
 

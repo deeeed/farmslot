@@ -21,6 +21,7 @@ import {
   type RunBundleImportRequest,
   type RunBundleImportResult,
   type RunBundleManifest,
+  type RunBundleRetentionPolicy,
   type RunBundleRunEntry,
   type RunDecision,
 } from '@farmslot/protocol';
@@ -36,13 +37,24 @@ import {
   mergeDecisionHistoryFile,
 } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
-import { applyImportMode } from './import-mode.js';
-import { assertManifestEntryPathMatchesKey, restoreTaskTree } from './import-task-tree.js';
+import {
+  applyImportMode,
+  remapImportedRunLineage,
+  remapNestedRunIdReferences,
+} from './import-mode.js';
+import {
+  assertManifestEntryPathMatchesKey,
+  plannedTaskRestoreRelativeDir,
+  restoreTaskTree,
+  rollbackCreatedTaskDirs,
+  withTaskTreeLocks,
+} from './import-task-tree.js';
 import { resolveRunsDir } from './paths.js';
 import {
   materializeRunBundle,
   openRunBundleStore,
   parseRunBundleMissingData,
+  runBundleRetentionSettings,
   type RunBundleStore,
 } from './retained.js';
 import {
@@ -164,47 +176,12 @@ function persistImportedRunRecord(
   persistRunRecord(path.dirname(record), run);
 }
 
-function remapImportedRunLineage(
-  run: Run,
-  idMap: Record<string, string>,
-  mode: RunBundleImportMode,
-): Run {
-  if (mode === 'mirror' || Object.keys(idMap).length === 0) return run;
-  const next = { ...run };
-  if (next.parentRunId && idMap[next.parentRunId]) {
-    next.parentRunId = idMap[next.parentRunId];
-  }
-  if (next.redirectedToRunId && idMap[next.redirectedToRunId]) {
-    next.redirectedToRunId = idMap[next.redirectedToRunId];
-  }
-  if (idMap[next.familyId]) {
-    next.familyId = idMap[next.familyId];
-  }
-  return next;
-}
-
-function remapNestedRunIdReferences(run: Run, idMap: Record<string, string>): Run {
-  if (Object.keys(idMap).length === 0) return run;
-  const next = structuredClone(run);
-  if (next.agentContexts) {
-    for (const ctx of next.agentContexts) {
-      if (idMap[ctx.runId]) ctx.runId = idMap[ctx.runId];
-    }
-  }
-  if (next.liveRecipeContext?.recipeRunId && idMap[next.liveRecipeContext.recipeRunId]) {
-    next.liveRecipeContext = {
-      ...next.liveRecipeContext,
-      recipeRunId: idMap[next.liveRecipeContext.recipeRunId],
-    };
-  }
-  return next;
-}
-
 interface ImportContext {
   request: RunBundleImportRequest;
   bundleDir: string;
   manifest: RunBundleManifest;
   runsDir: string;
+  retentionPolicy: RunBundleRetentionPolicy;
   openStore(): Promise<RunBundleStore>;
 }
 
@@ -214,6 +191,9 @@ interface StagedRun {
   historySource: string;
   /** The run file of an import being resumed. It can be in the archive by now. */
   record?: string;
+  /** Directory created by `restoreTaskTree`; deleted on rollback if commit never runs. */
+  createdTaskDir?: string;
+  committed?: boolean;
 }
 
 function stageRun(
@@ -241,9 +221,14 @@ function stageRun(
     throw new Error(`Bundle contains unlisted file: ${historyPath}`);
   if (bundled.decisionHistoryCount && !manifest.entries[historyPath])
     throw new Error(`Decision history missing for run ${bundled.id}`);
-  const staged = (next: Run): StagedRun => ({ entry, run: next, historySource });
+  const staged = (next: Run, createdTaskDir?: string): StagedRun => ({
+    entry,
+    run: next,
+    historySource,
+    ...(createdTaskDir ? { createdTaskDir } : {}),
+  });
   if (entry.taskKey) {
-    const taskFile = restoreTaskTree({
+    const restored = restoreTaskTree({
       bundleDir,
       farmslotRoot: request.farmslotRoot,
       manifest,
@@ -252,7 +237,10 @@ function stageRun(
       taskRelativePath: entry.origin ? undefined : entry.taskRelativePath,
       restoreKey: entry.origin ? run.id : entry.taskKey,
     });
-    return staged(taskFile ? { ...run, taskFile, activeTaskFile: taskFile } : run);
+    return staged(
+      restored ? { ...run, taskFile: restored.taskFile, activeTaskFile: restored.taskFile } : run,
+      restored?.createdDir,
+    );
   }
   return staged(
     request.mode === 'mirror' ? run : { ...run, taskFile: null, activeTaskFile: undefined },
@@ -279,15 +267,16 @@ function importedArtifacts(manifest: RunBundleManifest, taskKey: string, run: Ru
     });
 }
 
-async function saveStagedRun(context: ImportContext, staged: StagedRun) {
-  const { entry, run, historySource } = staged;
-  const { bundleDir, manifest, request, runsDir } = context;
+async function saveStagedRun(context: ImportContext, staged: StagedRun, run: Run = staged.run) {
+  const { entry, historySource } = staged;
+  const { bundleDir, manifest, request, runsDir, retentionPolicy } = context;
   const record = staged.record ?? importRecordPath(runsDir, run.id, request.mode);
   let next = run;
   const persist = () => {
     const stripped = stripRunnerSessionArchives(next);
     const restored = restoreTranscripts({ bundleDir, runsDir, manifest, entry, run: stripped });
     persistImportedRunRecord(restored, historySource, request.mode, record);
+    staged.committed = true;
   };
   if (!entry.taskKey || !next.taskFile) {
     // Imported missing data stays unavailable; it never points back into the source gateway.
@@ -306,6 +295,7 @@ async function saveStagedRun(context: ImportContext, staged: StagedRun) {
     run: next,
     taskDir,
     artifacts,
+    policy: retentionPolicy,
     stagingBytes: artifacts.reduce((bytes, artifact) => bytes + artifact.sizeBytes, 0) * 2,
     manifestDigest: next.output?.manifestDigest ?? sha256Text(JSON.stringify(artifacts)),
     captureKey: `import:${manifest.bundleId}:${next.id}`,
@@ -387,20 +377,33 @@ async function importRuns(context: ImportContext): Promise<RunBundleImportResult
       (resumed ? resumedRunIds : existingRunIds).push(existing.id);
     }
   }
-  const staged = pending.map((entry) => stageRun(context, entry, idMap));
-  for (const item of staged) {
-    const run = remapNestedRunIdReferences(
-      remapImportedRunLineage(item.run, idMap, request.mode),
-      idMap,
-    );
-    // A result package in a skill-only task is no eval result.
-    if (run.taskFile && !item.entry.origin) {
-      for (const name of ['reference.result-package.json', 'candidate.result-package.json']) {
-        const candidate = path.join(path.dirname(run.taskFile), 'artifacts', 'packages', name);
-        if (existsSync(candidate)) packagePaths.push(candidate);
-      }
+  const staged: StagedRun[] = [];
+  try {
+    for (const entry of pending) {
+      staged.push(stageRun(context, entry, idMap));
     }
-    await saveStagedRun(context, { ...item, run });
+    for (const item of staged) {
+      const run = remapNestedRunIdReferences(
+        remapImportedRunLineage(item.run, idMap, request.mode),
+        idMap,
+      );
+      // A result package in a skill-only task is no eval result.
+      if (run.taskFile && !item.entry.origin) {
+        for (const name of ['reference.result-package.json', 'candidate.result-package.json']) {
+          const candidate = path.join(path.dirname(run.taskFile), 'artifacts', 'packages', name);
+          if (existsSync(candidate)) packagePaths.push(candidate);
+        }
+      }
+      await saveStagedRun(context, item, run);
+    }
+  } catch (error) {
+    rollbackCreatedTaskDirs(
+      request.farmslotRoot,
+      staged
+        .filter((item) => !item.committed && item.createdTaskDir)
+        .map((item) => item.createdTaskDir!),
+    );
+    throw error;
   }
   return {
     manifest,
@@ -412,7 +415,10 @@ async function importRuns(context: ImportContext): Promise<RunBundleImportResult
 }
 
 export async function importBundle(
-  request: RunBundleImportRequest & { retentionStore?: RunBundleStore },
+  request: RunBundleImportRequest & {
+    retentionStore?: RunBundleStore;
+    retentionPolicy?: RunBundleRetentionPolicy;
+  },
 ): Promise<RunBundleImportResult> {
   const bundleDir = unpackFarmrunArchive(request.bundlePath);
   try {
@@ -425,6 +431,8 @@ export async function importBundle(
     const skillOnly = checkSkillOnlyEntries(manifest, request.mode);
     verifyEntries(bundleDir, manifest);
     const runsDir = resolveRunsDir(request.farmslotRoot);
+    const retentionPolicy =
+      request.retentionPolicy ?? runBundleRetentionSettings(farmslotHome()).policy;
     const openStore = async () =>
       request.retentionStore ??
       (await openRunBundleStore({
@@ -432,14 +440,32 @@ export async function importBundle(
         home: farmslotHome(),
         create: !process.env.FARMSLOT_RUNS_DIR && !process.env.FARMSLOT_SANDBOX_HOME,
       }));
-    const context: ImportContext = { request, bundleDir, manifest, runsDir, openStore };
-    if (!skillOnly) return await importRuns(context);
+    const context: ImportContext = {
+      request,
+      bundleDir,
+      manifest,
+      runsDir,
+      retentionPolicy,
+      openStore,
+    };
+    const ordinaryEntries = manifest.runs
+      .map((entry) => {
+        const relativeDir = plannedTaskRestoreRelativeDir(entry);
+        return relativeDir ? { entry, relativeDir } : undefined;
+      })
+      .filter((item): item is { entry: RunBundleRunEntry; relativeDir: string } => Boolean(item));
+    const runWithTaskLocks = async () =>
+      ordinaryEntries.length > 0
+        ? withTaskTreeLocks(await openStore(), manifest, ordinaryEntries, () => importRuns(context))
+        : importRuns(context);
+    if (!skillOnly) return await runWithTaskLocks();
     // Two imports of one pack take turns, so the second finds the run record of the first.
+    // Mixed bundles acquire the skill-only dedupe lock first, then the ordinary task-tree lock.
     return await withBundleLock(
       await openStore(),
       `skill-only-import-${manifest.bundleId}.lock`,
       { label: 'skill-only import' },
-      () => importRuns(context),
+      runWithTaskLocks,
     );
   } finally {
     const parent = path.dirname(bundleDir);

@@ -19,6 +19,7 @@ export const GATEWAY_HTTP_METHODS = [
   'http.file',
   'http.native-workspace-file',
   'http.run-artifact',
+  'http.run-bundle-import',
   'http.clip',
   'http.voice-transcribe',
   'http.github-identity',

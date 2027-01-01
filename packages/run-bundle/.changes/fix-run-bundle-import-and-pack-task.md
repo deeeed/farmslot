@@ -1,0 +1,3 @@
+- Pass the configured `run-bundle-retention.json` policy into `materializeRunBundle` during `importBundle` instead of checking only the 20 GiB default cap.
+- Roll back newly created restored task directories when `importBundle` fails before committing a run.
+- Support Antigravity (`transcript.jsonl` / `transcript_full.jsonl`, `stream.jsonl`) and Grok (`updates.jsonl`, `chat_history.jsonl`, `events.jsonl`) transcripts plus optional allowlisted `--review-dir` attachments in `packTask`.

@@ -5,6 +5,8 @@ import type { Run, RunDecisionPayload } from './runs.js';
 
 export const RUN_BUNDLE_VERSION = 1 as const;
 
+export const RUN_BUNDLE_IMPORT_HTTP_PATH = '/api/run-bundles/import';
+
 export type RunBundleProfile = 'reference' | 'family' | 'full';
 
 export type RunBundleRemapPolicy = 'preserve-ids' | 'remap-ids' | 'reference-only';
@@ -74,7 +76,13 @@ export interface RunBundleDebriefEvidence {
 }
 
 /** Runners whose native session JSONL a skill-only pack may carry. */
-export const RUN_BUNDLE_TRANSCRIPT_RUNNERS = ['claude', 'codex', 'pi'] as const;
+export const RUN_BUNDLE_TRANSCRIPT_RUNNERS = [
+  'claude',
+  'codex',
+  'pi',
+  'antigravity',
+  'grok',
+] as const;
 export type RunBundleTranscriptRunner = (typeof RUN_BUNDLE_TRANSCRIPT_RUNNERS)[number];
 
 /** One opt-in transcript, outside the task tree at `transcripts/<taskKey>/<sessionKey>.jsonl`. */

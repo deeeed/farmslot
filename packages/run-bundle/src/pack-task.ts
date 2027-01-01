@@ -33,6 +33,7 @@ import {
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol';
 
+import { readReviewDir, resolveExternalReviewDirRoot } from './pack-task/review-dir.js';
 import { readTaskGit, type TaskGit } from './pack-task/task-git.js';
 import {
   CONFIDENCES,
@@ -46,7 +47,12 @@ import {
   taskRecordText,
   type TaskSignal,
 } from './pack-task/task-record.js';
-import { readTaskTree, type TaskTreeFile } from './pack-task/task-tree.js';
+import {
+  pathReplacer,
+  readTaskTree,
+  renamedNames,
+  type TaskTreeFile,
+} from './pack-task/task-tree.js';
 import { readTranscript } from './pack-task/transcript.js';
 import { decodeText, isPrivateName, type PackTaskScrubber, refusePack } from './pack-task/types.js';
 import { packFarmrunDirectory, writeBundleManifest } from './archive.js';
@@ -74,6 +80,8 @@ export interface PackTaskRequest {
   outputPath?: string;
   /** One runner session file to include. Nothing looks for one. */
   transcriptPath?: string;
+  /** Optional external review directory (`feedback.md`, `result.json`, `REVIEW.md`). */
+  reviewDir?: string;
   project?: string;
   repo?: string;
   scrubber: PackTaskScrubber;
@@ -96,47 +104,6 @@ interface PackContext {
   renamed: readonly { from: string; to: string }[];
   entries: Record<string, RunBundleEntryMeta>;
   missingData: string[];
-}
-
-/** Replaces the task directory and the checkout root, in every spelling this machine uses. */
-function pathReplacer(taskDirs: readonly string[], repoRoots: readonly string[]) {
-  const names = new Map<string, string>();
-  const add = (paths: readonly string[], marker: string) => {
-    for (const file of paths) {
-      names.set(file, marker);
-      // macOS reaches /private/tmp and /private/var without the prefix too.
-      if (file.startsWith('/private/')) names.set(file.slice('/private'.length), marker);
-    }
-  };
-  add(repoRoots, '<repo>');
-  add(taskDirs, '<task>');
-  const longestFirst = [...names].sort(([a], [b]) => b.length - a.length);
-  const patterns = longestFirst.map(([file, marker]) => ({
-    marker,
-    // Not a prefix of a longer name: /dev/app is not inside /dev/app-2.
-    pattern: new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g'),
-  }));
-  return (text: string) =>
-    patterns.reduce((out, { pattern, marker }) => out.replace(pattern, marker), text);
-}
-
-/**
- * A scrubbed text and a scrubbed file name hold different markers, so a path in a text would no
- * longer name its file. Gives each renamed file or directory as the texts spell it, and its name.
- */
-function renamedNames(files: readonly TaskTreeFile[], scrubber: PackTaskScrubber) {
-  const names = new Map<string, string>();
-  for (const { original, relative } of files) {
-    const packed = relative.split('/');
-    for (const [index, name] of original.split('/').entries()) {
-      const to = packed[index]!;
-      const from = name === to ? to : scrubber.text(name, 'text').text;
-      if (from && from !== to) names.set(from, to);
-    }
-  }
-  return [...names]
-    .map(([from, to]) => ({ from, to }))
-    .sort((a, b) => b.from.length - a.from.length);
 }
 
 function writeEntry({ bundleDir, entries }: PackContext, key: string, content: string): void {
@@ -390,15 +357,22 @@ function fileSystemRefusal(error: unknown, request: PackTaskRequest): string | u
   const inTask = [path.resolve(request.taskDir), realpathOrSelf(request.taskDir)]
     .map((root) => path.relative(root, file))
     .find((relative) => relative && !relative.startsWith('..') && !path.isAbsolute(relative));
+  const inReviewDir =
+    request.reviewDir &&
+    [path.resolve(request.reviewDir), realpathOrSelf(request.reviewDir)]
+      .map((root) => path.relative(root, file))
+      .find((relative) => relative && !relative.startsWith('..') && !path.isAbsolute(relative));
   const role = inTask
     ? inTask
         .split(path.sep)
         .map((name) => request.scrubber.name(name))
         .map(({ text, refused }) => (refused ? '<name>' : text))
         .join('/')
-    : request.transcriptPath && path.resolve(request.transcriptPath) === path.resolve(file)
-      ? 'the transcript'
-      : 'the output or a temporary file';
+    : inReviewDir
+      ? 'the review directory'
+      : request.transcriptPath && path.resolve(request.transcriptPath) === path.resolve(file)
+        ? 'the transcript'
+        : 'the output or a temporary file';
   return `${String(error.syscall)} failed with ${String(error.code)} on ${role}.`;
 }
 
@@ -420,9 +394,12 @@ function packTaskDirectory(request: PackTaskRequest): PackTaskResult {
   if (!statSync(request.taskDir, { throwIfNoEntry: false })?.isDirectory())
     refusePack('the task directory does not exist.');
   const taskDir = realpathSync(request.taskDir);
+  if (request.reviewDir) resolveExternalReviewDirRoot(request.reviewDir, taskDir);
   const output = outputFile(request, taskDir);
   const missingData: string[] = [];
   const files = readTaskTree(taskDir, request.scrubber, missingData);
+  const review = request.reviewDir ? readReviewDir(request.reviewDir, taskDir, files) : undefined;
+  const allFiles = review ? [...files, ...review.files] : files;
   const inputs = readTaskInputs(files, missingData);
   const { handoff, signal } = inputs;
   const project = projectName(request, handoff);
@@ -439,14 +416,15 @@ function packTaskDirectory(request: PackTaskRequest): PackTaskResult {
     replacePaths: pathReplacer(
       [taskDir, path.resolve(request.taskDir)],
       git.root ? [git.root] : [],
+      review ? [review.root, path.resolve(request.reviewDir!)] : [],
     ),
-    renamed: renamedNames(files, request.scrubber),
+    renamed: renamedNames(allFiles, request.scrubber),
     entries: {},
     missingData,
   };
   try {
-    const unscannedMedia = stageTaskFiles(context, files);
-    const run = buildRun(context, inputs, files, project, git);
+    const unscannedMedia = stageTaskFiles(context, allFiles);
+    const run = buildRun(context, inputs, allFiles, project, git);
     const transcripts = request.transcriptPath
       ? [stageTranscript(context, request.transcriptPath)]
       : undefined;

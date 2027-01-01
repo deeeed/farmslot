@@ -26,20 +26,28 @@ mock.module('../core/heavy-write-room.js', {
   },
 });
 const wrote: string[] = [];
+const importRequests: unknown[] = [];
+let configuredPolicy = {
+  maxBundleBytes: 2 * 1024 ** 3,
+  maxStoreBytes: 20 * 1024 ** 3,
+  metadataReserveBytes: 512 * 1024 ** 2,
+  mediaRetentionDays: 30,
+};
 const realBundles = await import('@farmslot/run-bundle');
 mock.module('@farmslot/run-bundle', {
   namedExports: {
     ...realBundles,
     runBundleRetentionSettings: () => ({
-      policy: { ...realBundles.DEFAULT_RUN_BUNDLE_RETENTION },
+      policy: { ...configuredPolicy },
       storeRoot: configuredRoot,
     }),
     exportRunsToBundle: async () => {
       wrote.push('export');
       return {};
     },
-    importBundle: async () => {
+    importBundle: async (request: unknown) => {
       wrote.push('import');
+      importRequests.push(request);
       return { importedRunIds: [] };
     },
   },
@@ -60,8 +68,10 @@ const importDestinations = () => [
 beforeEach(() => {
   checked.length = 0;
   wrote.length = 0;
+  importRequests.length = 0;
   refused = null;
   configuredRoot = undefined;
+  configuredPolicy = { ...realBundles.DEFAULT_RUN_BUNDLE_RETENTION };
   rootChecks.length = 0;
 });
 
@@ -94,4 +104,17 @@ test('bundle imports guard the configured store instead of the default home path
   refused = configuredRoot;
   await assert.rejects(runBundleImport({ bundlePath: '/bundles/b' }), /volume is missing/);
   assert.deepEqual(wrote, []);
+});
+
+test('bundle imports pass configured retention policy into importBundle', async () => {
+  configuredPolicy = {
+    ...realBundles.DEFAULT_RUN_BUNDLE_RETENTION,
+    maxStoreBytes: 60 * 1024 ** 3,
+  };
+  await runBundleImport({ bundlePath: '/bundles/b' });
+  assert.equal(importRequests.length, 1);
+  assert.deepEqual(
+    (importRequests[0] as { retentionPolicy?: unknown }).retentionPolicy,
+    configuredPolicy,
+  );
 });

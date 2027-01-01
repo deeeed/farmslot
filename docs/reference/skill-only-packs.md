@@ -8,7 +8,7 @@ imports. Packing is offline and always scrubs.
 
 ```bash
 farmslot runs pack-task temp/tasks/dev/my-task -o task.farmrun
-farmslot runs import task.farmrun --gateway local
+farmslot runs import task.farmrun
 ```
 
 ## Inputs
@@ -68,11 +68,27 @@ An import that stopped before its images and video were stored is finished by th
 
 Task files go to `.sandbox/imported/tasks/<run id>/`. They stay until an operator deletes them.
 
+## External review outputs
+
+`--review-dir <path>` attaches allowlisted blind review outputs (`feedback.md`, `result.json`,
+`REVIEW.md`) from an external review directory under `artifacts/review/` in the packed task tree.
+Unlisted files in `--review-dir` are ignored. Symbolic links, non-regular files, binary content,
+malformed `result.json`, and empty review directories (none of the three allowlisted files present)
+stop the pack. Attached files pass the same path-replacement (`<review>`) and secret scrubbing rules
+as every other text file.
+
 ## Transcripts
 
-`--transcript <path>` adds one Claude, Codex or Pi session file of at most 32 MiB. The command never
-looks for one. It is stored at `transcripts/<task key>/<session id>.jsonl`, and import puts it in
-the gateway's session archive, where `farmslot runs traces export` finds it.
+`--transcript <path>` adds one Claude, Codex, Pi, Antigravity (`transcript.jsonl` /
+`transcript_full.jsonl` or `stream.jsonl`) or Grok (`chat_history.jsonl`, `updates.jsonl`, or
+`events.jsonl`) session file of at most 32 MiB. The command never looks for one. It is stored at
+`transcripts/<task key>/<session id>.jsonl`, and import puts it in the gateway's session archive,
+where `farmslot runs traces export` finds it.
+
+For Grok, all three session JSONL files pack and restore into the gateway session archive, but
+`farmslot runs traces export` converts Grok transcripts through the chat-history reader. Pass
+`chat_history.jsonl` when you want message turns exported in traces (`updates.jsonl` and
+`events.jsonl` archive as raw logs and export only a session header).
 
 ## Before sharing a pack
 

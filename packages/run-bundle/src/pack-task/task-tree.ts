@@ -87,3 +87,52 @@ export function readTaskTree(
   walk(taskDir, '', '');
   return files;
 }
+
+/** Replaces the task, repo, and review directories in every spelling this machine uses. */
+export function pathReplacer(
+  taskDirs: readonly string[],
+  repoRoots: readonly string[],
+  reviewDirs: readonly string[] = [],
+): (text: string) => string {
+  const names = new Map<string, string>();
+  const add = (paths: readonly string[], marker: string) => {
+    for (const file of paths) {
+      names.set(file, marker);
+      // macOS reaches /private/tmp and /private/var without the prefix too.
+      if (file.startsWith('/private/')) names.set(file.slice('/private'.length), marker);
+    }
+  };
+  add(repoRoots, '<repo>');
+  add(taskDirs, '<task>');
+  add(reviewDirs, '<review>');
+  const longestFirst = [...names].sort(([a], [b]) => b.length - a.length);
+  const patterns = longestFirst.map(([file, marker]) => ({
+    marker,
+    // Not a prefix of a longer name: /dev/app is not inside /dev/app-2.
+    pattern: new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g'),
+  }));
+  return (text: string) =>
+    patterns.reduce((out, { pattern, marker }) => out.replace(pattern, marker), text);
+}
+
+/**
+ * A scrubbed text and a scrubbed file name hold different markers, so a path in a text would no
+ * longer name its file. Gives each renamed file or directory as the texts spell it, and its name.
+ */
+export function renamedNames(
+  files: readonly TaskTreeFile[],
+  scrubber: PackTaskScrubber,
+): { from: string; to: string }[] {
+  const names = new Map<string, string>();
+  for (const { original, relative } of files) {
+    const packed = relative.split('/');
+    for (const [index, name] of original.split('/').entries()) {
+      const to = packed[index]!;
+      const from = name === to ? to : scrubber.text(name, 'text').text;
+      if (from && from !== to) names.set(from, to);
+    }
+  }
+  return [...names]
+    .map(([from, to]) => ({ from, to }))
+    .sort((a, b) => b.from.length - a.from.length);
+}
