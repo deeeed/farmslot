@@ -23,6 +23,26 @@ export type { NativeConversationScreenProps } from './native-conversation-screen
 
 const EMPTY_RECIPE_FRAMES: readonly RecentRecipeFrame[] = [];
 
+function useSelectArtifact(
+  closeArtifacts: () => void,
+  scrollToArtifactEntry: (item: ConversationArtifactItem) => boolean,
+  onOpenMediaItem: NativeConversationScreenProps['onOpenMediaItem'],
+  onNavigateCard: NativeConversationScreenProps['onNavigateCard'],
+) {
+  return useCallback(
+    (item: ConversationArtifactItem) => {
+      closeArtifacts();
+      if (scrollToArtifactEntry(item)) return;
+      if (item.card.kind === 'media' && item.card.items[0] && onOpenMediaItem) {
+        onOpenMediaItem(item.card.items[0]);
+      } else if (item.card.kind === 'navigate' && item.card.links[0] && onNavigateCard) {
+        onNavigateCard(item.card.links[0].target);
+      }
+    },
+    [closeArtifacts, onNavigateCard, onOpenMediaItem, scrollToArtifactEntry],
+  );
+}
+
 export function NativeConversationScreen(props: NativeConversationScreenProps) {
   const { viewModel: vm, actions, selected, onSelect, onNavigateCard, onOpenMediaItem } = props;
   const embedded = props.embedded ?? false;
@@ -82,19 +102,11 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
     hideQuickAsks: props.hideQuickAsks ?? false,
   });
 
-  const { closeArtifacts } = meta;
-  const { scrollToArtifactEntry } = transcript;
-  const handleSelectArtifact = useCallback(
-    (item: ConversationArtifactItem) => {
-      closeArtifacts();
-      if (scrollToArtifactEntry(item)) return;
-      if (item.card.kind === 'media' && item.card.items[0] && onOpenMediaItem) {
-        onOpenMediaItem(item.card.items[0]);
-      } else if (item.card.kind === 'navigate' && item.card.links[0] && onNavigateCard) {
-        onNavigateCard(item.card.links[0].target);
-      }
-    },
-    [closeArtifacts, onNavigateCard, onOpenMediaItem, scrollToArtifactEntry],
+  const handleSelectArtifact = useSelectArtifact(
+    meta.closeArtifacts,
+    transcript.scrollToArtifactEntry,
+    onOpenMediaItem,
+    onNavigateCard,
   );
   const handleLoadEarlier = useCallback(() => void actions.loadEarlier(), [actions]);
   const handleLoadOmitted = useCallback(() => void actions.loadOmitted(), [actions]);
@@ -121,6 +133,7 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
         <LivePlanCardsProvider
           cards={meta.artifacts}
           pendingRequests={vm.requests}
+          pendingRequestsOmitted={vm.historyObservation.data?.metadataOmitted?.pendingRequests}
           onSelect={handleSelectArtifact}
         >
           <NativeConversationBody

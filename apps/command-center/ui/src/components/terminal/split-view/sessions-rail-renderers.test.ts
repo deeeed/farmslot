@@ -34,7 +34,7 @@ Object.assign(globalThis, {
 let mockSlots: SlotStatus[] = [];
 const mockNativeSnapshots = new Map<
   string,
-  { pendingRequests?: unknown[]; lastEventAt?: string; events?: unknown[] }
+  { status?: string; pendingRequests?: unknown[]; lastEventAt?: string; events?: unknown[] }
 >();
 
 mock.module('../../../gateway-client.js', {
@@ -70,7 +70,7 @@ mock.module('../../../resource-cache.js', {
       conversations: {
         peek: ({ sessionId, executionNodeId }: { sessionId: string; executionNodeId: string }) => {
           const data = mockNativeSnapshots.get(`${executionNodeId}:${sessionId}`);
-          return data ? { status: 'ready', data } : undefined;
+          return data ? { status: data.status ?? 'ready', data } : undefined;
         },
       },
     }),
@@ -1476,4 +1476,26 @@ test('a live chat row shows its Observable Work strip, a plain or closed one add
   assert.deepEqual(strips(makeNative('n-1', { observableWork })), [observableWork]);
   assert.deepEqual(strips(makeNative('n-1')), []);
   assert.deepEqual(strips(makeNative('n-1', { observableWork, state: 'closed' })), []);
+});
+
+test('a stale detached conversation snapshot with an old approval never overrides fresh queued inventory', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  mockNativeSnapshots.set('node-a:n-stale-approval', {
+    status: 'stale',
+    pendingRequests: [{ request: { id: 'req-old' } }],
+  });
+  const host = makeHost({
+    _nativeSessions: [
+      makeNative('n-stale-approval', {
+        name: 'resolved-elsewhere',
+        state: 'waiting',
+        queuedCount: 1,
+      }),
+    ],
+  });
+  const html = renderText(renderSessionsRail(host));
+  assert.doesNotMatch(html, /Needs input 1|Needs approval/);
+  assert.match(html, /Running 1\b/);
 });

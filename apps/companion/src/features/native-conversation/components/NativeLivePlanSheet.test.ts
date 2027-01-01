@@ -154,4 +154,18 @@ test('root session pendingRequests drive Needs your call while transient waiting
   );
   assert.match(transientWaiting, /Needs your call \(0\)/);
   assert.match(transientWaiting, /In flight \(1\)/);
+
+  // Oversized approval omitted from stream metadata (pendingRequests: [] + pendingRequestsOmitted: 1) -> Needs your call.
+  const omittedApproval = renderToStaticMarkup(
+    React.createElement(
+      LivePlanCardsContext.Provider,
+      { value: { cards: [], pendingRequests: [], pendingRequestsOmitted: 1 } },
+      React.createElement(NativeLivePlanSheet, {
+        session: rootWaiting,
+        onClose: () => undefined,
+      }),
+    ),
+  );
+  assert.match(omittedApproval, /Needs your call \(1\)/);
+  assert.match(omittedApproval, /Waiting on your answer/);
 });

@@ -156,9 +156,13 @@ function earliestPendingRequestAt(
 /** Live sections for the open session: its graph, ADR-079 child sessions and their runs. */
 function useLivePlanSections(
   session: NativeSessionInfo,
-  chatCards: readonly LivePlanChatCard[],
-  pendingRequests: readonly NativeSessionEvent[] | undefined,
+  context: {
+    cards: readonly LivePlanChatCard[];
+    pendingRequests?: readonly NativeSessionEvent[];
+    pendingRequestsOmitted?: number;
+  },
 ) {
+  const { cards: chatCards, pendingRequests, pendingRequestsOmitted } = context;
   const access = useWorkspaceRenderAccess();
   const farm = access === 'farm';
   const graphs = useResourceQuery(farm ? workGraphsPlanningQuery : undefined).data?.graphs;
@@ -189,7 +193,12 @@ function useLivePlanSections(
     );
     const pendingRequestSince =
       pendingRequests !== undefined
-        ? earliestPendingRequestAt(pendingRequests)
+        ? (earliestPendingRequestAt(pendingRequests) ??
+          ((pendingRequestsOmitted ?? 0) > 0
+            ? (session.pendingRequestSince ??
+              listed?.pendingRequestSince ??
+              new Date().toISOString())
+            : undefined))
         : (session.pendingRequestSince ?? listed?.pendingRequestSince);
     const rootSession: LivePlanSession = {
       ...listed,
@@ -211,7 +220,17 @@ function useLivePlanSections(
       graphCards,
       startOfDayMs: livePlanStartOfDay(Date.now()),
     });
-  }, [graph, inventory, pendingRequests, runs, session, monitors, backlog, graphCards]);
+  }, [
+    graph,
+    inventory,
+    pendingRequests,
+    pendingRequestsOmitted,
+    runs,
+    session,
+    monitors,
+    backlog,
+    graphCards,
+  ]);
   const withCards = useMemo(
     () => withLivePlanChatCards(sections, chatCards),
     [sections, chatCards],
@@ -227,8 +246,9 @@ export function NativeLivePlanSheet({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const { cards, pendingRequests, onSelect } = useContext(LivePlanCardsContext);
-  const { farm, graph, sections } = useLivePlanSections(session, cards, pendingRequests);
+  const planContext = useContext(LivePlanCardsContext);
+  const { onSelect } = planContext;
+  const { farm, graph, sections } = useLivePlanSections(session, planContext);
   const [showShipped, setShowShipped] = useState(false);
   const [error, setError] = useState('');
   const open = (target: LivePlanTarget) => {

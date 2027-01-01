@@ -12,6 +12,8 @@ export const LivePlanCardsContext = createContext<{
   cards: readonly ConversationArtifactItem[];
   /** Live pending requests from the open conversation snapshot; absent when only cards are provided. */
   pendingRequests?: readonly NativeSessionEvent[];
+  /** Count of pending requests omitted from stream metadata due to byte limits. */
+  pendingRequestsOmitted?: number;
   /** Scrolls the chat to a card, where it is answered. */
   onSelect?: (item: ConversationArtifactItem) => void;
 }>({ cards: [] });
@@ -19,17 +21,19 @@ export const LivePlanCardsContext = createContext<{
 export function LivePlanCardsProvider({
   cards,
   pendingRequests,
+  pendingRequestsOmitted,
   onSelect,
   children,
 }: {
   cards: readonly ConversationArtifactItem[];
   pendingRequests?: readonly NativeSessionEvent[];
+  pendingRequestsOmitted?: number;
   onSelect: (item: ConversationArtifactItem) => void;
   children: ReactNode;
 }) {
   const value = useMemo(
-    () => ({ cards, pendingRequests, onSelect }),
-    [cards, pendingRequests, onSelect],
+    () => ({ cards, pendingRequests, pendingRequestsOmitted, onSelect }),
+    [cards, pendingRequests, pendingRequestsOmitted, onSelect],
   );
   return <LivePlanCardsContext.Provider value={value}>{children}</LivePlanCardsContext.Provider>;
 }
