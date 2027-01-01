@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
 import {
@@ -15,7 +16,7 @@ test('defaults to 3072 MB when NODE_OPTIONS is unset or empty', () => {
   );
 });
 
-test('upgrades lower inherited --max-old-space-size forms while preserving other flags', () => {
+test('upgrades lower inherited --max-old-space-size forms while preserving unrelated flags and Node quoting', () => {
   assert.equal(
     buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=2048 --trace-warnings' }),
     '--trace-warnings --max-old-space-size=3072',
@@ -28,6 +29,12 @@ test('upgrades lower inherited --max-old-space-size forms while preserving other
     buildNodeOptions({ NODE_OPTIONS: '--max_old_space_size=1024' }),
     '--max-old-space-size=3072',
   );
+  assert.equal(
+    buildNodeOptions({
+      NODE_OPTIONS: '--max-old-space-size="4096" --require=/tmp/O\'Brien.cjs',
+    }),
+    "--require=/tmp/O'Brien.cjs --max-old-space-size=4096",
+  );
 });
 
 test('preserves a higher inherited --max-old-space-size and resolves repeated flags by last value', () => {
@@ -38,6 +45,46 @@ test('preserves a higher inherited --max-old-space-size and resolves repeated fl
   assert.equal(
     buildNodeOptions({ NODE_OPTIONS: '--max-old-space-size=4096 --max-old-space-size=2048' }),
     '--max-old-space-size=3072',
+  );
+});
+
+test('normalizes --max-heap-size with --max-semi-space-size so V8 never gets three nonzero heap limits', () => {
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-heap-size=4096 --max-semi-space-size=16' }),
+    '--max-semi-space-size=16 --max-old-space-size=4096',
+  );
+  assert.equal(
+    buildNodeOptions({ NODE_OPTIONS: '--max-heap-size=2048 --max-semi-space-size=16' }),
+    '--max-semi-space-size=16 --max-old-space-size=3072',
+  );
+});
+
+test('normalizes --max-old-space-size-percentage so percentage precedence cannot cap or override builds', () => {
+  const fourGiB = 4 * 1024 * 1024 * 1024;
+  const sixtyFourGiB = 64 * 1024 * 1024 * 1024;
+  assert.equal(
+    buildNodeOptions(
+      { NODE_OPTIONS: '--max-old-space-size-percentage=50' },
+      { totalMemoryBytes: fourGiB },
+    ),
+    '--max-old-space-size=3072',
+  );
+  assert.equal(
+    buildNodeOptions(
+      { NODE_OPTIONS: '--max-old-space-size-percentage=50' },
+      { totalMemoryBytes: sixtyFourGiB },
+    ),
+    '--max-old-space-size=32768',
+  );
+  assert.equal(
+    buildNodeOptions(
+      {
+        NODE_OPTIONS: '--max-old-space-size-percentage=50',
+        [BUILD_MAX_OLD_SPACE_ENV]: '3584',
+      },
+      { totalMemoryBytes: fourGiB },
+    ),
+    '--max-old-space-size=3584',
   );
 });
 
@@ -63,4 +110,32 @@ test('honors FARMSLOT_BUILD_MAX_OLD_SPACE_MB explicit override and rejects inval
       invalid,
     );
   }
+});
+
+test('child Node process enforces normalized heap limits without V8 conflicts', () => {
+  const probe = (nodeOptions) =>
+    Number(
+      execFileSync(
+        process.execPath,
+        [
+          '-e',
+          'console.log(Math.round(require("node:v8").getHeapStatistics().heap_size_limit / 1048576))',
+        ],
+        {
+          env: { ...process.env, NODE_OPTIONS: nodeOptions },
+          encoding: 'utf8',
+        },
+      ).trim(),
+    );
+
+  const overrideOptions = buildNodeOptions({
+    NODE_OPTIONS:
+      '--max-old-space-size-percentage=50 --max-heap-size=4096 --max-semi-space-size=16',
+    [BUILD_MAX_OLD_SPACE_ENV]: '3584',
+  });
+  const limitMb = probe(overrideOptions);
+  assert.ok(
+    limitMb >= 3584 && limitMb <= 3900,
+    `expected effective heap_size_limit near 3584 MB, got ${limitMb} MB (${overrideOptions})`,
+  );
 });

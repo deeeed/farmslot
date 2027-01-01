@@ -223,8 +223,8 @@ export default defineConfig({
     outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,
     manifest: true,
-    // Skipping per-chunk gzip reporting and bounding Rollup file concurrency cuts peak build RSS
-    // (~4.4 GB -> ~2.9 GB) and V8 heap (~2.6 GB -> ~1.9 GB) for small gateway hosts.
+    // Skip per-chunk gzip reporting and serialize Rollup file ops to reduce peak build memory
+    // so memory-constrained gateway hosts with swap and cgroup headroom can build in-place.
     reportCompressedSize: false,
     rollupOptions: {
       maxParallelFileOps: 1,
