@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -22,7 +22,12 @@ async function recordPath(root = farmslotRoot()): Promise<string> {
   return resolve(root, stdout.trim());
 }
 
-async function writeOperation(path: string, operation: CheckoutUpdateOperation): Promise<void> {
+/** `restore` is the worker's own note: how to undo an update whose build never finished. */
+interface StoredOperation extends CheckoutUpdateOperation {
+  restore?: { branch: string; previous: string; target: string };
+}
+
+async function writeOperation(path: string, operation: StoredOperation): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(operation), { mode: 0o600 });
   await rename(`${path}.tmp`, path);
 }
@@ -148,6 +153,27 @@ export async function watchCheckoutUpdateChanges(
   };
 }
 
+async function restoreUnbuilt(
+  root: string,
+  { branch, previous, target }: NonNullable<StoredOperation['restore']>,
+): Promise<string> {
+  const stopped = 'The update worker stopped before the build finished.';
+  const git = async (...args: string[]) =>
+    (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
+  const current = await git('rev-parse', '--abbrev-ref', 'HEAD');
+  // Anyone who switched or moved the branch since owns the checkout now.
+  if (current !== branch || (await git('rev-parse', 'HEAD')) !== target)
+    return `${stopped} The checkout has changed since, so it was left as it is.`;
+  try {
+    await git('reset', '--keep', previous);
+  } catch (error) {
+    // Local edits conflict. The stopped update must still be reported and release its lock.
+    return `${stopped} Could not restore ${previous.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  // Some packages may already be newer builds; updating again builds everything to one commit.
+  return `${stopped} Refresh the checkout status and update again to finish it.`;
+}
+
 export async function readCheckoutUpdate(
   root = farmslotRoot(),
 ): Promise<CheckoutUpdateOperation | undefined> {
@@ -158,9 +184,9 @@ export async function readCheckoutUpdate(
     // Packaged deployments outside Git cannot have a checkout update operation.
     return undefined;
   }
-  let operation: CheckoutUpdateOperation;
+  let operation: StoredOperation;
   try {
-    operation = JSON.parse(await readFile(path, 'utf8')) as CheckoutUpdateOperation;
+    operation = JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -178,11 +204,15 @@ export async function readCheckoutUpdate(
       }
     }
     if (!alive) {
+      const { restore, ...stopped } = operation;
       operation = {
-        ...operation,
+        ...stopped,
         phase: 'error',
         message: 'The update worker stopped. Refresh the checkout status before retrying.',
       };
+      // The checkout may already be on a commit that was never built. Left there it would look up
+      // to date, with nothing to retry.
+      if (restore) operation.message = await restoreUnbuilt(root, restore);
       await writeOperation(path, operation);
       await rm(`${path}.lock`, { recursive: true, force: true });
     }
@@ -199,6 +229,39 @@ export async function readCheckoutUpdate(
     if (head && !head.startsWith(describes)) return undefined;
   }
   return operation;
+}
+
+/**
+ * The systemd unit that starts this compiled gateway again after the update worker ends it, as
+ * worker arguments, or none. The gateway answers SIGTERM with exit code 143, which `on-failure`
+ * restarts unless the unit redefines that code.
+ */
+async function restartingUnit(): Promise<string[]> {
+  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return [];
+  if (!import.meta.url.includes('/services/gateway/dist/')) return [];
+  const cgroup = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('\n').at(-1) ?? '';
+  const unit = basename(cgroup);
+  if (!unit.endsWith('.service')) return [];
+  const scope = cgroup.includes('/user.slice/') ? ['--user'] : [];
+  const names = ['Restart', 'MainPID', 'SuccessExitStatus', 'RestartPreventExitStatus'];
+  const { stdout } = await exec(
+    'systemctl',
+    [...scope, 'show', `--property=${names.join(',')}`, unit],
+    { timeout: 8000 },
+  );
+  const property = new Map(
+    stdout
+      .trim()
+      .split('\n')
+      .map((line) => line.split(/=(.*)/s, 2) as [string, string]),
+  );
+  const lists143 = (name: string) => property.get(name)?.split(/\s+/).includes('143');
+  const restarts =
+    property.get('MainPID') === String(process.pid) &&
+    !lists143('RestartPreventExitStatus') &&
+    (property.get('Restart') === 'always' ||
+      (property.get('Restart') === 'on-failure' && !lists143('SuccessExitStatus')));
+  return restarts ? [unit, ...scope] : [];
 }
 
 export async function gatewayUpdate(params: GatewayUpdateParams): Promise<CheckoutUpdateOperation> {
@@ -230,12 +293,14 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
   };
   try {
     await writeOperation(path, operation);
+    const unit = await restartingUnit();
     const child = spawn(
       process.execPath,
       [
         fileURLToPath(new URL('../../../../scripts/update-checkout.mjs', import.meta.url)),
         farmslotRoot(),
         path,
+        ...unit,
       ],
       {
         detached: true,

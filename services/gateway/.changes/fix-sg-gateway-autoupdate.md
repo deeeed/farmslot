@@ -1,0 +1,1 @@
+- Update a compiled gateway under systemd from the Command Center banner in one click: it pulls, installs changed dependencies, builds the gateway and UI, and restarts on the new commit. A failed build restores the previous commit and leaves the gateway running

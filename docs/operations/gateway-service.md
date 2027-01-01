@@ -101,6 +101,23 @@ deploy-node would rewrite (a `wss://` URL, another label) is reported as unsuppo
 a workspace unloads the gateway services installed from it, and removes nothing when one cannot
 be unloaded. One `install` per label runs at a time (`<plist>.install-claim`).
 
+## One-click update on Linux
+
+**Update checkout** in the Command Center banner calls `gateway.update`. It fast-forwards a clean
+default branch. For a compiled gateway that systemd restarts, it then installs
+changed dependencies, builds the gateway, node and UI, and ends the gateway process so systemd
+starts the new build. A checkout installed without Companion gets only the packages those builds
+need. A failed build restores the previous commit, and the old gateway keeps
+running. Any other gateway stops after the fast-forward and refuses a dependency change.
+
+The unit needs:
+
+- `Restart=always` or `Restart=on-failure`.
+- `yarn` on `PATH` and a writable `HOME`.
+- `MemoryMax` high enough for the build, which runs in the gateway's own cgroup.
+
+The checkout needs to be on the default branch, not a detached commit.
+
 ## Bind address
 
 On `0.0.0.0` without TLS, credentials and terminal traffic cross the network in clear text. The
