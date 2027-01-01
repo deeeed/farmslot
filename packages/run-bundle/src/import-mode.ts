@@ -71,3 +71,39 @@ export function applyImportMode(
     status: mode !== 'reference-only' || (origin && run.status === 'failed') ? run.status : 'done',
   };
 }
+
+export function remapImportedRunLineage(
+  run: Run,
+  idMap: Record<string, string>,
+  mode: RunBundleImportMode,
+): Run {
+  if (mode === 'mirror' || Object.keys(idMap).length === 0) return run;
+  const next = { ...run };
+  if (next.parentRunId && idMap[next.parentRunId]) {
+    next.parentRunId = idMap[next.parentRunId];
+  }
+  if (next.redirectedToRunId && idMap[next.redirectedToRunId]) {
+    next.redirectedToRunId = idMap[next.redirectedToRunId];
+  }
+  if (idMap[next.familyId]) {
+    next.familyId = idMap[next.familyId];
+  }
+  return next;
+}
+
+export function remapNestedRunIdReferences(run: Run, idMap: Record<string, string>): Run {
+  if (Object.keys(idMap).length === 0) return run;
+  const next = structuredClone(run);
+  if (next.agentContexts) {
+    for (const ctx of next.agentContexts) {
+      if (idMap[ctx.runId]) ctx.runId = idMap[ctx.runId];
+    }
+  }
+  if (next.liveRecipeContext?.recipeRunId && idMap[next.liveRecipeContext.recipeRunId]) {
+    next.liveRecipeContext = {
+      ...next.liveRecipeContext,
+      recipeRunId: idMap[next.liveRecipeContext.recipeRunId],
+    };
+  }
+  return next;
+}

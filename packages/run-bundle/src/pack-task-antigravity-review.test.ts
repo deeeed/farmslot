@@ -136,8 +136,10 @@ test('packTask accepts Antigravity transcript.jsonl (path UUID and content-deriv
   );
   assert.match(archivedText, /Fix the bug for user/);
 
-  // Standalone transcript.jsonl with no UUID in path derives a deterministic session key.
-  const flatPath = path.join(root, '40081-neon-transcript.jsonl');
+  // Standalone transcript.jsonl inside an unrelated UUID folder must NOT adopt that folder UUID.
+  const unrelatedUuidDir = path.join(root, '11111111-2222-4333-8444-555555555555');
+  mkdirSync(unrelatedUuidDir, { recursive: true });
+  const flatPath = path.join(unrelatedUuidDir, 'transcript.jsonl');
   writeFileSync(flatPath, `${transcriptLines}\n`, 'utf8');
   const packedFlat = packTask({
     taskDir,
@@ -148,6 +150,37 @@ test('packTask accepts Antigravity transcript.jsonl (path UUID and content-deriv
   const flatSessionKey = packedFlat.manifest.runs[0]?.transcripts?.[0]?.sessionKey ?? '';
   assert.match(flatSessionKey, /^agy-[a-f0-9]{16}$/);
   assert.equal(packedFlat.manifest.runs[0]?.transcripts?.[0]?.runner, 'antigravity');
+
+  // Conflicting explicit conversation_ids across Antigravity steps are refused.
+  const mixedPath = path.join(root, 'agy-mixed.jsonl');
+  writeFileSync(
+    mixedPath,
+    [
+      JSON.stringify({
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        conversation_id: 'conv-a',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        conversation_id: 'conv-b',
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'agy-mixed.farmrun'),
+        transcriptPath: mixedPath,
+        scrubber: SCRUBBER,
+      }),
+    /mixes multiple session ids/,
+  );
 });
 
 test('packTask accepts Antigravity stream.jsonl and extracts conversation_id', (t) => {
@@ -195,6 +228,27 @@ test('packTask accepts Antigravity stream.jsonl and extracts conversation_id', (
     'utf8',
   );
   assert.match(saved, /Hello from user/);
+
+  // Conflicting init conversation_ids in stream.jsonl are refused.
+  const conflictingStream = path.join(root, 'conflict-stream.jsonl');
+  writeFileSync(
+    conflictingStream,
+    [
+      JSON.stringify({ event: 'init', conversation_id: 'conv-1', init: {} }),
+      JSON.stringify({ event: 'init', conversation_id: 'conv-2', init: {} }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'conflict-stream.farmrun'),
+        transcriptPath: conflictingStream,
+        scrubber: SCRUBBER,
+      }),
+    /mixes multiple session ids/,
+  );
 });
 
 test('packTask --review-dir attaches only allowlisted review files, scrubs them, and enforces guards', (t) => {
@@ -299,6 +353,37 @@ test('packTask --review-dir attaches only allowlisted review files, scrubs them,
     /secret-token/,
   );
   assert.equal(existsSync(path.join(root, 'secret-review.farmrun')), false);
+
+  // Symlinked --review-dir itself is refused.
+  const reviewDirLink = path.join(root, 'review-dir-symlink');
+  symlinkSync(reviewDir, reviewDirLink);
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'symlink-dir.farmrun'),
+        reviewDir: reviewDirLink,
+        scrubber: SCRUBBER,
+      }),
+    /--review-dir must not be a symbolic link/,
+  );
+
+  // --review-dir inside the task directory is refused before walking.
+  const nestedReviewDir = path.join(taskDir, 'blind');
+  mkdirSync(nestedReviewDir, { recursive: true });
+  writeFileSync(path.join(nestedReviewDir, 'feedback.md'), '# Nested\n', 'utf8');
+  writeFileSync(path.join(nestedReviewDir, 'scratch.txt'), 'unlisted\n', 'utf8');
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'nested-review.farmrun'),
+        reviewDir: nestedReviewDir,
+        scrubber: SCRUBBER,
+      }),
+    /--review-dir must be outside the task directory/,
+  );
+  assert.equal(existsSync(path.join(root, 'nested-review.farmrun')), false);
 });
 
 test('packTask accepts native Grok CLI session JSONL (updates, chat_history, events) and imports into session-archives', async (t) => {
@@ -408,4 +493,25 @@ test('packTask accepts native Grok CLI session JSONL (updates, chat_history, eve
   });
   assert.equal(packedEvents.manifest.runs[0]?.transcripts?.[0]?.runner, 'grok');
   assert.equal(packedEvents.manifest.runs[0]?.transcripts?.[0]?.sessionKey, 'grok-evt-99');
+
+  // Conflicting explicit session_ids across Grok events are refused.
+  const conflictEvents = path.join(root, 'conflict-events.jsonl');
+  writeFileSync(
+    conflictEvents,
+    [
+      JSON.stringify({ type: 'turn_started', ts: '2026-12-01T11:00:01+00:00', session_id: 's1' }),
+      JSON.stringify({ type: 'turn_ended', ts: '2026-12-01T11:00:05+00:00', session_id: 's2' }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'grok-conflict.farmrun'),
+        transcriptPath: conflictEvents,
+        scrubber: SCRUBBER,
+      }),
+    /mixes multiple session ids/,
+  );
 });

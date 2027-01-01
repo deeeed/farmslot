@@ -6,6 +6,7 @@ import { OutputContext } from './output.js';
 
 interface ResolveContextOptions {
   timeout?: number;
+  allowGatewayUrl?: boolean;
 }
 
 type GatewayProfileResolutionError = Error & { userAction?: string };
@@ -22,7 +23,11 @@ export function resolveContext(cmd: Command, options: ResolveContextOptions = {}
   const output = new OutputContext(opts.json ?? false);
   let target: GatewayTarget;
   try {
-    target = resolveGatewayTarget({ url: opts.url, gateway: opts.gateway });
+    target = resolveGatewayTarget({
+      url: opts.url,
+      gateway: opts.gateway,
+      allowGatewayUrl: options.allowGatewayUrl,
+    });
   } catch (err) {
     // Unknown --gateway etc. must fail like every other CLI error: enrich and
     // rethrow so the action's emitter (or the entry-level fallback) prints one

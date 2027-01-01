@@ -1,12 +1,24 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
-import type { RunBundleEntryMeta, RunBundleManifest } from '@farmslot/protocol';
+import type { RunBundleEntryMeta, RunBundleManifest, RunBundleRunEntry } from '@farmslot/protocol';
 import {
   assertApprovedTaskRestoreRelativePath,
   resolveTaskFileAbsolute,
 } from '@farmslot/protocol/runs/portable-bundle';
 
+import { withBundleLock } from './retained/locks.js';
+import { sha256Text } from './hashing.js';
+import type { RunBundleStore } from './retained.js';
 import {
   assertSafeBundleRelativePath,
   assertSafeBundleSegment,
@@ -18,6 +30,54 @@ export function assertManifestEntryPathMatchesKey(key: string, meta: RunBundleEn
   if (meta.path !== key) {
     throw new Error(`Bundle entry path alias not allowed: ${key} -> ${meta.path}`);
   }
+}
+
+/**
+ * Verifies no existing path segment between `farmslotRoot` and `destDir` is a symbolic link
+ * and that the deepest existing ancestor resolves inside the canonical `farmslotRoot`.
+ */
+export function assertNoSymlinkAncestorsInsideRoot(farmslotRoot: string, destDir: string): void {
+  const root = path.resolve(farmslotRoot);
+  const canonicalRoot = realpathSync(root);
+  const target = path.resolve(destDir);
+  const relative = path.relative(root, target);
+  if (!relative || relative === '.' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`Refusing task tree path outside farmslot root: ${destDir}`);
+  }
+  let current = root;
+  let deepestExisting: string | undefined;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    const stats = lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) break;
+    if (stats.isSymbolicLink()) {
+      throw new Error(
+        `Refusing task tree operation through symbolic link: ${path.relative(root, current)}`,
+      );
+    }
+    deepestExisting = current;
+  }
+  if (deepestExisting) {
+    const canonicalExisting = realpathSync(deepestExisting);
+    if (
+      canonicalExisting !== canonicalRoot &&
+      !canonicalExisting.startsWith(`${canonicalRoot}${path.sep}`)
+    ) {
+      throw new Error(`Task tree path escapes farmslot root: ${destDir}`);
+    }
+  }
+}
+
+/** Destination relative directory for an ordinary bundle entry, used for cross-import locking. */
+export function plannedTaskRestoreRelativeDir(entry: RunBundleRunEntry): string | undefined {
+  if (!entry.taskKey || entry.origin) return undefined;
+  const taskRelative = entry.taskRelativePath?.replace(/\\/g, '/');
+  if (taskRelative) {
+    assertApprovedTaskRestoreRelativePath(taskRelative);
+    return path.dirname(taskRelative);
+  }
+  assertSafeBundleSegment(entry.taskKey, 'task key');
+  return path.join('.sandbox', 'imported', 'tasks', entry.taskKey).replace(/\\/g, '/');
 }
 
 function assertNoUnlistedFilesInBundleSubtree(
@@ -69,7 +129,7 @@ function copyListedTaskTreeFiles(input: {
 
 export interface RestoredTaskTree {
   taskFile: string;
-  /** Set when this call created the task directory (and owns rolling it back on import failure). */
+  /** Set when this call exclusively created the task directory and owns rollback on failure. */
   createdDir?: string;
 }
 
@@ -95,7 +155,13 @@ export function restoreTaskTree(input: {
     ? path.dirname(taskRelative)
     : path.join('.sandbox', 'imported', 'tasks', input.restoreKey).replace(/\\/g, '/');
   const destDir = resolvePathInsideRoot(path.resolve(input.farmslotRoot), relativeDir);
+  assertNoSymlinkAncestorsInsideRoot(input.farmslotRoot, destDir);
   const existedBefore = existsSync(destDir);
+  if (!existedBefore) {
+    mkdirSync(path.dirname(destDir), { recursive: true });
+    assertNoSymlinkAncestorsInsideRoot(input.farmslotRoot, destDir);
+    mkdirSync(destDir);
+  }
   try {
     copyListedTaskTreeFiles({
       bundleDir: input.bundleDir,
@@ -104,7 +170,18 @@ export function restoreTaskTree(input: {
       destDir,
     });
   } catch (error) {
-    if (!existedBefore) rmSync(destDir, { recursive: true, force: true });
+    if (!existedBefore) {
+      try {
+        assertNoSymlinkAncestorsInsideRoot(input.farmslotRoot, destDir);
+        rmSync(destDir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        console.error(
+          `[run-bundle] task tree cleanup failed for ${destDir}: ${
+            cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          }`,
+        );
+      }
+    }
     throw error;
   }
   const taskFileRelative = taskRelative ?? `${relativeDir}/TASK.md`;
@@ -112,4 +189,37 @@ export function restoreTaskTree(input: {
     taskFile: resolveTaskFileAbsolute(input.farmslotRoot, taskFileRelative),
     ...(existedBefore ? {} : { createdDir: destDir }),
   };
+}
+
+/** Removes uncommitted task directories created by `restoreTaskTree` without masking the root error. */
+export function rollbackCreatedTaskDirs(farmslotRoot: string, dirs: readonly string[]): void {
+  for (const dir of dirs) {
+    try {
+      assertNoSymlinkAncestorsInsideRoot(farmslotRoot, dir);
+      rmSync(dir, { recursive: true, force: true });
+    } catch (cleanupError) {
+      console.error(
+        `[run-bundle] rollback cleanup failed for ${dir}: ${
+          cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+        }`,
+      );
+    }
+  }
+}
+
+/** Serializes concurrent imports targeting the same destination task directories in sorted order. */
+export async function withTaskTreeLocks<T>(
+  store: RunBundleStore,
+  relativeDirs: readonly string[],
+  fn: () => Promise<T>,
+): Promise<T> {
+  const uniqueSorted = [...new Set(relativeDirs)].sort();
+  let run = fn;
+  for (let i = uniqueSorted.length - 1; i >= 0; i--) {
+    const dir = uniqueSorted[i]!;
+    const next = run;
+    const lockName = `import-task-tree-${sha256Text(dir).slice(0, 24)}.lock`;
+    run = () => withBundleLock(store, lockName, { label: `import task tree ${dir}` }, next);
+  }
+  return run();
 }

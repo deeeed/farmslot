@@ -64,7 +64,7 @@ farmslot runs export --family-id <familyId> -o /tmp/family.farmrun
 
 # Worktree sandbox — import writable copy (new run IDs)
 cd /Users/deeeed/dev/farmslot-wt/farmslot-<n>
-farmslot runs import /tmp/baseline.farmrun --root "$PWD"
+farmslot runs import /tmp/baseline.farmrun --local --root "$PWD"
 
 # When sandbox gateway is running on 7778:
 farmslot --url ws://localhost:7778 runs import /tmp/baseline.farmrun

@@ -1,5 +1,5 @@
 // Optional external blind review outputs (`--review-dir`), strictly allowlisted (ADR-039 A14).
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { isRecord } from '@farmslot/protocol';
@@ -14,13 +14,29 @@ export interface ExternalReviewDir {
   files: TaskTreeFile[];
 }
 
+/** Validates that `--review-dir` is a real, non-symlink directory strictly outside `taskDir`. */
+export function resolveExternalReviewDirRoot(reviewDir: string, canonicalTaskDir: string): string {
+  const dirStats = lstatSync(reviewDir, { throwIfNoEntry: false });
+  if (!dirStats) refusePack('--review-dir does not name a directory.');
+  if (dirStats.isSymbolicLink()) refusePack('--review-dir must not be a symbolic link.');
+  if (!dirStats.isDirectory()) refusePack('--review-dir does not name a directory.');
+  const root = realpathSync(reviewDir);
+  if (
+    root === canonicalTaskDir ||
+    root.startsWith(`${canonicalTaskDir}${path.sep}`) ||
+    canonicalTaskDir.startsWith(`${root}${path.sep}`)
+  ) {
+    refusePack('--review-dir must be outside the task directory.');
+  }
+  return root;
+}
+
 export function readReviewDir(
   reviewDir: string,
+  canonicalTaskDir: string,
   existingTaskFiles: readonly TaskTreeFile[],
 ): ExternalReviewDir {
-  const dirStats = statSync(reviewDir, { throwIfNoEntry: false });
-  if (!dirStats?.isDirectory()) refusePack('--review-dir does not name a directory.');
-  const root = realpathSync(reviewDir);
+  const root = resolveExternalReviewDirRoot(reviewDir, canonicalTaskDir);
   const existingRelatives = new Set(existingTaskFiles.map((file) => file.relative));
   const files: TaskTreeFile[] = [];
 

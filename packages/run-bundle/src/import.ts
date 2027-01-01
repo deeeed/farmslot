@@ -37,8 +37,18 @@ import {
   mergeDecisionHistoryFile,
 } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
-import { applyImportMode } from './import-mode.js';
-import { assertManifestEntryPathMatchesKey, restoreTaskTree } from './import-task-tree.js';
+import {
+  applyImportMode,
+  remapImportedRunLineage,
+  remapNestedRunIdReferences,
+} from './import-mode.js';
+import {
+  assertManifestEntryPathMatchesKey,
+  plannedTaskRestoreRelativeDir,
+  restoreTaskTree,
+  rollbackCreatedTaskDirs,
+  withTaskTreeLocks,
+} from './import-task-tree.js';
 import { resolveRunsDir } from './paths.js';
 import {
   materializeRunBundle,
@@ -164,42 +174,6 @@ function persistImportedRunRecord(
     }
   }
   persistRunRecord(path.dirname(record), run);
-}
-
-function remapImportedRunLineage(
-  run: Run,
-  idMap: Record<string, string>,
-  mode: RunBundleImportMode,
-): Run {
-  if (mode === 'mirror' || Object.keys(idMap).length === 0) return run;
-  const next = { ...run };
-  if (next.parentRunId && idMap[next.parentRunId]) {
-    next.parentRunId = idMap[next.parentRunId];
-  }
-  if (next.redirectedToRunId && idMap[next.redirectedToRunId]) {
-    next.redirectedToRunId = idMap[next.redirectedToRunId];
-  }
-  if (idMap[next.familyId]) {
-    next.familyId = idMap[next.familyId];
-  }
-  return next;
-}
-
-function remapNestedRunIdReferences(run: Run, idMap: Record<string, string>): Run {
-  if (Object.keys(idMap).length === 0) return run;
-  const next = structuredClone(run);
-  if (next.agentContexts) {
-    for (const ctx of next.agentContexts) {
-      if (idMap[ctx.runId]) ctx.runId = idMap[ctx.runId];
-    }
-  }
-  if (next.liveRecipeContext?.recipeRunId && idMap[next.liveRecipeContext.recipeRunId]) {
-    next.liveRecipeContext = {
-      ...next.liveRecipeContext,
-      recipeRunId: idMap[next.liveRecipeContext.recipeRunId],
-    };
-  }
-  return next;
 }
 
 interface ImportContext {
@@ -423,11 +397,12 @@ async function importRuns(context: ImportContext): Promise<RunBundleImportResult
       await saveStagedRun(context, item, run);
     }
   } catch (error) {
-    for (const item of staged) {
-      if (!item.committed && item.createdTaskDir) {
-        rmSync(item.createdTaskDir, { recursive: true, force: true });
-      }
-    }
+    rollbackCreatedTaskDirs(
+      request.farmslotRoot,
+      staged
+        .filter((item) => !item.committed && item.createdTaskDir)
+        .map((item) => item.createdTaskDir!),
+    );
     throw error;
   }
   return {
@@ -473,7 +448,13 @@ export async function importBundle(
       retentionPolicy,
       openStore,
     };
-    if (!skillOnly) return await importRuns(context);
+    if (!skillOnly) {
+      const lockDirs = manifest.runs
+        .map((entry) => plannedTaskRestoreRelativeDir(entry))
+        .filter((dir): dir is string => Boolean(dir));
+      if (lockDirs.length === 0) return await importRuns(context);
+      return await withTaskTreeLocks(await openStore(), lockDirs, () => importRuns(context));
+    }
     // Two imports of one pack take turns, so the second finds the run record of the first.
     return await withBundleLock(
       await openStore(),

@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {
+  createServer,
+  type IncomingMessage,
+  request as httpRequest,
+  type ServerResponse,
+} from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,12 +26,13 @@ import {
 } from '@farmslot/protocol';
 import { packTask, type PackTaskScrubber } from '@farmslot/run-bundle';
 
-import { authorizeHttpRequest, createGatewayAuthRuntime } from '../security/auth.js';
+import { HeavyWriteRefusedError } from '../core/heavy-write-room.js';
+import { createGatewayAuthRuntime } from '../security/auth.js';
 
 import {
-  handleRunBundleImportHttpRequest,
   isRunBundleImportHttpRoute,
   type RunBundleImportHttpDeps,
+  serveRunBundleImportHttpRequest,
 } from './run-bundle-http.js';
 
 const NOOP_SCRUBBER: PackTaskScrubber = {
@@ -53,7 +67,7 @@ function createFixtureBundle(dir: string): string {
 
 async function withHttpServer(
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-  run: (baseUrl: string) => Promise<void>,
+  run: (baseUrl: string, port: number) => Promise<void>,
 ): Promise<void> {
   const server = createServer((req, res) => {
     void handler(req, res).catch((err) => {
@@ -64,7 +78,7 @@ async function withHttpServer(
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
-    await run(`http://127.0.0.1:${port}`);
+    await run(`http://127.0.0.1:${port}`, port);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -78,7 +92,7 @@ test('isRunBundleImportHttpRoute matches only /api/run-bundles/import with or wi
   assert.equal(isRunBundleImportHttpRoute(undefined), false);
 });
 
-test('POST /api/run-bundles/import enforces admin auth, streams archive, and cleans up temp dir', async (t) => {
+test('serveRunBundleImportHttpRequest enforces admin auth, disk floor, streaming limits, and cleanup', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-run-bundle-http-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -114,7 +128,6 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
   const nodeCred = runtime.writer.issueCredential(node.id, 'node-token');
 
   const bundleFile = createFixtureBundle(root);
-  const { readFileSync } = await import('node:fs');
   const bundleBytes = readFileSync(bundleFile);
 
   const receivedCalls: Array<{
@@ -123,11 +136,19 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
     size: number;
   }> = [];
   let shouldFail = false;
+  let refuseDisk = false;
+  const writeRoomChecks: Array<{ dir: string; copyBytes?: number }> = [];
 
   const deps: RunBundleImportHttpDeps = {
     env,
     tempRoot,
     maxBytes: bundleBytes.byteLength + 1024,
+    assertWriteRoom: async (dir, _env, copyBytes) => {
+      writeRoomChecks.push({ dir, copyBytes });
+      if (refuseDisk) {
+        throw new HeavyWriteRefusedError(`Refusing to write ${dir}: under the floor`);
+      }
+    },
     importHandler: async (params) => {
       const existsDuringImport = existsSync(params.bundlePath);
       const size = existsDuringImport ? readFileSync(params.bundlePath).byteLength : 0;
@@ -151,21 +172,14 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
     },
   };
 
+  let lastServerDone: Promise<void> = Promise.resolve();
   await withHttpServer(
     async (req, res) => {
-      if (
-        await authorizeHttpRequest({
-          runtime,
-          req,
-          res,
-          resource: 'run-bundle-import',
-          headerOnly: true,
-        })
-      ) {
-        await handleRunBundleImportHttpRequest(req, res, deps);
-      }
+      const work = serveRunBundleImportHttpRequest(req, res, runtime, deps);
+      lastServerDone = work;
+      await work;
     },
-    async (baseUrl) => {
+    async (baseUrl, port) => {
       const url = `${baseUrl}${RUN_BUNDLE_IMPORT_HTTP_PATH}?mode=reference-only`;
 
       // Unauthenticated -> 401
@@ -188,7 +202,22 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
       });
       assert.equal(nodeRes.status, 403);
 
-      // Admin -> 200 OK, archive staged and then cleaned up
+      // Pre-staging disk floor refusal -> 507 before writing any staged bytes
+      refuseDisk = true;
+      const diskRes = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${adminCred.secret}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: bundleBytes,
+      });
+      assert.equal(diskRes.status, 507);
+      assert.equal(receivedCalls.length, 0);
+      assert.deepEqual(readdirSync(tempRoot), []);
+      refuseDisk = false;
+
+      // Admin -> 200 OK, archive staged and then cleaned up before response
       const okRes = await fetch(url, {
         method: 'POST',
         headers: {
@@ -204,6 +233,9 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
       assert.equal(receivedCalls[0]!.params.mode, 'reference-only');
       assert.equal(receivedCalls[0]!.existsDuringImport, true);
       assert.equal(receivedCalls[0]!.size, bundleBytes.byteLength);
+      assert.ok(
+        writeRoomChecks.some((c) => c.dir === tempRoot && c.copyBytes === bundleBytes.byteLength),
+      );
       assert.deepEqual(readdirSync(tempRoot), [], 'temp upload dir must be removed on success');
 
       // Import failure -> 400 and temp upload dir cleaned up
@@ -221,8 +253,9 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
       assert.match(failJson.error ?? '', /Simulated import failure/);
       assert.deepEqual(readdirSync(tempRoot), [], 'temp upload dir must be removed on failure');
 
-      // Oversized upload (exceeds maxBytes) -> 413 and temp upload dir cleaned up
+      // Declared Content-Length over maxBytes -> 413 without staging
       shouldFail = false;
+      const callsBeforeLimit = receivedCalls.length;
       const tooBig = Buffer.alloc((deps.maxBytes ?? 0) + 512, 0x41);
       const bigRes = await fetch(url, {
         method: 'POST',
@@ -233,7 +266,67 @@ test('POST /api/run-bundles/import enforces admin auth, streams archive, and cle
         body: tooBig,
       });
       assert.equal(bigRes.status, 413);
-      assert.deepEqual(readdirSync(tempRoot), [], 'temp upload dir must be removed on 413');
+      assert.equal(receivedCalls.length, callsBeforeLimit);
+      assert.deepEqual(readdirSync(tempRoot), []);
+
+      // Chunked streaming upload (no Content-Length) exceeding maxBytes -> 413 and cleans up partial file
+      const chunkedStatus = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: `${RUN_BUNDLE_IMPORT_HTTP_PATH}?mode=seed`,
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${adminCred.secret}`,
+              'Content-Type': 'application/octet-stream',
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', () => {
+          // Server may close the socket after sending 413 while we are still writing chunks.
+        });
+        req.write(Buffer.alloc(512, 0x42));
+        req.write(Buffer.alloc((deps.maxBytes ?? 0) + 512, 0x43));
+        req.end();
+        setTimeout(() => reject(new Error('chunked upload timed out')), 4_000).unref();
+      });
+      await lastServerDone;
+      assert.equal(chunkedStatus, 413);
+      assert.equal(receivedCalls.length, callsBeforeLimit);
+      assert.deepEqual(
+        readdirSync(tempRoot),
+        [],
+        'chunked over-limit upload must clean up temp dir',
+      );
+
+      // Mid-upload client disconnect -> never imports and cleans up partial staged file
+      await new Promise<void>((resolve) => {
+        const req = httpRequest({
+          hostname: '127.0.0.1',
+          port,
+          path: `${RUN_BUNDLE_IMPORT_HTTP_PATH}?mode=seed`,
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${adminCred.secret}`,
+            'Content-Type': 'application/octet-stream',
+            'Transfer-Encoding': 'chunked',
+          },
+        });
+        req.on('error', () => resolve());
+        req.write(Buffer.alloc(256, 0x44), () => {
+          req.destroy();
+          resolve();
+        });
+      });
+      await lastServerDone;
+      assert.equal(receivedCalls.length, callsBeforeLimit);
+      assert.deepEqual(readdirSync(tempRoot), [], 'aborted upload must clean up temp dir');
     },
   );
 });

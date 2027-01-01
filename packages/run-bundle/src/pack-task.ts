@@ -33,7 +33,7 @@ import {
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol';
 
-import { readReviewDir } from './pack-task/review-dir.js';
+import { readReviewDir, resolveExternalReviewDirRoot } from './pack-task/review-dir.js';
 import { readTaskGit, type TaskGit } from './pack-task/task-git.js';
 import {
   CONFIDENCES,
@@ -394,10 +394,11 @@ function packTaskDirectory(request: PackTaskRequest): PackTaskResult {
   if (!statSync(request.taskDir, { throwIfNoEntry: false })?.isDirectory())
     refusePack('the task directory does not exist.');
   const taskDir = realpathSync(request.taskDir);
+  if (request.reviewDir) resolveExternalReviewDirRoot(request.reviewDir, taskDir);
   const output = outputFile(request, taskDir);
   const missingData: string[] = [];
   const files = readTaskTree(taskDir, request.scrubber, missingData);
-  const review = request.reviewDir ? readReviewDir(request.reviewDir, files) : undefined;
+  const review = request.reviewDir ? readReviewDir(request.reviewDir, taskDir, files) : undefined;
   const allFiles = review ? [...files, ...review.files] : files;
   const inputs = readTaskInputs(files, missingData);
   const { handoff, signal } = inputs;

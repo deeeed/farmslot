@@ -21,7 +21,6 @@ import type { GatewayTarget } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
-import { gatewayHttpBaseFromWsUrl } from './clip.js';
 import { resolveRunsImportMode } from './runs-cli-options.js';
 
 export interface UploadRunBundleOptions {
@@ -35,15 +34,20 @@ export interface UploadRunBundleOptions {
 
 type StreamingFetchInit = RequestInit & { duplex: 'half' };
 
-function buildRunBundleImportUrl(
+export function buildRunBundleImportUrl(
   gatewayWsUrl: string,
   mode: RunBundleImportMode,
   force?: boolean,
 ): string {
-  const base = gatewayHttpBaseFromWsUrl(gatewayWsUrl);
-  const params = new URLSearchParams({ mode });
-  if (force) params.set('force', '1');
-  return `${base}${RUN_BUNDLE_IMPORT_HTTP_PATH}?${params.toString()}`;
+  const parsed = new URL(gatewayWsUrl);
+  if (parsed.protocol === 'ws:') parsed.protocol = 'http:';
+  else if (parsed.protocol === 'wss:') parsed.protocol = 'https:';
+  const basePath = parsed.pathname.replace(/\/ws\/?$/i, '').replace(/\/+$/u, '');
+  parsed.pathname = `${basePath}${RUN_BUNDLE_IMPORT_HTTP_PATH}`;
+  parsed.searchParams.set('mode', mode);
+  if (force) parsed.searchParams.set('force', '1');
+  else parsed.searchParams.delete('force');
+  return parsed.toString();
 }
 
 async function parseErrorResponse(response: Response): Promise<Error> {
@@ -216,7 +220,24 @@ export function registerRunsImportCommand(runs: Command): void {
         return;
       }
 
-      const { client, output, target } = resolveContext(cmd);
+      if (!opts.local && opts.root) {
+        const output = new OutputContext(globals.json ?? false);
+        const emit = createEmitter(output, cmd);
+        emit.fail(
+          Object.assign(
+            new Error(
+              '--root requires --local; pass --local --root <path> for local filesystem import',
+            ),
+            {
+              userAction:
+                'Re-run with `--local --root <path>`, or omit `--root` to upload to the target gateway.',
+            },
+          ),
+        );
+        return;
+      }
+
+      const { client, output, target } = resolveContext(cmd, { allowGatewayUrl: true });
       const emit = createEmitter(output, cmd);
       try {
         const mode = resolveRunsImportMode(opts);

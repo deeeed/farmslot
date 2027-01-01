@@ -14,7 +14,8 @@ import {
 } from '@farmslot/protocol';
 import { RunBundleCapacityError, runBundleRetentionSettings } from '@farmslot/run-bundle';
 
-import { HeavyWriteRefusedError } from '../core/heavy-write-room.js';
+import { reportGatewayWarning } from '../chat/copilot-observer.js';
+import { assertHeavyWriteRoom, HeavyWriteRefusedError } from '../core/heavy-write-room.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { runBundleImport } from '../methods/run-bundle.js';
 import { runBundleHome } from '../run-completion/retained-artifacts.js';
@@ -35,6 +36,7 @@ export interface RunBundleImportHttpDeps {
   env?: NodeJS.ProcessEnv;
   maxBytes?: number;
   tempRoot?: string;
+  assertWriteRoom?: (dir: string, env?: NodeJS.ProcessEnv, copyBytes?: number) => Promise<void>;
   importHandler?: (params: RunBundleImportParams) => Promise<RunBundleImportResult>;
 }
 
@@ -242,11 +244,13 @@ async function withTempUploadDir<T>(
     return await use(tempDir);
   } finally {
     await rm(tempDir, { recursive: true, force: true, maxRetries: 2 }).catch((cause: unknown) => {
-      // Temp dir removal is best-effort; OS temp cleaner handles leftovers if unlink fails.
-      console.error(
-        `[run-bundle-http] failed to remove temp directory ${tempDir}: ${
-          cause instanceof Error ? cause.message : String(cause)
-        }`,
+      // Surface cleanup failure via gateway warnings without turning a committed import into an
+      // error that encourages callers to replay.
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      console.error(`[run-bundle-http] failed to remove temp directory ${tempDir}: ${reason}`);
+      reportGatewayWarning(
+        'run-bundle-http.cleanup',
+        `Failed to remove staged run-bundle upload directory ${tempDir}: ${reason}`,
       );
     });
   }
@@ -286,10 +290,11 @@ export async function handleRunBundleImportHttpRequest(
   let mode: RunBundleImportMode;
   let force: boolean;
   let maxBytes: number;
+  let declaredBytes: number;
   try {
     ({ mode, force } = parseImportQuery(req.url));
     maxBytes = resolveMaxUploadBytes(deps);
-    const declaredBytes = Number.parseInt(req.headers['content-length'] ?? '', 10);
+    declaredBytes = Number.parseInt(req.headers['content-length'] ?? '', 10);
     if (Number.isFinite(declaredBytes)) {
       if (declaredBytes > maxBytes) {
         throw new RunBundleUploadHttpError(
@@ -302,6 +307,13 @@ export async function handleRunBundleImportHttpRequest(
         throw new RunBundleUploadHttpError(400, 'EMPTY_BUNDLE', 'Bundle archive payload is empty.');
       }
     }
+    const uploadRoot = deps.tempRoot ?? os.tmpdir();
+    const checkRoom = deps.assertWriteRoom ?? assertHeavyWriteRoom;
+    await checkRoom(
+      uploadRoot,
+      deps.env ?? process.env,
+      Number.isFinite(declaredBytes) ? declaredBytes : maxBytes,
+    );
   } catch (err) {
     sendImportError(res, err);
     return;

@@ -35,6 +35,18 @@ interface IdentifiedSession {
   derivePrefix?: 'agy' | 'grok';
 }
 
+function uniqueExplicitId(values: readonly unknown[]): { found: boolean; value: unknown } {
+  const present = values.filter((value) => value !== undefined);
+  if (present.length === 0) return { found: false, value: undefined };
+  const strings = new Set<string>();
+  for (const value of present) {
+    if (typeof value !== 'string') return { found: true, value };
+    strings.add(value);
+  }
+  if (strings.size > 1) refusePack('the transcript mixes multiple session ids.');
+  return { found: true, value: present[0] };
+}
+
 function isAntigravityStream(records: readonly Record<string, unknown>[]): boolean {
   if (records.length === 0) return false;
   let hasInit = false;
@@ -113,42 +125,54 @@ function isGrokChatHistory(records: readonly Record<string, unknown>[]): boolean
   return hasConversationTurn;
 }
 
-function uuidFromTranscriptPath(file: string): string | undefined {
+/**
+ * Infers a conversation UUID only from known Antigravity layouts:
+ * `.../brain/<uuid>/.system_generated/logs/<file>.jsonl`, `.../brain/<uuid>/<file>.jsonl`,
+ * or `<uuid>.jsonl` itself. Unrelated ancestor UUID folders fall back to content hashing.
+ */
+function antigravityUuidFromPath(file: string): string | undefined {
   const segments = path.resolve(file).split(path.sep);
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const candidate = segments[i]!.replace(/\.jsonl$/i, '');
-    if (UUID_PATTERN.test(candidate)) return candidate;
+  const base = segments.at(-1)?.replace(/\.jsonl$/i, '');
+  if (base && UUID_PATTERN.test(base)) return base;
+  const n = segments.length;
+  if (
+    n >= 5 &&
+    segments[n - 5] === 'brain' &&
+    segments[n - 3] === '.system_generated' &&
+    segments[n - 2] === 'logs' &&
+    UUID_PATTERN.test(segments[n - 4]!)
+  ) {
+    return segments[n - 4];
+  }
+  if (n >= 3 && segments[n - 3] === 'brain' && UUID_PATTERN.test(segments[n - 2]!)) {
+    return segments[n - 2];
   }
   return undefined;
 }
 
-/** Extracts `<session-id>` from `.grok/sessions/<repo>/<session-id>/<file>.jsonl` when present. */
+/** Extracts `<session-id>` only from `.grok/sessions/<repo>/<session-id>/<file>.jsonl`. */
 function grokSessionIdFromPath(file: string): string | undefined {
   const segments = path.resolve(file).split(path.sep);
   const idx = segments.lastIndexOf('.grok');
-  if (idx >= 0 && segments[idx + 1] === 'sessions' && segments.length >= idx + 5) {
+  if (idx >= 0 && segments[idx + 1] === 'sessions' && segments.length === idx + 5) {
     return segments[idx + 3];
   }
-  return uuidFromTranscriptPath(file);
+  const base = segments.at(-1)?.replace(/\.jsonl$/i, '');
+  return base && UUID_PATTERN.test(base) ? base : undefined;
 }
 
-function grokExplicitSessionId(records: readonly Record<string, unknown>[]): unknown {
+function collectGrokExplicitIds(records: readonly Record<string, unknown>[]): unknown[] {
+  const ids: unknown[] = [];
   for (const record of records) {
-    if (record.session_id !== undefined) return record.session_id;
-    if (record.sessionId !== undefined) return record.sessionId;
-    if (record.sid !== undefined) return record.sid;
+    if (record.session_id !== undefined) ids.push(record.session_id);
+    if (record.sessionId !== undefined) ids.push(record.sessionId);
+    if (record.sid !== undefined) ids.push(record.sid);
     if (isRecord(record.params)) {
-      if (record.params.sessionId !== undefined) return record.params.sessionId;
-      if (record.params.session_id !== undefined) return record.params.session_id;
+      if (record.params.sessionId !== undefined) ids.push(record.params.sessionId);
+      if (record.params.session_id !== undefined) ids.push(record.params.session_id);
     }
   }
-  return undefined;
-}
-
-function antigravityStreamConversationId(records: readonly Record<string, unknown>[]): unknown {
-  const init = records.find((record) => record.event === 'init');
-  if (!init) return undefined;
-  return init.conversation_id ?? (isRecord(init.init) ? init.init.conversation_id : undefined);
+  return ids;
 }
 
 function identifyAntigravity(
@@ -156,19 +180,31 @@ function identifyAntigravity(
   file: string,
 ): IdentifiedSession | undefined {
   if (isAntigravityStream(records)) {
-    return { runner: 'antigravity', sessionId: antigravityStreamConversationId(records) };
+    const ids = records.flatMap((record) => {
+      const list: unknown[] = [];
+      if (record.conversation_id !== undefined) list.push(record.conversation_id);
+      if (
+        record.event === 'init' &&
+        isRecord(record.init) &&
+        record.init.conversation_id !== undefined
+      )
+        list.push(record.init.conversation_id);
+      if (
+        record.event === 'step_update' &&
+        isRecord(record.step_update) &&
+        record.step_update.conversation_id !== undefined
+      )
+        list.push(record.step_update.conversation_id);
+      return list;
+    });
+    return { runner: 'antigravity', sessionId: uniqueExplicitId(ids).value };
   }
   if (!isAntigravityTranscript(records)) return undefined;
-  const explicit = records.find(
-    (record) => record.conversation_id !== undefined || record.conversationId !== undefined,
+  const explicit = uniqueExplicitId(
+    records.flatMap((record) => [record.conversation_id, record.conversationId]),
   );
-  if (explicit) {
-    return {
-      runner: 'antigravity',
-      sessionId: explicit.conversation_id ?? explicit.conversationId,
-    };
-  }
-  const pathUuid = uuidFromTranscriptPath(file);
+  if (explicit.found) return { runner: 'antigravity', sessionId: explicit.value };
+  const pathUuid = antigravityUuidFromPath(file);
   return pathUuid
     ? { runner: 'antigravity', sessionId: pathUuid }
     : { runner: 'antigravity', sessionId: undefined, derivePrefix: 'agy' };
@@ -181,8 +217,8 @@ function identifyGrok(
   if (!isGrokUpdates(records) && !isGrokEvents(records) && !isGrokChatHistory(records)) {
     return undefined;
   }
-  const explicit = grokExplicitSessionId(records);
-  if (explicit !== undefined) return { runner: 'grok', sessionId: explicit };
+  const explicit = uniqueExplicitId(collectGrokExplicitIds(records));
+  if (explicit.found) return { runner: 'grok', sessionId: explicit.value };
   const fromPath = grokSessionIdFromPath(file);
   return fromPath
     ? { runner: 'grok', sessionId: fromPath }

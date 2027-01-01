@@ -281,25 +281,37 @@ export interface EnvGatewayUrl {
   url: string;
 }
 
+export interface ResolveEnvGatewayUrlOptions {
+  /** Opt-in for commands (such as `runs import`) that also honor `GATEWAY_URL`. */
+  allowGatewayUrl?: boolean;
+}
+
 /** Shared env-var URL precedence used by both RPC routing and `farmslot login`. */
 export function resolveEnvGatewayUrl(
   env: NodeJS.ProcessEnv = process.env,
+  options: ResolveEnvGatewayUrlOptions = {},
 ): EnvGatewayUrl | undefined {
   const farmslotUrl = env.FARMSLOT_URL?.trim();
   if (farmslotUrl) return { name: 'FARMSLOT_URL', url: farmslotUrl };
   const gwUrl = env.GW_URL?.trim();
-  if (gwUrl) return { name: 'GW_URL', url: gwUrl };
-  const gatewayUrl = env.GATEWAY_URL?.trim();
+  const gatewayUrl = options.allowGatewayUrl ? env.GATEWAY_URL?.trim() : undefined;
+  // An explicit shell GW_URL wins over GATEWAY_URL, whereas a checkout-derived GW_URL
+  // (synthesized from .env.ports GATEWAY_PORT) must not shadow a shell-supplied GATEWAY_URL.
+  if (gwUrl && (!gatewayUrl || !isCheckoutGatewayUrl(env, gwUrl))) {
+    return { name: 'GW_URL', url: gwUrl };
+  }
   if (gatewayUrl) return { name: 'GATEWAY_URL', url: gatewayUrl };
+  if (gwUrl) return { name: 'GW_URL', url: gwUrl };
   return undefined;
 }
 
 /**
  * Resolve which gateway a command targets.
  * Precedence: --url > --gateway <name> > FARMSLOT_URL env > GW_URL env (back-compat) >
- * GATEWAY_URL env > active profile > default localhost. Explicit URLs reuse only the matching
- * stored profile. FARMSLOT_URL and GATEWAY_URL reuse a matching stored profile (or unauthenticated
- * loopback when no profile matches, e.g. Co-Pilot against a local dev gateway).
+ * (opt-in GATEWAY_URL env when `allowGatewayUrl` is set, ahead of checkout-derived GW_URL) >
+ * active profile > default localhost. Explicit URLs reuse only the matching
+ * stored profile. FARMSLOT_URL and opt-in GATEWAY_URL reuse a matching stored profile (or
+ * unauthenticated loopback when no profile matches, e.g. Co-Pilot against a local dev gateway).
  * GW_URL requires a match and never falls back to the active profile or a
  * credential belonging to another gateway.
  *
@@ -307,7 +319,7 @@ export function resolveEnvGatewayUrl(
  * explicit --url invocations. A malformed store fails env/profile routing.
  */
 export function resolveGatewayTarget(
-  opts: { url?: string; gateway?: string },
+  opts: { url?: string; gateway?: string; allowGatewayUrl?: boolean },
   env: NodeJS.ProcessEnv = process.env,
   profilesOverride?: GatewayProfilesFile,
 ): GatewayTarget {
@@ -319,7 +331,7 @@ export function resolveGatewayTarget(
 }
 
 function selectGatewayTarget(
-  opts: { url?: string; gateway?: string },
+  opts: { url?: string; gateway?: string; allowGatewayUrl?: boolean },
   env: NodeJS.ProcessEnv,
   profilesOverride?: GatewayProfilesFile,
 ): GatewayTarget {
@@ -361,7 +373,7 @@ function selectGatewayTarget(
     };
   }
 
-  const envUrl = resolveEnvGatewayUrl(env);
+  const envUrl = resolveEnvGatewayUrl(env, { allowGatewayUrl: opts.allowGatewayUrl });
   if (envUrl) {
     const profiles = getProfiles();
     const target = targetForMatchedUrl(envUrl.url, 'env', profiles, credentialFor);

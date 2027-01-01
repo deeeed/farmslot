@@ -12,10 +12,11 @@ import { RUN_BUNDLE_IMPORT_HTTP_PATH, type RunBundleImportResult } from '@farmsl
 import { packTask, type PackTaskScrubber } from '@farmslot/run-bundle';
 
 import { resolveGatewayTarget, saveProfiles } from '../gateway-profiles.js';
+import { loadCheckoutEnv } from '../onboarding/env-file.js';
 import { OutputContext } from '../output.js';
 
 import { registerRunsCommand } from './runs.js';
-import { uploadRunBundleToGateway } from './runs-import.js';
+import { buildRunBundleImportUrl, uploadRunBundleToGateway } from './runs-import.js';
 
 const NOOP_SCRUBBER: PackTaskScrubber = {
   text: (content) => ({ text: content }),
@@ -152,7 +153,12 @@ test('runs import honors active default profile and streams archive over authent
   assert.deepEqual(envelope.data?.importedRunIds, ['remote-imported-1']);
 });
 
-test('runs import honors GATEWAY_URL env var and matches stored profile credentials', () => {
+test('runs import honors GATEWAY_URL env var (over checkout-derived GW_URL) without redirecting unrelated commands', (t) => {
+  const checkout = mkdtempSync(path.join(tmpdir(), 'cli-runs-import-checkout-'));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  writeFileSync(path.join(checkout, '.env.ports'), 'GATEWAY_PORT=7801\n');
+  const env: NodeJS.ProcessEnv = { GATEWAY_URL: 'ws://macpro.tailnet.example:7801' };
+  loadCheckoutEnv(checkout, env);
   const profiles = {
     active: 'local',
     gateways: {
@@ -164,14 +170,101 @@ test('runs import honors GATEWAY_URL env var and matches stored profile credenti
       },
     },
   };
-  const target = resolveGatewayTarget(
+  // runs import opts into GATEWAY_URL and beats checkout-derived GW_URL.
+  const importTarget = resolveGatewayTarget({ allowGatewayUrl: true }, env, profiles);
+  assert.equal(importTarget.source, 'env');
+  assert.equal(importTarget.profileName, 'macpro');
+  assert.deepEqual(importTarget.credential, { token: 'macpro-tok' });
+
+  // Unrelated commands ignore GATEWAY_URL (keep active profile when no GW_URL is set).
+  const defaultTarget = resolveGatewayTarget(
     {},
     { GATEWAY_URL: 'ws://macpro.tailnet.example:7801' },
     profiles,
   );
-  assert.equal(target.source, 'env');
-  assert.equal(target.profileName, 'macpro');
-  assert.deepEqual(target.credential, { token: 'macpro-tok' });
+  assert.equal(defaultTarget.source, 'active-profile');
+  assert.equal(defaultTarget.profileName, 'local');
+});
+
+test('runs import preserves proxy path prefixes and query routing params, and rejects --root without --local', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cli-runs-import-routed-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bundlePath = createFixtureBundle(root);
+
+  assert.equal(
+    buildRunBundleImportUrl('wss://proxy.example/farm/ws?route=alpha', 'reference-only', true),
+    `https://proxy.example/farm${RUN_BUNDLE_IMPORT_HTTP_PATH}?route=alpha&mode=reference-only&force=1`,
+  );
+
+  let serverHits = 0;
+  let receivedUrl: string | undefined;
+  const server = createServer((req, res) => {
+    serverHits += 1;
+    receivedUrl = req.url;
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          manifest: {
+            version: 1,
+            profile: 'reference',
+            exportedAt: '2026-12-01T12:00:00.000Z',
+            bundleId: 'bundle-routed',
+            source: { farmslotRoot: 'skill-only', runIds: ['r1'] },
+            remapPolicy: 'remap-ids',
+            runs: [],
+            entries: {},
+          },
+          importedRunIds: ['routed-1'],
+          idMap: {},
+          packagePaths: [],
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  await uploadRunBundleToGateway({
+    target: { url: `ws://127.0.0.1:${port}/farm/ws?route=alpha`, credential: { token: 'tok' } },
+    client: { currentCredentials: async () => ({ token: 'tok' }) },
+    bundlePath,
+    mode: 'seed',
+  });
+  assert.equal(serverHits, 1);
+  assert.equal(receivedUrl, `/farm${RUN_BUNDLE_IMPORT_HTTP_PATH}?route=alpha&mode=seed`);
+
+  // --root without --local must fail before touching any gateway or making an HTTP call.
+  const emitted: unknown[] = [];
+  t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
+    emitted.push(data);
+  });
+  const savedExitCode = process.exitCode;
+  try {
+    const program = createProgram();
+    await program.parseAsync([
+      'node',
+      'farmslot',
+      '--json',
+      '--url',
+      `ws://127.0.0.1:${port}`,
+      'runs',
+      'import',
+      bundlePath,
+      '--root',
+      root,
+    ]);
+  } finally {
+    process.exitCode = savedExitCode;
+  }
+  assert.equal(serverHits, 1, '--root without --local must not make an HTTP request');
+  const envelope = emitted[0] as { status: string; error?: { message?: string } };
+  assert.equal(envelope.status, 'error');
+  assert.match(envelope.error?.message ?? '', /--root requires --local/);
 });
 
 test('runs import --local imports into local filesystem without touching any gateway', async (t) => {
