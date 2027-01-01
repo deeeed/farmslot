@@ -15,7 +15,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { isSkillOnlyRun, type Run, RUN_BUNDLE_VERSION } from '@farmslot/protocol';
+import {
+  isSkillOnlyRun,
+  type Run,
+  RUN_BUNDLE_VERSION,
+  validateAcceptanceStatusLedger,
+} from '@farmslot/protocol';
 
 import { unpackFarmrunArchive } from './archive.js';
 import { sha256File } from './hashing.js';
@@ -25,6 +30,7 @@ import {
   packTask,
   type PackTaskRequest,
   type PackTaskScrubber,
+  readRetainedRunBundle,
 } from './index.js';
 import { fixtureBundleStore } from './retained.test-support.js';
 
@@ -120,6 +126,30 @@ function fixture(t: TestContext, checkout = true): Fixture {
     }),
   );
   write('artifacts/pr-description.md', `See ${taskDir}/artifacts and ${repo}/a.txt\n`);
+  write(
+    'artifacts/acceptance-status.json',
+    JSON.stringify({
+      schemaVersion: 2,
+      recipeRunId: 'recipe-run',
+      recording: {
+        status: 'complete',
+        segments: [{ videoPath: 'videos/a.mp4', videoDigest: `sha256:${'a'.repeat(64)}` }],
+      },
+      criteria: [
+        {
+          id: 'AC-1',
+          text: 'It works',
+          kind: 'acceptance',
+          proofMode: 'state',
+          verdict: 'proven',
+          evidence: [],
+          recipeNodes: ['form'],
+          assertionIndices: [0],
+          moments: [],
+        },
+      ],
+    }),
+  );
   write('artifacts/review.html', '<h1>Review</h1>\n');
   write('artifacts/recipe-runs/one/summary.json', '{"status":"pass"}\n');
   write('artifacts/live-cost.json', '{"runner":"claude","model":"m","costUsd":1.5,"turns":3}');
@@ -171,6 +201,7 @@ test('a finished task packs as a run record built from known fields', (t) => {
   assert.equal(run.branch, 'feat/demo');
   assert.equal(run.ticketData?.description, 'Fix it for user.');
   assert.equal(run.metrics.costEstimate, 1.5);
+  assert.deepEqual(validateAcceptanceStatusLedger(run.completionAcceptance), []);
   assert.equal(run.output?.reportPath, 'artifacts/pr-description.md');
   assert.equal(JSON.stringify(run).includes('unknownField'), false);
   assert.equal(
@@ -180,7 +211,6 @@ test('a finished task packs as a run record built from known fields', (t) => {
   assert.equal(existsSync(path.join(unpacked, 'tasks', runId, 'mark')), false);
   assert.equal(unscannedMedia, 1);
   assert.deepEqual(missingData, [
-    'missing:artifacts/acceptance-status.json',
     'missing:artifacts/learnings.md',
     'scrubbed:TASK.md',
     'scrubbed:artifacts/pr-description.md',
@@ -274,6 +304,12 @@ test('imports of one pack make one run, and a changed task makes another', async
     path.dirname(first.taskFile!),
     path.join(farm, '.sandbox', 'imported', 'tasks', first.id),
   );
+
+  // The image moves from the task copy to the retained bundle.
+  assert.deepEqual(first.output?.retentionMissingData, []);
+  assert.equal(existsSync(path.join(path.dirname(first.taskFile!), 'artifacts/shot.png')), false);
+  const retained = await readRetainedRunBundle(retentionStore, first.artifactBundle!, first.id);
+  assert.ok(existsSync(path.join(retained.directory, `tasks/${first.id}/artifacts/shot.png`)));
 
   const before = readFileSync(first.taskFile!, 'utf8');
   write('TASK.md', '# Changed\n\n## Description\n\nOther.\n');

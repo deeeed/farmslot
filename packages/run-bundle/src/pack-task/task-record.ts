@@ -88,7 +88,7 @@ export function readSignal(raw: string): TaskSignal {
   const signal = jsonObject(raw, 'SIGNAL.json');
   if (signal.status === 'running')
     refusePack(
-      'the task is still running. End it with `./mark complete` or `./mark blocked "<reason>"`.',
+      'the task is still running. End it with `./mark complete` or `./mark blocked --reason "<text>"`.',
     );
   if (typeof signal.status !== 'string' || !isTerminalWorkerSignalStatus(signal.status))
     refusePack('SIGNAL.json has no terminal status.');
@@ -216,16 +216,29 @@ function ledgerCriterion(row: AcceptanceCriterionStatus): AcceptanceCriterionSta
   };
 }
 
+/** Schema 2 requires the capture state, which `AcceptanceStatusLedger` does not declare. */
+function ledgerRecording(recording: unknown) {
+  if (!isRecord(recording) || !Array.isArray(recording.segments)) return {};
+  const segments = recording.segments.filter(isRecord).map((segment) => ({
+    videoPath: segment.videoPath,
+    videoDigest: segment.videoDigest,
+    ...(typeof segment.timelinePath === 'string' ? { timelinePath: segment.timelinePath } : {}),
+  }));
+  return { recording: { status: recording.status, segments } };
+}
+
 /** The ledger as the skill reported it. The gateway does not claim to have verified it. */
 export function readAcceptance(raw: string): AcceptanceStatusLedger {
   const file = 'artifacts/acceptance-status.json';
   const ledger = jsonObject(raw, file);
   const valid = (value: unknown): value is AcceptanceStatusLedger =>
     validateAcceptanceStatusLedger(value).length === 0;
+  const recording = ledgerRecording(ledger.recording);
   if (!valid(ledger)) refusePack(`${file} is not a valid acceptance ledger.`);
   return {
     schemaVersion: ledger.schemaVersion,
     ...(ledger.recipeRunId ? { recipeRunId: ledger.recipeRunId } : {}),
+    ...recording,
     criteria: ledger.criteria.map(ledgerCriterion),
   };
 }

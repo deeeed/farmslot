@@ -126,6 +126,8 @@ function scrubText(
 ): string {
   // Repeated keys are judged on the bytes as they are on disk.
   const { text, refused } = context.scrubber.text(context.replacePaths(content), kind);
+  if (refused === 'duplicate-json-key')
+    refusePack(`${label} repeats a key inside one JSON object.`);
   if (refused) refusePack(`${label} matches ${refused}.`);
   return text;
 }

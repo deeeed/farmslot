@@ -132,7 +132,6 @@ export function registerRunsCommand(program: Command): void {
       const { client, output } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
       try {
-        const farmslotRoot = resolveRootFlag(opts.root);
         const mode = resolveRunsImportMode(opts);
         const useGateway = Boolean(cmd.optsWithGlobals().gateway || cmd.optsWithGlobals().url);
         const label = `Importing ${path.basename(bundlePath)}`;
@@ -154,7 +153,7 @@ export function registerRunsCommand(program: Command): void {
           if (showNotice) process.stderr.write(`${label}…`);
           try {
             result = await importBundle({
-              farmslotRoot,
+              farmslotRoot: resolveRootFlag(opts.root),
               bundlePath: path.resolve(bundlePath),
               mode,
               force: opts.force,

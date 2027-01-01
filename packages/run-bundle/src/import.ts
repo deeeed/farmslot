@@ -349,7 +349,7 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
     historySource,
     decisionHistoryFile(importRecordPath(runsDir, next.id, request.mode)),
   );
-  await materializeRunBundle({
+  const { missingData } = await materializeRunBundle({
     store: await context.openStore(),
     farmslotRoot: request.farmslotRoot,
     run: next,
@@ -358,7 +358,7 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
     stagingBytes: artifacts.reduce((bytes, artifact) => bytes + artifact.sizeBytes, 0) * 2,
     manifestDigest: next.output?.manifestDigest ?? sha256Text(JSON.stringify(artifacts)),
     captureKey: `import:${manifest.bundleId}:${next.id}`,
-    commit: async (ref, missingData) => {
+    commit: async (ref, unretained) => {
       next = {
         ...next,
         artifactBundle: ref,
@@ -367,7 +367,7 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
               output: {
                 ...next.output,
                 artifactBundle: ref,
-                retentionMissingData: missingData,
+                retentionMissingData: unretained,
               },
             }
           : {}),
@@ -383,12 +383,14 @@ async function saveStagedRun(context: ImportContext, { entry, run, historySource
           : {}),
       };
       persist();
-      for (const artifact of artifacts) {
-        if (isRunBundleMedia(artifact.path))
-          rmSync(path.join(taskDir, artifact.path), { force: true });
-      }
     },
   });
+  // `commit` also runs before the media transfer, so the copies go only once that has finished.
+  const unavailable = new Set(missingData.map((entry) => entry.slice(entry.indexOf(':') + 1)));
+  for (const artifact of artifacts) {
+    if (isRunBundleMedia(artifact.path) && !unavailable.has(artifact.path))
+      rmSync(path.join(taskDir, artifact.path), { force: true });
+  }
 }
 
 async function importRuns(context: ImportContext): Promise<RunBundleImportResult> {
