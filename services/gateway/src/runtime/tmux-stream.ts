@@ -1,25 +1,15 @@
 // tmux-stream.ts — Poll tmux capture-pane for terminal data, stream to subscribed clients
 
 import { NodeLinkFailure, type TerminalData } from '@farmslot/protocol';
-import { currentProjectSources } from '@farmslot/slot-config';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
-import {
-  execArgvOnSlot,
-  execOnSlot,
-  type ExecOptions,
-  runsInGatewayProcess,
-} from '../core/exec.js';
-import { currentSlotCommandExecutor } from '../core/exec-scope.js';
-import { readSlotRow } from '../core/state.js';
+import { execOnSlot, type ExecOptions } from '../core/exec.js';
+import { lazyImport } from '../core/lazy-import.js';
 import { pasteTmuxText, shellQuote, tmuxSendTextCommand, tmuxShellSnippet } from '../core/tmux.js';
-import { getNode } from '../fleet/machine-registry.js';
-import { usesNodeLink } from '../fleet/node-link-policy.js';
-import { forgetNodeLinkTmux, nodeLinkTmuxBinary } from '../fleet/node-link-tmux.js';
-import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { sendRunnerPrompt } from '../runners/registry.js';
 
-import { isUnknownNodeMethodError } from './terminal-scroll.js';
+// Loaded lazily so partial-mock tests of sendKeys do not pull node-link or state at module load.
+const loadNodeCapture = lazyImport(() => import('./tmux-stream-node.js'));
 
 export type TerminalDataHandler = (data: TerminalData) => void;
 
@@ -91,96 +81,16 @@ function normalizeCaptureLines(lines: number | undefined): number | undefined {
   return Math.min(Math.floor(lines), 999_999);
 }
 
-function captureSlotFence(row: Readonly<Record<string, unknown>> | null): string {
-  return JSON.stringify([
-    row?.slot_epoch,
-    row?.current_run_id ?? null,
-    row?.handoff_run_id ?? null,
-    row?.cleanup_run_id ?? null,
-  ]);
-}
-
-async function capturePaneViaNode(
-  vars: SlotVars,
-  session: string,
-  lines: number | undefined,
-  linkedTmux: string | undefined,
-): Promise<{ ok: boolean; lines: string[] } | undefined> {
-  if (
-    runsInGatewayProcess(vars) ||
-    currentSlotCommandExecutor() ||
-    currentProjectSources() ||
-    !usesNodeLink(vars.machine)
-  ) {
-    return undefined;
-  }
-  const node = getNode(vars.machine);
-  if (!node || !node.observationAuthority?.()) return undefined;
-  if (node.nodeLink?.ephemeralCapture === 1) {
-    const tmux = linkedTmux ?? (await nodeLinkTmuxBinary(vars.machine));
-    const argv = [tmux, 'capture-pane', '-t', session, '-p'];
-    if (lines !== undefined) argv.push('-S', `-${lines}`);
-    const result = await execArgvOnSlot(vars, argv, {
-      timeout: 5000,
-      noRetry: true,
-      nodeLinkLane: 'control',
-      nodeLinkMode: 'ephemeral',
-      environment: 'login',
-    });
-    if (result.spawnErrorCode === undefined) {
-      return {
-        ok: result.exitCode === 0,
-        lines: result.exitCode === 0 ? result.stdout.split('\n') : [],
-      };
-    }
-    // Tmux moved since the node reported it; fall back to the shell lookup path.
-    forgetNodeLinkTmux(vars.machine);
-    return undefined;
-  }
-  try {
-    const expectedFence = captureSlotFence(await readSlotRow(vars.slotId));
-    const payload = (await sendNodeRequest(
-      node,
-      'tmux.capture',
-      { session, lines: lines ?? 200 },
-      { timeout: 5000, requireSameConnection: true },
-    )) as { lines?: unknown };
-    if (
-      getNode(vars.machine) !== node ||
-      !node.observationAuthority?.() ||
-      captureSlotFence(await readSlotRow(vars.slotId)) !== expectedFence
-    ) {
-      throw new NodeLinkFailure(
-        'STALE_AUTHORITY',
-        'Workspace or enrolled node changed during terminal capture.',
-      );
-    }
-    if (Array.isArray(payload?.lines)) {
-      const captured = payload.lines.filter((line): line is string => typeof line === 'string');
-      return { ok: captured.length > 0, lines: captured };
-    }
-    return undefined;
-  } catch (err) {
-    // Older/minimal node fixtures that do not serve tmux.capture fall back to execOnSlot.
-    if (
-      isUnknownNodeMethodError(err) ||
-      (err instanceof Error && 'code' in err && err.code === 'UNSUPPORTED_OPERATION')
-    ) {
-      return undefined;
-    }
-    throw err;
-  }
-}
-
 export async function capturePaneWithStatus(
   slotId: string,
   session: string,
   lines?: number,
   options?: CapturePaneOptions,
-): Promise<{ ok: boolean; lines: string[] }> {
+): Promise<{ ok: boolean; lines: string[]; staleAuthority?: boolean }> {
   const boundedLines = normalizeCaptureLines(lines);
   try {
     const vars = options?.vars ?? (await loadSlotVars(slotId));
+    const { capturePaneViaNode } = await loadNodeCapture();
     const direct = await capturePaneViaNode(vars, session, boundedLines, options?.linkedTmux);
     if (direct) return direct;
     const parts = ['capture-pane', '-t', shellQuote(session), '-p'];
@@ -193,12 +103,13 @@ export async function capturePaneWithStatus(
       lines: result.exitCode === 0 ? result.stdout.split('\n') : [],
     };
   } catch (err) {
+    const staleAuthority = err instanceof NodeLinkFailure && err.code === 'STALE_AUTHORITY';
     // tmux capture-pane can fail when the session/pane is gone (slot released,
     // window closed); return empty to let the poll skip this cycle gracefully.
     console.warn(
       `[tmux-stream] capture-pane failed for ${slotId} target=${session}: ${(err as Error).message}`,
     );
-    return { ok: false, lines: [] };
+    return { ok: false, lines: [], ...(staleAuthority ? { staleAuthority: true } : {}) };
   }
 }
 

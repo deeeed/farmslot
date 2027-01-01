@@ -84,10 +84,11 @@ export async function runTerminalSnapshot(
           timestamp: Date.now(),
         };
       }
-      // Only walk alias candidates when resolveSession supplied the default session; a pinned
-      // run context whose session is gone must never silently return another session's pane.
+      // Only walk alias candidates when resolveSession supplied the default session and the
+      // capture did not fail due to an authority/owner change; otherwise stop immediately so a
+      // successor owner's alias pane is never returned.
       let lines: string[] = [''];
-      if (usedResolveSession) {
+      if (usedResolveSession && !direct.staleAuthority) {
         const fallbackSession = await resolveTmuxSession(params.slotId, vars, { strict: true });
         if (fallbackSession !== resolved.session) {
           lines = await snapshot(params.slotId, fallbackSession, linesCount, { vars, linkedTmux });
