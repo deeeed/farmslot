@@ -170,8 +170,9 @@ tmux new-session -d -e FARMSLOT_HOME="$FARMSLOT_HOME" \
   -e FARMSLOT_NATIVE_SESSION_ID="$FARMSLOT_NATIVE_SESSION_ID" ./helper.sh
 ```
 
-With only the session id, the CLI uses the `~/.farmslot*` home that records that session, and refuses
-the default home's sign-in when no single home does. With neither, the pane is an ordinary shell of
+With only the session id, the CLI uses the farm home the native host recorded for that session. It
+searches `~/.farmslot*` and the installation's saved home, and refuses the active profile when it
+finds no single answer. A checkout's own `.env` still chooses its home. With neither, the pane is an ordinary shell of
 this OS user and signs in as one. `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID` configures the node and never
 chooses who the CLI signs in as.
 

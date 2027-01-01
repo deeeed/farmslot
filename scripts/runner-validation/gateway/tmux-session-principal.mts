@@ -169,7 +169,7 @@ try {
   // Loop 6 claimed slots from tmux: the claim was recorded under the person, so the session could
   // not release it.
   const claim = { slotId: slot, sessionId: 'loop-claim', executionNodeId: session.executionNodeId };
-  const [human, lane, bareId, explicit, unknown, claimed] = await Promise.all([
+  const [human, lane, bareId, explicit, unknown, unknownStatus, claimed] = await Promise.all([
     inTmux({}, whoami),
     inTmux(identity, whoami),
     inTmux({ FARMSLOT_NATIVE_SESSION_ID: session.id }, whoami),
@@ -178,9 +178,10 @@ try {
       'rpc',
       'fleet.status',
     ]),
+    inTmux({ FARMSLOT_NATIVE_SESSION_ID: 'not-recorded-here' }, whoami),
     inTmux(identity, ['rpc', 'slot.claimManual', JSON.stringify(claim)]),
   ]);
-  const replies = { human, lane, bareId, explicit, unknown, claimed };
+  const replies = { human, lane, bareId, explicit, unknown, unknownStatus, claimed };
   await writeJson(path.join(evidence, 'replies.json'), replies);
   note('tmux calls answered');
   proven.humanShell = connectedAs(human);
@@ -194,6 +195,7 @@ try {
   // A session no home records is refused before any credential is sent.
   assert.notEqual(unknown.status, 'ok');
   assert.match(JSON.stringify(unknown), /FARMSLOT_HOME is missing in native session/);
+  assert.match(JSON.stringify(unknownStatus), /FARMSLOT_HOME is missing in native session/);
   proven.unrecordedSession = 'refused';
 
   assert.equal(claimed.reservation?.principalId, 'test-automation', JSON.stringify(claimed));
