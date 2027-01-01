@@ -195,6 +195,7 @@ export function sessionRowView(
   const state = record.current?.state ?? 'closed';
   const children = roles.lead?.childCount ?? 0;
   const { task } = layers;
+  const panes = paneCountLabel(record);
   const secondaryReposBadge: SessionRowBadge | undefined = secondaryCount
     ? {
         label: formatSecondaryReposBadge(secondaryCount),
@@ -227,9 +228,7 @@ export function sessionRowView(
     ...(prStackBadge ? { prStackBadge } : {}),
     ...(layers.observableWork ? { work: layers.observableWork } : {}),
     chips: [
-      ...(record.ref.entity === 'terminal' && record.executionCount > 1
-        ? [counted(record.executionCount, 'pane')]
-        : []),
+      ...(panes ? [panes] : []),
       ...(children
         ? [
             `${counted(children, 'child', 'children')}${attention.descendantCount ? ` · ${attention.descendantCount} need you` : ''}`,
@@ -245,6 +244,11 @@ export function sessionRowView(
       ...leases,
     ],
   };
+}
+
+/** How many panes a tmux session has, when it has more than one. */
+export function paneCountLabel({ executionCount, ref }: WorkbenchRecord): string {
+  return ref.entity === 'terminal' && executionCount > 1 ? counted(executionCount, 'pane') : '';
 }
 
 export function attentionLabel(reason: string): string {

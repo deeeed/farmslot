@@ -25,7 +25,7 @@ const STATE = `const count=f=>Number(text(id('workbench-facet-'+f)?.querySelecto
     terminal:all.some(e=>e.tagName==='TERMINAL-VIEW'&&shown(e)),
     errors:all.filter(e=>e.getAttribute('role')==='alert'&&shown(e)).map(text)};`;
 
-const IDLE = ['promo-demo-1', 'bare-shell'];
+const IDLE = ['promo-demo-1', 'bare-shell', 'build log'];
 const isIdle = (name) => IDLE.includes(name);
 const tmuxRows = ({ rows }) => rows.filter((row) => row.startsWith('tmux:')).sort();
 
@@ -65,8 +65,13 @@ async function proveGateway(call) {
   const agent = browsed.rows.find(({ ref }) => ref.tmuxSession === 'demo-agent');
   assert.equal(agent.executionCount, 2);
   const { workers } = await call('tmux.worker.list', {});
-  const panes = workers.filter(({ ref }) => ref.session === 'demo-agent');
-  assert.equal(panes[0].active, false, 'the first listed pane has no focus');
+  const [first] = workers.filter(({ ref }) => ref.session === 'demo-agent');
+  assert.equal(first.active, false, 'the first listed pane has no focus');
+  assert.notEqual(first.ref.target, agent.current.tmuxTarget, 'nor is it the main pane');
+
+  const { nodeId } = first.ref;
+  const spaced = await call('workbench.get', { key: `terminal:${nodeId}/build log` });
+  assert.equal(spaced.record.title, 'build log', 'a name with a space opens its details');
 
   const searched = await list({ query: 'demo state:active' });
   assert.deepEqual(searched.names, ['demo-agent', 'promo-demo-1']);
@@ -75,7 +80,7 @@ async function proveGateway(call) {
   return { browsed: browsed.counts, searched: searched.counts, current: agent.current };
 }
 
-async function proveWorkbench({ page, drive }, name) {
+async function proveWorkbench({ page, drive }, name, target) {
   const { click, type, reach, shot } = drive;
   await open({ page }, '#sessions?facet=all');
   const browsed = await reach((s) => tmuxRows(s).includes('tmux:demo-agent'), `${name} browse`);
@@ -98,19 +103,20 @@ async function proveWorkbench({ page, drive }, name) {
   assert.deepEqual(inspected.errors, []);
   await shot(`${name}-3-inspect`);
 
-  await click("id('workbench-search-input')");
+  await open({ page }, '#sessions?facet=all');
+  await type("id('workbench-search-input')", 'demo-agent');
+  await reach((s) => s.rows.length === 1, `${name} one match`);
   await page.session.call('Input.dispatchKeyEvent', {
     type: 'keyDown',
     key: 'Enter',
     code: 'Enter',
   });
   await page.session.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter' });
-  const [, first] = searched.rows[0].split(':');
   const opened = await reach((s) => s.hash.includes('worker=') && s.terminal, `${name} Enter`);
-  const ref = decodeURIComponent(opened.hash);
-  assert.match(ref, new RegExp(first), 'Enter opens the first match');
+  const ref = JSON.parse(new URLSearchParams(opened.hash.split('?')[1]).get('worker'));
+  assert.deepEqual([ref.session, ref.target], ['demo-agent', target], 'Enter opens the main pane');
   await shot(`${name}-4-enter-opens`);
-  log(`${name} workbench`, JSON.stringify({ counts: browsed.counts, rows: browsed.rows, first }));
+  log(`${name} workbench`, JSON.stringify({ counts: browsed.counts, rows: browsed.rows, target }));
 }
 
 /** Classic hides idle shells until a search asks for one. */
@@ -135,7 +141,7 @@ async function prove({ call, page, drive }) {
     ['phone', 390, 844, true],
   ]) {
     await resize(page, width, height, mobile);
-    await proveWorkbench({ page, drive }, name);
+    await proveWorkbench({ page, drive }, name, gateway.current.tmuxTarget);
   }
   await resize(page, 1440, 900, false);
   await proveClassic({ page, drive });

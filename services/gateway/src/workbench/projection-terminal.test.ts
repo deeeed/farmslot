@@ -205,10 +205,14 @@ test('searching All finds every match, idle shells included', () => {
 
 test('every facet count is the number of rows that facet returns', () => {
   for (const query of [undefined, 'state:active', 'demo', 'demo state:active', 'kind:terminal'])
-    for (const facet of WORKBENCH_FACETS) {
-      const { counts, rows } = list(farm(), { facet, ...(query ? { query } : {}) });
-      assert.equal(counts[facet], rows.length, `${facet} for ${query ?? 'no query'}`);
-    }
+    for (const kind of [undefined, 'run', 'native', 'terminal'] as const)
+      for (const facet of WORKBENCH_FACETS) {
+        const view = { ...(kind ? { kind } : {}), ...(query ? { query } : {}) };
+        const { counts, rows } = list(farm(), { facet, ...view });
+        assert.equal(counts[facet], rows.length, `${facet} for ${JSON.stringify(view)}`);
+        if (facet === 'all') assert.equal(list(farm(), view).rows.length, rows.length);
+      }
+  assert.equal(list(farm(), { kind: 'terminal' }).counts.all, 4, 'idle shells were asked for');
   assert.deepEqual(names(farm(), { facet: 'tmux' }), [
     'bare',
     'demo-agent',

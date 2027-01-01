@@ -49,7 +49,16 @@ test('workbenchRowKey and parseWorkbenchRowKey round-trip all three entity kinds
     tmuxSession: 'dev-shell',
   });
 
+  for (const tmuxSession of ['build log', 'team/build', '_x', '日本'])
+    assert.deepEqual(parseWorkbenchRowKey(`terminal:mini/${tmuxSession}`), {
+      entity: 'terminal',
+      executionNodeId: 'mini',
+      tmuxSession,
+    });
+
   // Invalid keys fail closed
+  assert.equal(parseWorkbenchRowKey('terminal:mini/'), null);
+  assert.equal(parseWorkbenchRowKey('terminal:bad node/build'), null);
   assert.equal(parseWorkbenchRowKey('native:local/NOT-A-UUID'), null);
   assert.equal(
     parseWorkbenchRowKey('native:local/11111111-2222-3333-4444-555555555555/extra'),

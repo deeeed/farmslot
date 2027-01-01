@@ -132,23 +132,20 @@ export function queryWorkbenchProjection(
 
   // Principal scoping happens before facet counts and pagination.
   const scoped = principalScopedItems(snapshot.items);
-  const queryMatched = scoped.filter((item) =>
-    matchesWorkbenchQuery(item.record, item.searchMeta, params.query),
+  // `kind` narrows the counts too, so each count is the rows that facet returns in this view.
+  const queryMatched = scoped.filter(
+    (item) =>
+      (!params.kind || item.record.ref.entity === params.kind) &&
+      matchesWorkbenchQuery(item.record, item.searchMeta, params.query),
   );
-  const searching = hasUserSearchFilter(params.query);
+  // The kind filter asks for one sort of row, exactly as a typed `kind:` does.
+  const searching = params.kind !== undefined || hasUserSearchFilter(params.query);
   const counts = computeFacetCounts(queryMatched, searching);
 
-  const explicitTerminalRequest =
-    params.kind === 'terminal' ||
-    params.query?.kind === 'terminal' ||
-    params.facets.includes('tmux');
-  const activeFacets: WorkbenchFacet[] =
-    params.facets.length > 0 ? params.facets : explicitTerminalRequest ? [] : ['all'];
-
-  const filtered = queryMatched.filter((item) => {
-    if (params.kind && item.record.ref.entity !== params.kind) return false;
-    return activeFacets.every((facet) => matchesFacet(item, facet, searching));
-  });
+  const facets: WorkbenchFacet[] = params.facets.length > 0 ? params.facets : ['all'];
+  const filtered = queryMatched.filter((item) =>
+    facets.every((facet) => matchesFacet(item, facet, searching)),
+  );
 
   filtered.sort(compareItems);
 

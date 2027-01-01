@@ -422,10 +422,11 @@ export function parseWorkbenchRowKey(value: unknown): WorkbenchEntityRef | null 
   if (value.startsWith('terminal:')) {
     const body = value.slice('terminal:'.length);
     const slash = body.indexOf('/');
-    if (slash <= 0 || slash !== body.lastIndexOf('/')) return null;
+    if (slash <= 0) return null;
     const executionNodeId = body.slice(0, slash);
+    // tmux allows spaces, slashes and any script in a name; control characters are refused above.
     const tmuxSession = body.slice(slash + 1);
-    if (!SAFE_SEGMENT_RE.test(executionNodeId) || !SAFE_SEGMENT_RE.test(tmuxSession)) return null;
+    if (!SAFE_SEGMENT_RE.test(executionNodeId) || !tmuxSession) return null;
     return { entity: 'terminal', executionNodeId, tmuxSession };
   }
   return null;

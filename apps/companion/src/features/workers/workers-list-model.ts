@@ -225,7 +225,7 @@ export function formatSubBarFilterSummary(params: {
 }): SubBarFilterSummary {
   const { activeFacetCount, facet, kind, needsYouCount } = params;
   const base = SHORT_FACET_LABELS[facet];
-  // Facet counts are computed before `kind` filtering, so omit the count when `kind` narrows it.
+  // An older gateway counts before `kind` filtering, so omit the count when `kind` narrows it.
   const countSuffix =
     activeFacetCount !== undefined && facet !== 'all' && kind === 'all'
       ? ` ${activeFacetCount}`
