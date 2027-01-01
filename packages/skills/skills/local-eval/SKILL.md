@@ -63,6 +63,19 @@ Pick warm while you are still fixing the recipe itself; switch to blind once it 
 
 Eval methods are RPC-only today. Create the experiment once per case. Proof admission requires the problem text in `objective`, the ordered criteria, and the GitHub repository holding both commits; the gateway reads them from GitHub, so push the branch first.
 
+List the project's QA profiles and its default judge. Both come from `project.json` through the gateway:
+
+```bash
+farmslot rpc config.project '{"project":"<project>"}' | node -e '
+  const { project } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  for (const { id, title } of project.qa?.profiles ?? []) console.log("qaProfileId:", id, "-", title);
+  console.log("default profile:", project.qa?.default_profile ?? "none");
+  const { runner, model } = project.review ?? {};
+  console.log("default judge:", runner ?? "codex", (runner && model) || "(runner default)");'
+```
+
+Pick the `id` whose title matches the case, for example a PR profile for a PR. You can omit `qaProfileId` only when the project has a default profile or exactly one profile.
+
 ```bash
 farmslot rpc eval.experiment.create '{
   "project": "<project>",
@@ -89,10 +102,20 @@ farmslot rpc eval.trial.start '{
   "project": "<project>",
   "experimentManifestPath": "<path>",
   "label": "A: <model-a>",
-  "axes": { "model": { "name": "<model-a>" } },
-  "model": "<model-a>"
+  "axes": { "runner": { "name": "<runner-a>" }, "model": { "name": "<model-a>" } },
+  "runner": "<runner-a>",
+  "model": "<model-a>",
+  "reviewRunner": "<judge-runner>",
+  "reviewModel": "<judge-model>",
+  "slotId": "<slot-id>"
 }'
 ```
+
+- **Slot:** `slotId` is optional and pins the trial to that slot. Omit it for automatic selection, which can pick a slot on another machine if the gateway has one.
+- **Judge:** `reviewRunner` and `reviewModel` are optional. **Omit both and the project's default judge is used, which may be a metered hosted model such as `litellm/...`, even when the worker is local.** For a local-only run, set both to a local runner and model. Set them together: a runner alone can fall back to that runner's default model. To run without a judge, send `"review": false` and neither field.
+- **Judging must be on:** the judge runs only when the project's `project.json` has `review.enabled: true`. The two fields do not turn it on, and `config.project` does not return the flag.
+- **Same model as worker and judge:** the verdict is the model grading its own work. Treat it as a smoke signal and check the evidence yourself. For an A/B, use one judge for both sides, ideally a model that is neither A nor B.
+- A judge you set is fixed when the trial starts; start a new trial to change it. The project default is read when judging begins, so a config edit during the trial can change it.
 
 Repetitions of the same candidate need `"repeat": true` and a distinct, stable `"trialId"` each (`a-1`, `a-2`). Without a `trialId`, every repeated call creates a new trial.
 
@@ -119,6 +142,17 @@ Read, in this order:
 3. The judge verdict and findings in the `review` step outputs of `run.steps`, with retained artifacts in `candidatePackage.reviewEvidence` and worker claims in `candidatePackage.outcomeClaims`. `run.metrics.outcome: "unjudged"` means review was off; it counts as neither pass nor fail.
 4. `candidatePackage.metrics`: worker duration, turns, tokens, cost estimate. Unknown cost stays unknown, never zero.
 5. `missingData`: evidence the worker did not produce. Missing is a result, not a gap to fill by hand.
+
+Open the screenshots and other retained files. The `artifacts/...` paths in the package are relative to the run's retained bundle, and media may be missing from the task directory. Once sign-in is set up on the gateway, `/api/run-artifact` returns `401` to a request without a credential, such as a plain `curl`; do not paste a token into a URL. Export the bundle instead, since `farmslot rpc` signs in with your gateway profile:
+
+```bash
+out="$(mktemp -d)"
+farmslot rpc run.bundle.export '{"runId":"<run-id>","outputPath":"'"$out"'/trial.farmrun"}' > "$out/export.json"
+tar -xf "$out/trial.farmrun" -C "$out"
+find "$out/tasks" -type f \( -name '*.png' -o -name '*.webp' -o -name '*.mp4' \)
+```
+
+The gateway writes `outputPath` on its own host, so run this on the gateway machine. The archive is zstd-compressed: macOS `tar` reads it, GNU `tar` needs `zstd` installed. Files land under `$out/tasks/<run-id>/` at the same `artifacts/...` paths, judge files included. Export only reads the run.
 
 Compare A and B only on eligible trials of the same case: one experiment for a model A/B, sibling experiments for a library A/B. Report counts with repeats, for example `B 3/3 eligible pass vs A 1/3`, never a single-run win.
 

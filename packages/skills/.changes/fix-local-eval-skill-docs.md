@@ -1,0 +1,1 @@
+- `local-eval` now shows how to list QA profiles, choose the judge, pin a slot and open a trial's screenshots. It warns that the project's default judge may be a metered model.
