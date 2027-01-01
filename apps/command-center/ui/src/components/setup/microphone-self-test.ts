@@ -1,6 +1,8 @@
 // The checklist's microphone test: 2 seconds of sound, then the speech engines dictation can use.
 import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
 
+// Recorded speech of this app's own, for a gateway that must not hear the reader.
+import sampleClipUrl from '../../assets/voice-test.wav?inline';
 import {
   diagnoseMicrophone,
   readMicrophoneSurroundings,
@@ -18,8 +20,6 @@ import {
 } from '../chat/voice/voice-recorder.js';
 
 const CAPTURE_MS = 2_000;
-/** Recorded speech of this app's own, for a gateway that must not hear the reader. */
-const SAMPLE_CLIP_URL = new URL('../../assets/voice-test.wav', import.meta.url).href;
 
 export interface SelfTestLine {
   ok: boolean;
@@ -102,12 +102,12 @@ async function capture(
 
 async function askGateway(
   engine: VoiceEngine,
-  clip: () => Promise<Blob> | Blob,
+  clip: () => Blob,
   signal: AbortSignal,
 ): Promise<SelfTestLine> {
   try {
     const transcribe = await engine.prepare();
-    await transcribe?.(await clip(), {}, undefined, signal);
+    await transcribe?.(clip(), {}, undefined, signal);
     return { ok: true, message: "The gateway's speech-to-text answered." };
   } catch (cause) {
     return { ok: false, message: `The gateway's speech-to-text failed: ${reason(cause)}` };
@@ -124,10 +124,9 @@ async function askDevice(engine: VoiceEngine): Promise<SelfTestLine> {
   }
 }
 
-async function sampleClip(): Promise<Blob> {
-  const answer = await fetch(SAMPLE_CLIP_URL);
-  if (!answer.ok) throw new Error(`the sample clip did not load (HTTP ${answer.status})`);
-  return new Blob([await answer.arrayBuffer()], { type: 'audio/wav' });
+function sampleClip(): Blob {
+  const encoded = atob(sampleClipUrl.slice(sampleClipUrl.indexOf(',') + 1));
+  return new Blob([Uint8Array.from(encoded, (char) => char.charCodeAt(0))], { type: 'audio/wav' });
 }
 
 /** Never throws: whatever goes wrong is the answer. Undefined when `signal` ended it. */
