@@ -160,6 +160,21 @@ Set each machine pool's `env.FARMSLOT_HOME` to its service profile home; worker
 launches and deployment verification use that existing override. The service
 profile must match the exact node gateway URL, including its host and path.
 
+### Helpers a session starts in tmux
+
+tmux gives a pane the tmux server's environment, not the caller's. A helper that a chat session starts
+there loses `FARMSLOT_HOME`, and with it the session's sign-in. Pass both variables:
+
+```bash
+tmux new-session -d -e FARMSLOT_HOME="$FARMSLOT_HOME" \
+  -e FARMSLOT_NATIVE_SESSION_ID="$FARMSLOT_NATIVE_SESSION_ID" ./helper.sh
+```
+
+With only the session id, the CLI uses the `~/.farmslot*` home that records that session, and refuses
+the default home's sign-in when no single home does. With neither, the pane is an ordinary shell of
+this OS user and signs in as one. `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID` configures the node and never
+chooses who the CLI signs in as.
+
 ## Device keys
 
 A device session can be bound to a key that never leaves the device
