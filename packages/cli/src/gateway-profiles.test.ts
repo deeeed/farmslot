@@ -428,6 +428,27 @@ test('resolveGatewayTarget honors FARMSLOT_URL ahead of GW_URL, reuses matching 
     name: 'GW_URL',
     url: 'wss://remote.example:7777',
   });
+  assert.deepEqual(resolveEnvGatewayUrl({ GATEWAY_URL: 'wss://remote.example:7777' }), {
+    name: 'GATEWAY_URL',
+    url: 'wss://remote.example:7777',
+  });
+  assert.deepEqual(resolveGatewayTarget({}, { GATEWAY_URL: 'ws://localhost:8844' }, profiles), {
+    url: 'ws://localhost:8844',
+    source: 'env',
+  });
+  assert.deepEqual(
+    resolveGatewayTarget({}, { GATEWAY_URL: 'wss://remote.example:7777' }, profiles),
+    {
+      url: 'wss://remote.example:7777',
+      credential: { token: 'remote-secret' },
+      profileName: 'remote',
+      source: 'env',
+    },
+  );
+  assert.throws(
+    () => resolveGatewayTarget({}, { GATEWAY_URL: 'wss://unknown.example:7777' }, profiles),
+    /No stored gateway profile matches GATEWAY_URL/,
+  );
   assert.equal(resolveEnvGatewayUrl({}), undefined);
 });
 

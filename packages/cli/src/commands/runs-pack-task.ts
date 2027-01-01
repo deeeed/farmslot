@@ -21,6 +21,7 @@ function refuseUnreadable(): never {
 interface PackTaskOptions {
   output?: string;
   transcript?: string;
+  reviewDir?: string;
   project?: string;
   repo?: string;
 }
@@ -30,7 +31,14 @@ export function registerRunsPackTaskCommand(runs: Command): void {
     .command('pack-task <task-dir>')
     .description('Pack a finished skill task that has no gateway run as a .farmrun, offline')
     .option('-o, --output <path>', 'Archive to write (default: ./<task-dir-name>.farmrun)')
-    .option('--transcript <path>', 'Runner session JSONL to include (Claude, Codex or Pi)')
+    .option(
+      '--transcript <path>',
+      'Runner session JSONL to include (Claude, Codex, Pi or Antigravity)',
+    )
+    .option(
+      '--review-dir <path>',
+      'External blind review directory to attach (feedback.md, result.json, REVIEW.md)',
+    )
     .option('--project <name>', 'Project, instead of the one in inputs/handoff.json')
     .option('--repo <owner/repo>', 'Repository, instead of the one in inputs/handoff.json')
     .action(async (taskDir: string, opts: PackTaskOptions, cmd: Command) => {
@@ -45,6 +53,7 @@ export function registerRunsPackTaskCommand(runs: Command): void {
           taskDir: path.resolve(taskDir),
           outputPath: opts.output,
           transcriptPath: opts.transcript,
+          reviewDir: opts.reviewDir,
           project: opts.project,
           repo: opts.repo,
           scrubber: taskScrubber(await traceScrubInputs(hostScrubStores()).catch(refuseUnreadable)),

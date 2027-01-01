@@ -8,6 +8,8 @@ import type { GatewayAuthRuntime } from '../security/auth.js';
 import { isDpopRoute, serveDpopRoute } from '../security/dpop-http.js';
 import { handleGitHubWebhook, handleJiraWebhook } from '../webhook.js';
 
+import { isRunBundleImportHttpRoute, serveRunBundleImportHttpRequest } from './run-bundle-http.js';
+
 export interface InboundRoute {
   metric: GatewayHttpMethod;
   label: string;
@@ -32,6 +34,12 @@ export function inboundRoute(
       metric: 'http.auth-session',
       label: 'auth-session',
       serve: () => serveDpopRoute(req, res, runtime),
+    };
+  if (isRunBundleImportHttpRoute(req.url))
+    return {
+      metric: 'http.run-bundle-import',
+      label: 'run-bundle-import',
+      serve: () => serveRunBundleImportHttpRequest(req, res, runtime),
     };
   if (req.method !== 'POST') return undefined;
   if (req.url === '/webhook/github')

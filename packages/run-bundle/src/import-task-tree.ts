@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import type { RunBundleEntryMeta, RunBundleManifest } from '@farmslot/protocol';
@@ -67,6 +67,12 @@ function copyListedTaskTreeFiles(input: {
   }
 }
 
+export interface RestoredTaskTree {
+  taskFile: string;
+  /** Set when this call created the task directory (and owns rolling it back on import failure). */
+  createdDir?: string;
+}
+
 export function restoreTaskTree(input: {
   bundleDir: string;
   farmslotRoot: string;
@@ -75,7 +81,7 @@ export function restoreTaskTree(input: {
   taskRelativePath?: string;
   /** Names the restored directory when the bundle gives no path. */
   restoreKey: string;
-}): string | null {
+}): RestoredTaskTree | null {
   assertSafeBundleSegment(input.taskKey, 'task key');
   const taskBundleDir = path.join('tasks', input.taskKey).replace(/\\/g, '/');
   const sourceTaskDir = resolvePathInsideRoot(path.resolve(input.bundleDir), taskBundleDir);
@@ -89,12 +95,21 @@ export function restoreTaskTree(input: {
     ? path.dirname(taskRelative)
     : path.join('.sandbox', 'imported', 'tasks', input.restoreKey).replace(/\\/g, '/');
   const destDir = resolvePathInsideRoot(path.resolve(input.farmslotRoot), relativeDir);
-  copyListedTaskTreeFiles({
-    bundleDir: input.bundleDir,
-    manifest: input.manifest,
-    taskKey: input.taskKey,
-    destDir,
-  });
+  const existedBefore = existsSync(destDir);
+  try {
+    copyListedTaskTreeFiles({
+      bundleDir: input.bundleDir,
+      manifest: input.manifest,
+      taskKey: input.taskKey,
+      destDir,
+    });
+  } catch (error) {
+    if (!existedBefore) rmSync(destDir, { recursive: true, force: true });
+    throw error;
+  }
   const taskFileRelative = taskRelative ?? `${relativeDir}/TASK.md`;
-  return resolveTaskFileAbsolute(input.farmslotRoot, taskFileRelative);
+  return {
+    taskFile: resolveTaskFileAbsolute(input.farmslotRoot, taskFileRelative),
+    ...(existedBefore ? {} : { createdDir: destDir }),
+  };
 }

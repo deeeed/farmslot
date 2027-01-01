@@ -277,7 +277,7 @@ function targetForMatchedUrl(
 }
 
 export interface EnvGatewayUrl {
-  name: 'FARMSLOT_URL' | 'GW_URL';
+  name: 'FARMSLOT_URL' | 'GW_URL' | 'GATEWAY_URL';
   url: string;
 }
 
@@ -289,14 +289,16 @@ export function resolveEnvGatewayUrl(
   if (farmslotUrl) return { name: 'FARMSLOT_URL', url: farmslotUrl };
   const gwUrl = env.GW_URL?.trim();
   if (gwUrl) return { name: 'GW_URL', url: gwUrl };
+  const gatewayUrl = env.GATEWAY_URL?.trim();
+  if (gatewayUrl) return { name: 'GATEWAY_URL', url: gatewayUrl };
   return undefined;
 }
 
 /**
  * Resolve which gateway a command targets.
  * Precedence: --url > --gateway <name> > FARMSLOT_URL env > GW_URL env (back-compat) >
- * active profile > default localhost. Explicit URLs reuse only the matching
- * stored profile. FARMSLOT_URL reuses a matching stored profile (or unauthenticated
+ * GATEWAY_URL env > active profile > default localhost. Explicit URLs reuse only the matching
+ * stored profile. FARMSLOT_URL and GATEWAY_URL reuse a matching stored profile (or unauthenticated
  * loopback when no profile matches, e.g. Co-Pilot against a local dev gateway).
  * GW_URL requires a match and never falls back to the active profile or a
  * credential belonging to another gateway.
@@ -365,7 +367,7 @@ function selectGatewayTarget(
     const target = targetForMatchedUrl(envUrl.url, 'env', profiles, credentialFor);
     if (target) return target;
     const unmatched = `No stored gateway profile matches ${envUrl.name} ${shownGatewayUrl(envUrl.url)}; add and log in to a profile for the gateway URL in ${envUrl.name} with farmslot gateway add and farmslot login.${otherHostProfilesNote(envUrl.url, profiles)}`;
-    if (envUrl.name === 'FARMSLOT_URL') {
+    if (envUrl.name === 'FARMSLOT_URL' || envUrl.name === 'GATEWAY_URL') {
       if (URL.canParse(envUrl.url) && isLoopbackHost(new URL(envUrl.url).hostname)) {
         return { url: envUrl.url, source: 'env' };
       }

@@ -55,6 +55,7 @@ export function authorizeGatewayHttp(
 export type GatewayHttpResource =
   | 'file'
   | 'run-artifact'
+  | 'run-bundle-import'
   | 'metrics'
   | 'voice-transcribe'
   | 'clip'

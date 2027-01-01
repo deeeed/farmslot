@@ -1,0 +1,2 @@
+- Honor the active gateway profile and `GATEWAY_URL` in `farmslot runs import`, stream `.farmrun` archives over authenticated HTTP to the target gateway, and add `--local` for direct local filesystem imports.
+- Add `--review-dir <path>` and Antigravity transcript support to `farmslot runs pack-task`.

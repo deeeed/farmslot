@@ -49,7 +49,8 @@ export async function runBundleImport(
     throw new Error('Invalid run.bundle.import params: missing bundlePath');
   // An import extracts in the temp directory, restores task payloads under the checkout, and
   // writes run records and their media into the gateway's stores. Each may be its own volume.
-  const configured = runBundleRetentionSettings(runBundleHome()).storeRoot;
+  const retention = runBundleRetentionSettings(runBundleHome());
+  const configured = retention.storeRoot;
   if (configured) await assertHeavyWriteRootPresent(configured, 'runBundleRetention.storeRoot');
   // The store root the store itself opens; on layout 2 that is the data root's volume.
   for (const dir of [tmpdir(), farmslotRoot(), runsDirectory(), runBundleStoreRoot()])
@@ -59,6 +60,7 @@ export async function runBundleImport(
     bundlePath: params.bundlePath,
     mode: params.mode ?? 'seed',
     force: params.force,
+    retentionPolicy: retention.policy,
   });
   await loadAllRuns();
   // These runs ended elsewhere, so no completion step captures their episode. Advisory: the

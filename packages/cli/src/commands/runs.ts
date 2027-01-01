@@ -5,7 +5,6 @@ import { type Command, Option } from 'commander';
 import {
   exportRunAsPackage,
   exportRunsToBundle,
-  importBundle,
   listBundle,
   resolveFarmslotRoot,
 } from '@farmslot/run-bundle';
@@ -16,7 +15,8 @@ import { createEmitter } from '../envelope.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
-import { resolveRunsExportProfile, resolveRunsImportMode } from './runs-cli-options.js';
+import { resolveRunsExportProfile } from './runs-cli-options.js';
+import { registerRunsImportCommand } from './runs-import.js';
 import { registerRunsPackTaskCommand } from './runs-pack-task.js';
 
 interface ExportOptions {
@@ -26,14 +26,6 @@ interface ExportOptions {
   familyId?: string;
   runId?: string[];
   asPackage?: string;
-  root?: string;
-}
-
-interface ImportOptions {
-  readOnly?: boolean;
-  keepIds?: boolean;
-  mode?: 'reference-only' | 'seed' | 'mirror';
-  force?: boolean;
   root?: string;
 }
 
@@ -52,29 +44,6 @@ function resolveRootFlag(root: string | undefined): string {
 
 type PruneRunListRes = { runs: Array<{ id: string; status: string }> };
 const PRUNE_LIST_PARAMS = { limit: 1000, view: 'summary' } as const;
-
-function printImportResult(
-  output: OutputContext,
-  result: Awaited<ReturnType<typeof importBundle>>,
-  mode: string,
-  useGateway: boolean,
-): void {
-  output.write(
-    `${green('Bundle imported')} ${bold(String(result.importedRunIds.length))} run(s) · ${dim(mode)}\n`,
-  );
-  for (const id of result.importedRunIds) {
-    const note = result.existingRunIds?.includes(id)
-      ? ` ${dim('already imported, nothing changed')}`
-      : '';
-    output.write(`  ${cyan(id)}${note}\n`);
-  }
-  if (result.packagePaths.length) {
-    output.write(`  ${dim('packages')} ${result.packagePaths.join(', ')}\n`);
-  }
-  if (!useGateway) {
-    output.write(`  ${dim('tip')} use --gateway/--url import to refresh the live run list\n`);
-  }
-}
 
 export function registerRunsCommand(program: Command): void {
   const runs = program
@@ -137,61 +106,7 @@ export function registerRunsCommand(program: Command): void {
     });
 
   registerRunsPackTaskCommand(runs);
-
-  runs
-    .command('import <bundlePath>')
-    .description('Load a .farmrun bundle (default: writable sandbox copy)')
-    .option('--read-only', 'Packages + read-only run stubs; no relaunch or prior-run dispatch')
-    .option('--keep-ids', 'Preserve original run IDs (disaster recovery; avoid in worktrees)')
-    .option('--force', 'Allow --keep-ids to overwrite conflicting run IDs')
-    .option('--root <path>', 'Farmslot repo root override (default: auto-detect)')
-    .addOption(
-      new Option(
-        '--mode <mode>',
-        'Legacy: reference-only, seed, or mirror (scripts; prefer default and flags above)',
-      ).hideHelp(),
-    )
-    .action(async (bundlePath: string, opts: ImportOptions, cmd: Command) => {
-      const { client, output } = resolveContext(cmd);
-      const emit = createEmitter(output, cmd);
-      try {
-        const mode = resolveRunsImportMode(opts);
-        const useGateway = Boolean(cmd.optsWithGlobals().gateway || cmd.optsWithGlobals().url);
-        const label = `Importing ${path.basename(bundlePath)}`;
-        let result: Awaited<ReturnType<typeof importBundle>>;
-        if (useGateway) {
-          result = await withProgress(
-            label,
-            () =>
-              client.call<Awaited<ReturnType<typeof importBundle>>>('run.bundle.import', {
-                bundlePath: path.resolve(bundlePath),
-                mode,
-                force: opts.force || undefined,
-              }),
-            !emit.machine,
-          );
-        } else {
-          // Archive extraction is synchronous; print a notice before starting it.
-          const showNotice = !emit.machine && (process.stderr.isTTY ?? false);
-          if (showNotice) process.stderr.write(`${label}…`);
-          try {
-            result = await importBundle({
-              farmslotRoot: resolveRootFlag(opts.root),
-              bundlePath: path.resolve(bundlePath),
-              mode,
-              force: opts.force,
-            });
-          } finally {
-            if (showNotice) process.stderr.write('\r\x1b[K');
-          }
-        }
-        if (emit.machine) emit.ok(result);
-        else printImportResult(output, result, mode, useGateway);
-      } catch (err) {
-        emit.fail(err);
-        return;
-      }
-    });
+  registerRunsImportCommand(runs);
 
   runs
     .command('prune')

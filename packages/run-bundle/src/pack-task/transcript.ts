@@ -1,7 +1,10 @@
 // One opt-in runner transcript. Only the named file is read; nothing searches for one.
 import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 
 import { isRecord, type RunBundleTranscriptRunner } from '@farmslot/protocol';
+
+import { sha256Text } from '../hashing.js';
 
 import {
   decodeText,
@@ -15,10 +18,78 @@ import {
 export const TRANSCRIPT_MAX_BYTES = 32 * 1024 * 1024;
 export const TRANSCRIPT_SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
+const ANTIGRAVITY_STEP_TYPES = new Set([
+  'USER_INPUT',
+  'PLANNER_RESPONSE',
+  'GENERIC',
+  'ERROR_MESSAGE',
+]);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface IdentifiedSession {
+  runner: RunBundleTranscriptRunner;
+  sessionId: unknown;
+  /** Antigravity transcript_full.jsonl steps may omit conversation_id; derive from scrubbed hash. */
+  deriveFromContent?: boolean;
+}
+
+function isAntigravityStream(records: readonly Record<string, unknown>[]): boolean {
+  if (records.length === 0) return false;
+  let hasInit = false;
+  for (const record of records) {
+    if (typeof record.event !== 'string' || !record.event) return false;
+    if (record.event === 'init') {
+      if (record.init !== undefined && !isRecord(record.init)) return false;
+      const cid =
+        record.conversation_id ?? (isRecord(record.init) ? record.init.conversation_id : undefined);
+      if (typeof cid !== 'string') return false;
+      hasInit = true;
+    } else if (record.event === 'step_update') {
+      if (!isRecord(record.step_update)) return false;
+    }
+  }
+  return hasInit;
+}
+
+function isAntigravityTranscript(records: readonly Record<string, unknown>[]): boolean {
+  if (records.length === 0) return false;
+  let hasKnownStepType = false;
+  for (const record of records) {
+    if (
+      typeof record.step_index !== 'number' ||
+      !Number.isInteger(record.step_index) ||
+      record.step_index < 0
+    )
+      return false;
+    if (typeof record.type !== 'string' || !record.type) return false;
+    if (typeof record.status !== 'string' || !record.status) return false;
+    if (record.source !== undefined && typeof record.source !== 'string') return false;
+    if (record.created_at !== undefined && typeof record.created_at !== 'string') return false;
+    if (ANTIGRAVITY_STEP_TYPES.has(record.type.toUpperCase())) hasKnownStepType = true;
+  }
+  return hasKnownStepType;
+}
+
+function uuidFromTranscriptPath(file: string): string | undefined {
+  const segments = path.resolve(file).split(path.sep);
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const candidate = segments[i]!.replace(/\.jsonl$/i, '');
+    if (UUID_PATTERN.test(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function antigravityStreamConversationId(records: readonly Record<string, unknown>[]): unknown {
+  const init = records.find((record) => record.event === 'init');
+  if (!init) return undefined;
+  return init.conversation_id ?? (isRecord(init.init) ? init.init.conversation_id : undefined);
+}
+
 /** The runner and session id, from the structured records each runner writes. */
 function identifySession(
   records: readonly Record<string, unknown>[],
-): { runner: RunBundleTranscriptRunner; sessionId: unknown } | undefined {
+  file: string,
+): IdentifiedSession | undefined {
   const first = records[0];
   if (first?.type === 'session_meta' && isRecord(first.payload))
     return { runner: 'codex', sessionId: first.payload.id };
@@ -34,7 +105,26 @@ function identifySession(
         isRecord(record.message) &&
         typeof record.sessionId === 'string',
     );
-  return turn && { runner: 'claude', sessionId: turn.sessionId };
+  if (turn) return { runner: 'claude', sessionId: turn.sessionId };
+  if (isAntigravityStream(records)) {
+    return { runner: 'antigravity', sessionId: antigravityStreamConversationId(records) };
+  }
+  if (isAntigravityTranscript(records)) {
+    const explicit = records.find(
+      (record) => record.conversation_id !== undefined || record.conversationId !== undefined,
+    );
+    if (explicit) {
+      return {
+        runner: 'antigravity',
+        sessionId: explicit.conversation_id ?? explicit.conversationId,
+      };
+    }
+    const pathUuid = uuidFromTranscriptPath(file);
+    return pathUuid
+      ? { runner: 'antigravity', sessionId: pathUuid }
+      : { runner: 'antigravity', sessionId: undefined, deriveFromContent: true };
+  }
+  return undefined;
 }
 
 export function readTranscript(
@@ -54,17 +144,19 @@ export function readTranscript(
     if (!isRecord(record)) refusePack(`transcript line ${index + 1} is not a JSON object.`);
     return [record];
   });
-  const session = identifySession(records);
-  if (!session) refusePack('the transcript is not a Claude, Codex or Pi session.');
-  const { runner, sessionId } = session;
+  const session = identifySession(records, file);
+  if (!session) refusePack('the transcript is not a Claude, Codex, Pi or Antigravity session.');
+  const { text, refused } = scrubber.text(replacePaths(raw), 'jsonl');
+  if (refused) refusePack(`the transcript matches ${refused}.`);
+  if (Buffer.byteLength(text) > TRANSCRIPT_MAX_BYTES) tooLarge();
+  const sessionId = session.deriveFromContent
+    ? `agy-${sha256Text(text).slice(0, 16)}`
+    : session.sessionId;
   if (
     typeof sessionId !== 'string' ||
     !TRANSCRIPT_SESSION_KEY.test(sessionId) ||
     isPrivateName(scrubber, sessionId)
   )
     refusePack('the transcript has no usable session id.');
-  const { text, refused } = scrubber.text(replacePaths(raw), 'jsonl');
-  if (refused) refusePack(`the transcript matches ${refused}.`);
-  if (Buffer.byteLength(text) > TRANSCRIPT_MAX_BYTES) tooLarge();
-  return { runner, sessionKey: sessionId, text };
+  return { runner: session.runner, sessionKey: sessionId, text };
 }
