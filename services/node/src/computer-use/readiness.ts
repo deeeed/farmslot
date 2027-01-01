@@ -26,21 +26,23 @@ export interface ComputerUseHome {
 export const driverApp = (home: ComputerUseHome, pin: ComputerUseDriverPin) =>
   path.join(home.toolsDir, pin.executableSha256, 'CuaDriver.app');
 
+/** Information only, so a receipt nobody can read counts as none and never blocks the Mac. */
 export async function readReceipt(
   file: string,
 ): Promise<ComputerUseLockedScreenReceipt | undefined> {
-  let text: string;
   try {
-    text = await readFile(file, 'utf8');
+    const receipt = JSON.parse(
+      await readFile(file, 'utf8'),
+    ) as Partial<ComputerUseLockedScreenReceipt>;
+    const { sha256, osBuild: build, at } = receipt;
+    if (typeof sha256 !== 'string' || typeof build !== 'string' || typeof at !== 'string')
+      throw new Error('not a locked-screen receipt');
+    return { sha256, osBuild: build, at };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      console.warn(`[computer-use] ignoring ${file}: ${(error as Error).message}`);
+    return undefined;
   }
-  const receipt = JSON.parse(text) as Partial<ComputerUseLockedScreenReceipt>;
-  const { sha256, osBuild: build, at } = receipt;
-  if (typeof sha256 !== 'string' || typeof build !== 'string' || typeof at !== 'string')
-    throw new Error(`${file} is not a locked-screen receipt`);
-  return { sha256, osBuild: build, at };
 }
 
 export interface HostReadiness {

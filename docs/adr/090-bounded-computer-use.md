@@ -45,7 +45,7 @@ The node reads all of this by itself. It starts the driver for a moment with its
 
 A locked Mac refuses every call. Two layers do that, and the node's does not depend on the driver's:
 
-- **The node** reads `consoleLocked()` before and after every call, whatever the tool. When the Mac is locked it answers `SCREEN_LOCKED`, sends nothing to the driver and tears the lease down. A Mac locked during a call gets its answer withheld.
+- **The node** reads `consoleLocked()` before every allowed call, whatever the tool. When the Mac is locked it answers `SCREEN_LOCKED`, does not send the call and tears the lease down. It reads the lock again after the driver answers: a Mac locked during the call ends the lease too, and the answer is withheld. `kill_app` needs no second look, because the node quits the app itself.
 - **The driver** refuses input by itself: `cua-driver 0.82.1` answers `screen_locked` to `click` and `press_key`. It still accepts `get_window_state` on a locked Mac, so only the node refuses reads.
 
 `locked-screen-test` is an optional tool for a person at the Mac. Readiness does not wait for it:

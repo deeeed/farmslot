@@ -24,10 +24,12 @@ import {
   appPids,
   consoleLocked,
   endProcess,
+  isSameProcess,
   osBuild,
   type ProcessIdentity,
   processIdentity,
   run,
+  runningPids,
 } from './host.js';
 import { openRuntimeDir } from './lease-file.js';
 import { driverApp } from './readiness.js';
@@ -37,7 +39,14 @@ const PERSON_TIMEOUT_MS = 5 * 60_000;
 /** A refused call also waits for the lease's teardown. */
 const BROKER_TIMEOUT_MS = 30_000;
 const CALCULATOR = 'com.apple.calculator';
-const TOOLS: ComputerUseTool[] = ['launch_app', 'get_window_state', 'click', 'press_key'];
+const WINDOW_TIMEOUT_MS = 10_000;
+const TOOLS: ComputerUseTool[] = [
+  'launch_app',
+  'list_windows',
+  'get_window_state',
+  'click',
+  'press_key',
+];
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -82,14 +91,28 @@ async function must(send: Send, tool: ComputerUseTool, args: Record<string, unkn
   return reply.result;
 }
 
-async function openCalculator(send: Send) {
-  const { pid, windows } = (await must(send, 'launch_app', { bundle_id: CALCULATOR })) as {
-    pid: number;
-    windows: Array<{ window_id: number }>;
-  };
-  return { pid, window_id: windows[0]?.window_id };
+/** Open Calculator, and refuse one that somebody else opened meanwhile: it is not ours to drive. */
+async function openCalculator(send: Send, opened?: (calculator: ProcessIdentity) => void) {
+  const before = await runningPids();
+  const launched = await must(send, 'launch_app', { bundle_id: CALCULATOR });
+  const pid = Number(launched.pid);
+  if (before.has(pid)) throw new Error('Calculator was opened by someone else; close it first');
+  const calculator = await processIdentity(pid);
+  if (!calculator) throw new Error('Calculator exited right after launch');
+  opened?.(calculator);
+  // The driver can answer before the window is there.
+  const deadline = Date.now() + WINDOW_TIMEOUT_MS;
+  for (let { windows } = launched; ; ) {
+    const found = (windows as Array<{ window_id: number; layer: number }> | undefined)?.find(
+      ({ layer }) => layer === 0,
+    );
+    if (found) return { calculator, window: { pid, window_id: found.window_id } };
+    if (Date.now() > deadline) throw new Error('Calculator opened no window');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    ({ windows } = await must(send, 'list_windows', { pid }));
+  }
 }
-type Window = Awaited<ReturnType<typeof openCalculator>>;
+type Window = Awaited<ReturnType<typeof openCalculator>>['window'];
 
 const readOf = (window: Window) => ({
   ...window,
@@ -193,10 +216,7 @@ async function proveLocked(
 ): Promise<void> {
   const first = await lease(pin, slotRepo);
   // Opened past the node, so that it outlives the lease and its display can be read at the end.
-  const window = await openCalculator(first.raw);
-  const calculator = await processIdentity(window.pid);
-  if (!calculator) throw new Error('Calculator exited right after launch');
-  opened(calculator);
+  const { calculator, window } = await openCalculator(first.raw, opened);
   await must(first.guarded, 'get_window_state', readOf(window));
   const unlocked = await proveInput(first.raw, window);
 
@@ -215,10 +235,24 @@ async function proveLocked(
 
   await waitForLock(false);
   const second = await lease(pin, slotRepo);
-  const again = await openCalculator(second.raw);
-  if (again.pid !== window.pid) throw new Error('Calculator was restarted during the test');
-  if ((await look(second.raw, again)).shown !== unlocked.shown)
+  // Not launched again: that would open a new one that nobody here closes.
+  if (!(await isSameProcess(calculator))) throw new Error('Calculator quit during the test');
+  if ((await look(second.raw, window)).shown !== unlocked.shown)
     throw new Error('the display changed while locked');
+}
+
+/** Whatever is left running fails the check, and the throwaway checkout always goes. */
+async function cleanUp(calculator: ProcessIdentity | undefined, slotRepo: string): Promise<void> {
+  try {
+    await runtime.stop('released');
+  } finally {
+    try {
+      if (calculator && !(await endProcess(calculator, 2_000)))
+        throw new Error(`Calculator (${calculator.pid}) is still running`);
+    } finally {
+      await rm(slotRepo, { recursive: true, force: true });
+    }
+  }
 }
 
 async function main(): Promise<void> {
@@ -246,16 +280,11 @@ async function main(): Promise<void> {
     await promisify(execFile)('/usr/bin/git', ['init', '--quiet', slotRepo]);
     if (permissionsOnly) {
       const { guarded } = await lease(pin, slotRepo);
-      await proveInput(guarded, await openCalculator(guarded));
+      const { window } = await openCalculator(guarded);
+      await proveInput(guarded, window);
     } else await proveLocked(pin, slotRepo, (opened) => (calculator = opened));
   } finally {
-    try {
-      await runtime.stop('released');
-    } finally {
-      if (calculator && !(await endProcess(calculator, 2_000)))
-        console.error(`Calculator (${calculator.pid}) is still running`);
-      await rm(slotRepo, { recursive: true, force: true });
-    }
+    await cleanUp(calculator, slotRepo);
   }
   if (permissionsOnly) {
     console.log('Passed: Accessibility, Screen Recording and background input work.');
