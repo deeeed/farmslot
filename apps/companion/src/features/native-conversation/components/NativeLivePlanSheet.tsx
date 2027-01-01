@@ -247,7 +247,7 @@ export function NativeLivePlanSheet({
 }) {
   const router = useRouter();
   const planContext = useContext(LivePlanCardsContext);
-  const { onSelect } = planContext;
+  const { cards, onSelect } = planContext;
   const { farm, graph, sections } = useLivePlanSections(session, planContext);
   const [showShipped, setShowShipped] = useState(false);
   const [error, setError] = useState('');
