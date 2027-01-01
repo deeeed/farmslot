@@ -389,7 +389,19 @@ test('reviewer identity ignores tool environment but refuses credentials, binary
     },
   });
   assert.equal(nativeWorkerLaunchMatchesDigest(legacyDigest, withProvider()), true);
+  const projectRoot = { OTHER_PACKAGE_ROOT: '/other', OTHER_BIN: '/other/bin' };
+  const legacyWithProjectRoot = nativeWorkerLaunchDigest({
+    ...legacy,
+    environment: { set: { ...launch.environment.set, ...projectRoot }, unset: [] },
+  });
+  assert.equal(
+    nativeWorkerLaunchMatchesDigest(legacyWithProjectRoot, withProvider(projectRoot)),
+    true,
+    'a package root the project already set stays part of the saved identity',
+  );
+  assert.equal(nativeWorkerLaunchMatchesDigest(legacyWithProjectRoot, withProvider()), false);
   const changes: Record<string, string>[] = [
+    projectRoot,
     { OTHER_BIN: '/other' },
     { ANTHROPIC_API_KEY: 'other-key' },
   ];

@@ -323,16 +323,19 @@ export function nativeWorkerLaunchDigest(launch: NativeWorkerLaunch): string {
   return keys ? `reviewer-v1:${digest}` : digest;
 }
 
-/** `<X>_PACKAGE_ROOT` and the `<X>_BIN` beside it: the recipe provider a pool selects. */
-function withoutProviderEnvironment(launch: NativeWorkerLaunch): NativeWorkerLaunch {
+/**
+ * The launch without one recipe provider, `<X>_PACKAGE_ROOT` and the `<X>_BIN` beside it, for each
+ * it sets. A project declares a single provider, so any other package root was already there.
+ */
+function launchesWithoutOneProvider(launch: NativeWorkerLaunch): NativeWorkerLaunch[] {
   const { set, unset } = launch.environment;
-  const provider = new Set(
-    Object.keys(set)
-      .filter((name) => name.endsWith('_PACKAGE_ROOT'))
-      .flatMap((name) => [name, name.replace(/_PACKAGE_ROOT$/, '_BIN')]),
-  );
-  const kept = Object.entries(set).filter(([name]) => !provider.has(name));
-  return { ...launch, environment: { set: Object.fromEntries(kept), unset } };
+  return Object.keys(set)
+    .filter((name) => name.endsWith('_PACKAGE_ROOT'))
+    .map((root) => {
+      const provider = [root, root.replace(/_PACKAGE_ROOT$/, '_BIN')];
+      const kept = Object.entries(set).filter(([name]) => !provider.includes(name));
+      return { ...launch, environment: { set: Object.fromEntries(kept), unset } };
+    });
 }
 
 /**
@@ -347,7 +350,7 @@ export function nativeWorkerLaunchMatchesDigest(
     expected === nativeWorkerLaunchDigest(launch) ||
     (launch.reviewerEnvironmentKeys !== undefined &&
       !expected.startsWith('reviewer-v1:') &&
-      [launch, withoutProviderEnvironment(launch)].some(
+      [launch, ...launchesWithoutOneProvider(launch)].some(
         (original) =>
           expected ===
           nativeWorkerLaunchDigest({ ...original, reviewerEnvironmentKeys: undefined }),
