@@ -1,0 +1,2 @@
+- Tapping a tmux session in Sessions opens its terminal directly, and its row shows how many panes it has.
+- All shows no count beside the Run kind, which choosing All drops.

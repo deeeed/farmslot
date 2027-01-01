@@ -12,6 +12,7 @@ import {
   workbenchRowKey,
 } from '@farmslot/protocol';
 
+import { sessionOpenTarget } from './session-open-target';
 import type { CopilotCardModel } from './sessions-screen';
 import {
   listedRunRecord,
@@ -29,7 +30,6 @@ import {
   isWorkbenchRecordActive,
   joinWorkbenchPages,
   panesEmptyText,
-  sessionOpenTarget,
   sessionRowView,
   sessionsHint,
   sessionsScope,
@@ -177,6 +177,33 @@ test('rows open on their own screens; a tmux session opens as its panes', () => 
     { paneSessionKey: 'mini::build' },
   );
   assert.equal(sessionOpenTarget(run('r1', { foreignRedacted: true })), null);
+});
+
+test('a tmux row that names its pane opens that terminal in one tap and counts its panes', () => {
+  const tmux = record(
+    { entity: 'terminal', executionNodeId: 'mini', tmuxSession: 'build' },
+    {
+      executionCount: 3,
+      current: {
+        transport: 'tmux',
+        executionNodeId: 'mini',
+        tmuxSession: 'build',
+        tmuxTarget: 'build:1.2',
+        tmuxWindow: '1',
+        tmuxPane: '2',
+        state: 'active',
+      },
+    },
+  );
+  const ref = { nodeId: 'mini', session: 'build', target: 'build:1.2', window: '1', pane: '2' };
+  assert.deepEqual(sessionOpenTarget(tmux), {
+    href: {
+      pathname: '/terminal/worker',
+      params: { ...ref, workerRef: encodeURIComponent(JSON.stringify(ref)), title: 'build' },
+    },
+  });
+  assert.deepEqual(sessionRowView(tmux).chips, ['3 panes']);
+  assert.deepEqual(sessionRowView({ ...tmux, executionCount: 1 }).chips, []);
 });
 
 test('a row says its state, place, attention and links, and a foreign one only its leases', () => {

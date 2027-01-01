@@ -11,6 +11,7 @@ import {
   WORKBENCH_FACETS,
   WORKBENCH_KIND_FILTERS,
   type WorkbenchFacet,
+  workbenchFacetCountHolds,
   type WorkbenchFacetCounts,
   type WorkbenchKindFilter,
   type WorkbenchSearchQuery,
@@ -225,7 +226,7 @@ export function formatSubBarFilterSummary(params: {
 }): SubBarFilterSummary {
   const { activeFacetCount, facet, kind, needsYouCount } = params;
   const base = SHORT_FACET_LABELS[facet];
-  // Facet counts are computed before `kind` filtering, so omit the count when `kind` narrows it.
+  // An older gateway counts before `kind` filtering, so omit the count when `kind` narrows it.
   const countSuffix =
     activeFacetCount !== undefined && facet !== 'all' && kind === 'all'
       ? ` ${activeFacetCount}`
@@ -278,10 +279,11 @@ export function formatSiblingExpandLabel(expanded: boolean, siblingCount: number
 /** A facet says how many rows it holds only when the read on screen counted them. */
 export function buildFacetOptions(
   counts: Readonly<Partial<WorkbenchFacetCounts>>,
+  kind: WorkbenchKindFilter,
 ): readonly SegmentedControlOption<WorkbenchFacet>[] {
   return WORKBENCH_FACETS.map((value) => {
     const label = WORKBENCH_FACET_LABELS[value];
-    const count = counts[value];
+    const count = workbenchFacetCountHolds(value, kind) ? counts[value] : undefined;
     return {
       value,
       label: count === undefined ? label : `${label} ${count}`,

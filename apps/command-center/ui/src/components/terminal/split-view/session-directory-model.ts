@@ -3,6 +3,7 @@
 // way every other surface groups Chat sessions.
 import {
   buildSessionControlPlaneView,
+  isTmuxShellCommand,
   type NativeSessionInfo,
   type NativeSessionWorkLinks,
   parseSessionWorkLinkInput,
@@ -220,21 +221,13 @@ function chatEntry({ session, attention, cue }: NativeSessionMatch): DirectoryEn
   };
 }
 
-const SHELL_COMMANDS: ReadonlySet<string> = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
-
-/** tmux reports a login shell as `-zsh`; a full path can also show up. */
-function isShellCommand(command: string | undefined): boolean {
-  const name = command?.trim().replace(/^-/, '').split('/').pop();
-  return Boolean(name && SHELL_COMMANDS.has(name));
-}
-
 /**
  * An unstarred, untiled pane sitting at a shell prompt with no run behind it: noise until the
  * operator asks for it. Needs positive evidence (the pane's foreground process is a shell);
  * editors, unknown processes and run-linked panes always stay visible.
  */
 function isIdleShell(worker: TmuxWorkerSummary): boolean {
-  if (worker.dead || !isShellCommand(worker.command)) return false;
+  if (worker.dead || !isTmuxShellCommand(worker.command)) return false;
   // The classifier falls back to idle for unknown activity; hiding needs a real idle reading.
   const { state, attentionReason } = worker.status;
   if (state !== 'idle' && state !== 'waiting' && attentionReason !== 'idle') return false;

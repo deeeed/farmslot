@@ -26,7 +26,7 @@ import type { ResolvedWatchlistItem, WatchlistStatusTone } from '../store/watchl
 
 import { companionRunStatusLabel } from './run-status-display';
 import { type CopilotCardModel, type WorkerPaneFilter } from './sessions-screen';
-import { type TmuxWorkerListItem, tmuxWorkerSessionKey } from './tmux-workers';
+import type { TmuxWorkerListItem } from './tmux-workers';
 
 export interface SessionsView {
   facet: WorkbenchFacet;
@@ -154,25 +154,6 @@ function recordNode({ current, ref }: WorkbenchRecord): string | undefined {
   return current?.executionNodeId ?? (ref.entity === 'run' ? undefined : ref.executionNodeId);
 }
 
-export type SessionOpenTarget =
-  | { href: '/(tabs)/copilot' }
-  | { href: { pathname: '/run/[id]'; params: { id: string } } }
-  | { href: { pathname: '/native'; params: { sessionId: string; executionNodeId: string } } }
-  /** A tmux session names no pane: its panes are in the Tmux list. */
-  | { paneSessionKey: string };
-
-/** Where a row opens; nothing for another principal's. */
-export function sessionOpenTarget(record: WorkbenchRecord): SessionOpenTarget | null {
-  const { ref } = record;
-  if (record.foreignRedacted) return null;
-  if (record.roles.copilot) return { href: '/(tabs)/copilot' };
-  if (ref.entity === 'run') return { href: { pathname: '/run/[id]', params: { id: ref.runId } } };
-  if (ref.entity === 'terminal')
-    return { paneSessionKey: tmuxWorkerSessionKey(ref.executionNodeId, ref.tmuxSession) };
-  const { executionNodeId, sessionId } = ref;
-  return { href: { pathname: '/native', params: { sessionId, executionNodeId } } };
-}
-
 const STATE_TONES: Readonly<Record<WorkbenchExecutionState, WatchlistStatusTone>> = {
   starting: 'warn',
   active: 'running',
@@ -214,6 +195,7 @@ export function sessionRowView(
   const state = record.current?.state ?? 'closed';
   const children = roles.lead?.childCount ?? 0;
   const { task } = layers;
+  const panes = paneCountLabel(record);
   const secondaryReposBadge: SessionRowBadge | undefined = secondaryCount
     ? {
         label: formatSecondaryReposBadge(secondaryCount),
@@ -246,6 +228,7 @@ export function sessionRowView(
     ...(prStackBadge ? { prStackBadge } : {}),
     ...(layers.observableWork ? { work: layers.observableWork } : {}),
     chips: [
+      ...(panes ? [panes] : []),
       ...(children
         ? [
             `${counted(children, 'child', 'children')}${attention.descendantCount ? ` · ${attention.descendantCount} need you` : ''}`,
@@ -261,6 +244,11 @@ export function sessionRowView(
       ...leases,
     ],
   };
+}
+
+/** How many panes a tmux session has, when it has more than one. */
+export function paneCountLabel({ executionCount, ref }: WorkbenchRecord): string {
+  return ref.entity === 'terminal' && executionCount > 1 ? counted(executionCount, 'pane') : '';
 }
 
 export function attentionLabel(reason: string): string {

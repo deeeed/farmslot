@@ -45,6 +45,10 @@ export interface WorkbenchExecutionRef {
   sessionId?: string;
   generation?: string;
   tmuxSession?: string;
+  /** The session's main pane, so a client can open its terminal. Absent from older gateways. */
+  tmuxTarget?: string;
+  tmuxWindow?: string;
+  tmuxPane?: string;
   state: WorkbenchExecutionState;
 }
 
@@ -175,6 +179,7 @@ export interface WorkbenchRecord {
     copilot?: true;
   };
   current?: WorkbenchExecutionRef;
+  /** Live executions; for a terminal row, the panes of its tmux session. */
   executionCount: number;
   /** ADR-079 hierarchy or verified `Run.origin` only (never bare `workLinks.runIds`). */
   parentKey?: WorkbenchRowKey;
@@ -389,6 +394,8 @@ export const WORKBENCH_PANE_FIELD = viewChoiceField('pane', '', [
   ...WORKBENCH_INSPECTOR_PANES,
 ] as const);
 
+/** tmux bounds no session name; past this its row would break `WORKBENCH_ROW_MAX_BYTES` anyway. */
+const ROW_KEY_MAX = 1024;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 
 export function workbenchRowKey(ref: WorkbenchEntityRef): WorkbenchRowKey {
@@ -398,7 +405,11 @@ export function workbenchRowKey(ref: WorkbenchEntityRef): WorkbenchRowKey {
 }
 
 export function parseWorkbenchRowKey(value: unknown): WorkbenchEntityRef | null {
-  if (typeof value !== 'string' || value.length > 300 || /[\u0000-\u001f\u007f]/.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length > ROW_KEY_MAX ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
     return null;
   }
   if (value.startsWith('run:')) {
@@ -417,10 +428,11 @@ export function parseWorkbenchRowKey(value: unknown): WorkbenchEntityRef | null 
   if (value.startsWith('terminal:')) {
     const body = value.slice('terminal:'.length);
     const slash = body.indexOf('/');
-    if (slash <= 0 || slash !== body.lastIndexOf('/')) return null;
+    if (slash <= 0) return null;
     const executionNodeId = body.slice(0, slash);
+    // tmux allows spaces, slashes and any script in a name; control characters are refused above.
     const tmuxSession = body.slice(slash + 1);
-    if (!SAFE_SEGMENT_RE.test(executionNodeId) || !SAFE_SEGMENT_RE.test(tmuxSession)) return null;
+    if (!SAFE_SEGMENT_RE.test(executionNodeId) || !tmuxSession) return null;
     return { entity: 'terminal', executionNodeId, tmuxSession };
   }
   return null;

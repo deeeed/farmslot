@@ -1,4 +1,6 @@
 import {
+  isTmuxShellCommand,
+  meaningfulTmuxPaneTitle,
   type TmuxWorkerListResult,
   type TmuxWorkerNodeResult,
   type TmuxWorkerRef,
@@ -60,15 +62,13 @@ const AGENT_COMMANDS = new Set([
   'grok',
   'opencode',
 ]);
-const SHELL_COMMANDS = new Set(['bash', 'zsh', 'sh', 'fish', 'dash']);
 
 function paneHasSignals(pane: TmuxWorkerSummary): boolean {
   return pane.status.source !== 'tmux';
 }
 
 export function tmuxWorkerIsShell(pane: TmuxWorkerSummary): boolean {
-  const command = (pane.command ?? '').toLowerCase();
-  return SHELL_COMMANDS.has(command) && !paneHasSignals(pane);
+  return isTmuxShellCommand(pane.command) && !paneHasSignals(pane);
 }
 
 function paneScore(pane: TmuxWorkerSummary): number {
@@ -77,7 +77,7 @@ function paneScore(pane: TmuxWorkerSummary): number {
   if (paneHasSignals(pane)) score += 8;
   if (AGENT_COMMANDS.has(command) || command === 'node') score += 4;
   if (pane.active === true) score += 2;
-  if (!SHELL_COMMANDS.has(command)) score += 1;
+  if (!isTmuxShellCommand(pane.command)) score += 1;
   return score;
 }
 
@@ -89,31 +89,6 @@ export function tmuxWorkerTitle(worker: TmuxWorkerSummary): string {
   // Title = tmux session name (matches `tmux ls`). Window:pane lives on a
   // separate row via `tmuxWorkerRefLabel`.
   return worker.ref.session || worker.title || worker.command || 'unknown';
-}
-
-function meaningfulTmuxPaneTitle(
-  title: string | undefined,
-  context: { cwd?: string; nodeId: string; session: string },
-): string | null {
-  const trimmed = title?.trim();
-  if (!trimmed) return null;
-  const cwdParts = context.cwd?.split('/').filter(Boolean) ?? [];
-  const cwdBase = cwdParts[cwdParts.length - 1];
-  const lowSignal = new Set([
-    context.nodeId,
-    context.session,
-    cwdBase,
-    'ad-hoc',
-    'ad hoc',
-    'ad-hoc codex',
-    'ad hoc codex',
-    'bash',
-    'zsh',
-    'sh',
-    'fish',
-    'tmux',
-  ]);
-  return lowSignal.has(trimmed.toLowerCase()) || lowSignal.has(trimmed) ? null : trimmed;
 }
 
 export function tmuxWorkerRefLabel(worker: TmuxWorkerSummary, sessionPaneCount?: number): string {

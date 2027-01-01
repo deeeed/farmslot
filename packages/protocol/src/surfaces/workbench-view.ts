@@ -31,6 +31,14 @@ export function chooseWorkbenchFacet(
   return { facet, kind: facet === 'all' && kind === 'run' ? 'all' : kind };
 }
 
+/** Whether a facet's listed count holds once chosen: not when choosing it drops the kind filter. */
+export function workbenchFacetCountHolds(
+  facet: WorkbenchFacet,
+  kind: WorkbenchKindFilter,
+): boolean {
+  return chooseWorkbenchFacet(facet, kind).kind === kind;
+}
+
 /** For the same reason, choosing the run kind under All selects the equal Runs facet. */
 export function chooseWorkbenchKind(
   facet: WorkbenchFacet,

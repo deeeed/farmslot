@@ -2,10 +2,12 @@
 import {
   matchesWorkbenchQuery,
   type NormalizedWorkbenchListParams,
+  WORKBENCH_FACETS,
   type WorkbenchFacet,
   type WorkbenchFacetCounts,
   type WorkbenchListResult,
   type WorkbenchRecord,
+  type WorkbenchSearchQuery,
 } from '@farmslot/protocol';
 
 import type { WorkbenchProjectedItem, WorkbenchProjectionSnapshot } from './types.js';
@@ -67,13 +69,24 @@ function principalScopedItems(items: readonly WorkbenchProjectedItem[]): Workben
   return items.filter((item) => !item.record.foreignRedacted || item.record.leases.length > 0);
 }
 
-function matchesFacet(record: WorkbenchRecord, facet: WorkbenchFacet): boolean {
+/** Whether the operator looks for something. A bare `state:`, which clients add, is browsing. */
+function hasUserSearchFilter(query: WorkbenchSearchQuery | undefined): boolean {
+  if (!query) return false;
+  const { state: _state, text, ...qualifiers } = query;
+  return text.length > 0 || Object.values(qualifiers).some((value) => value !== undefined);
+}
+
+function matchesFacet(
+  { idleShell, record }: WorkbenchProjectedItem,
+  facet: WorkbenchFacet,
+  searching: boolean,
+): boolean {
   switch (facet) {
     case 'all':
-      // Per ADR-080 A3: terminal entities are visible only under the Tmux facet (or kind=terminal).
-      return record.ref.entity !== 'terminal';
+      // ADR-080 A3: idle shell prompts would bury the work when browsing; a search finds them too.
+      return searching || !idleShell;
     case 'needs-you':
-      return record.ref.entity !== 'terminal' && hasAttention(record);
+      return hasAttention(record);
     case 'runs':
       return record.ref.entity === 'run';
     case 'chats':
@@ -85,7 +98,10 @@ function matchesFacet(record: WorkbenchRecord, facet: WorkbenchFacet): boolean {
   }
 }
 
-function computeFacetCounts(items: readonly WorkbenchProjectedItem[]): WorkbenchFacetCounts {
+function computeFacetCounts(
+  items: readonly WorkbenchProjectedItem[],
+  searching: boolean,
+): WorkbenchFacetCounts {
   const counts: WorkbenchFacetCounts = {
     all: 0,
     'needs-you': 0,
@@ -94,17 +110,9 @@ function computeFacetCounts(items: readonly WorkbenchProjectedItem[]): Workbench
     tmux: 0,
     'holding-device': 0,
   };
-  for (const { record } of items) {
-    if (record.ref.entity === 'terminal') {
-      counts.tmux += 1;
-      continue;
-    }
-    counts.all += 1;
-    if (hasAttention(record)) counts['needs-you'] += 1;
-    if (record.ref.entity === 'run') counts.runs += 1;
-    if (record.ref.entity === 'native') counts.chats += 1;
-    if (record.leases.length > 0) counts['holding-device'] += 1;
-  }
+  for (const item of items)
+    for (const facet of WORKBENCH_FACETS)
+      if (matchesFacet(item, facet, searching)) counts[facet] += 1;
   return counts;
 }
 
@@ -124,22 +132,20 @@ export function queryWorkbenchProjection(
 
   // Principal scoping happens before facet counts and pagination.
   const scoped = principalScopedItems(snapshot.items);
-  const queryMatched = scoped.filter((item) =>
-    matchesWorkbenchQuery(item.record, item.searchMeta, params.query),
+  // `kind` narrows the counts too, so each count is the rows that facet returns in this view.
+  const queryMatched = scoped.filter(
+    (item) =>
+      (!params.kind || item.record.ref.entity === params.kind) &&
+      matchesWorkbenchQuery(item.record, item.searchMeta, params.query),
   );
-  const counts = computeFacetCounts(queryMatched);
+  // The kind filter asks for one sort of row, exactly as a typed `kind:` does.
+  const searching = params.kind !== undefined || hasUserSearchFilter(params.query);
+  const counts = computeFacetCounts(queryMatched, searching);
 
-  const explicitTerminalRequest =
-    params.kind === 'terminal' ||
-    params.query?.kind === 'terminal' ||
-    params.facets.includes('tmux');
-  const activeFacets: WorkbenchFacet[] =
-    params.facets.length > 0 ? params.facets : explicitTerminalRequest ? [] : ['all'];
-
-  const filtered = queryMatched.filter(({ record }) => {
-    if (params.kind && record.ref.entity !== params.kind) return false;
-    return activeFacets.every((facet) => matchesFacet(record, facet));
-  });
+  const facets: WorkbenchFacet[] = params.facets.length > 0 ? params.facets : ['all'];
+  const filtered = queryMatched.filter((item) =>
+    facets.every((facet) => matchesFacet(item, facet, searching)),
+  );
 
   filtered.sort(compareItems);
 

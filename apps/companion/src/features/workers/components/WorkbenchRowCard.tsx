@@ -10,7 +10,11 @@ import {
 } from '@farmslot/protocol';
 
 import { colors, spacing } from '../../../lib/theme';
-import { type SessionRowView, sessionRowView } from '../../../lib/workbench-sessions';
+import {
+  paneCountLabel,
+  type SessionRowView,
+  sessionRowView,
+} from '../../../lib/workbench-sessions';
 import { workerCardsStyles as styles } from '../styles/worker-cards.styles';
 
 import { ObservableWorkStrip } from './ObservableWorkStrip';
@@ -56,6 +60,7 @@ const CompactWorkbenchRow = React.memo(function CompactWorkbenchRow({
     : descendantAttention > 0
       ? `${descendantAttention} need you`
       : '';
+  const panes = paneCountLabel(record);
   return (
     <Pressable
       testID={rowTestIdFor(record)}
@@ -88,6 +93,7 @@ const CompactWorkbenchRow = React.memo(function CompactWorkbenchRow({
         ) : null}
         <Text style={styles.compactArchetypeText} numberOfLines={1}>
           {WORKBENCH_ARCHETYPE_LABELS[record.archetype]}
+          {panes ? ` · ${panes}` : ''}
         </Text>
         {chat && !foreign ? (
           <Pressable

@@ -1,0 +1,1 @@
+- `prove-sessions-tmux.mjs` proves browsing, searching, inspecting and opening tmux sessions in Chrome.

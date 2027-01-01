@@ -24,6 +24,8 @@ import { navigateHash } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { encodeWorkerTerminalRef } from '../terminal/split-view-model.js';
 
+import { tmuxPaneToOpen } from './workbench-tmux-pane.js';
+
 export interface WorkbenchKeyboardHost extends ReactiveControllerHost {
   readonly renderRoot: HTMLElement | DocumentFragment;
   /** Rail rows in the order they are shown. */
@@ -79,11 +81,7 @@ function openSessionInput(
       ),
     );
   } else {
-    const worker = tmuxWorkers().find(
-      (candidate) =>
-        candidate.ref.nodeId === ref.executionNodeId && candidate.ref.session === ref.tmuxSession,
-    );
-    if (!worker) throw new Error(`tmux session ${ref.tmuxSession} is no longer running.`);
+    const worker = tmuxPaneToOpen(ref, record.current?.tmuxTarget, tmuxWorkers());
     const query = new URLSearchParams({ worker: encodeWorkerTerminalRef(worker.ref) });
     navigateHash(`#sessions?${query}`);
     focusWhenReady(() =>

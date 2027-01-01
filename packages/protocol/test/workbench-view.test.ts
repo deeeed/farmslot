@@ -9,6 +9,7 @@ import {
   deviceLeaseOf,
   flattenWorkbenchTree,
   resolveActiveInspectorPane,
+  workbenchFacetCountHolds,
   type WorkbenchRecord,
 } from '../src/index.js';
 
@@ -155,4 +156,7 @@ test('workbench filters never land on the run inventory address', () => {
   assert.deepEqual(chooseWorkbenchKind('needs-you', 'run'), { facet: 'needs-you', kind: 'run' });
   assert.deepEqual(chooseWorkbenchFacet('all', 'run'), { facet: 'all', kind: 'all' });
   assert.deepEqual(chooseWorkbenchFacet('all', 'native'), { facet: 'all', kind: 'native' });
+  assert.equal(workbenchFacetCountHolds('all', 'run'), false, 'All would drop the run kind');
+  assert.equal(workbenchFacetCountHolds('runs', 'run'), true);
+  assert.equal(workbenchFacetCountHolds('all', 'terminal'), true);
 });

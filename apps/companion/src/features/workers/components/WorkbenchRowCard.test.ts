@@ -255,3 +255,16 @@ test('a chat with an Observable Work unit shows its strip in both layouts, a pla
     assert.doesNotMatch(await markup(foreign, { compact }), /sessions-work-/);
   }
 });
+
+test('a tmux session with several panes says how many, in the Flat row too', async () => {
+  const tmux: WorkbenchRecord = {
+    ...chat,
+    key: 'terminal:mini/build',
+    ref: { entity: 'terminal', executionNodeId: 'mini', tmuxSession: 'build' },
+    archetype: 'terminal',
+    executionCount: 3,
+  };
+  assert.match(await markup(tmux), /3 panes/);
+  assert.match(await markup(tmux, { compact: true }), /3 panes/);
+  assert.doesNotMatch(await markup({ ...tmux, executionCount: 1 }, { compact: true }), /pane/);
+});
