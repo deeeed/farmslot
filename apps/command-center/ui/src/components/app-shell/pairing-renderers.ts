@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { deepActiveElement } from '../../utils/keyboard-focus.js';
 
 import { companionInstallLinks } from './companion-links.js';
 import { renderPairingAuthoritySection } from './pairing-authority-renderers.js';
@@ -304,24 +305,52 @@ function renderPairingDetails(host: AppShellHost) {
   `;
 }
 
-/** One function for every render, so the dialog takes the focus once, as it opens. */
-const focusOnOpen = (element?: Element) => {
-  if (element instanceof HTMLElement) element.focus();
+/** What had the focus when the dialog opened, and gets it back however the dialog is closed. */
+let opener: HTMLElement | undefined;
+
+/** One function for every render: called once with the new dialog, and with nothing when it goes. */
+const showAsModal = (element?: Element) => {
+  if (!(element instanceof HTMLDialogElement)) {
+    const back = opener;
+    opener = undefined;
+    // After this render: the page behind takes no focus while the dialog is still there.
+    queueMicrotask(() => back?.focus());
+    return;
+  }
+  queueMicrotask(() => {
+    if (!element.isConnected || element.open) return;
+    opener = deepActiveElement() ?? undefined;
+    element.showModal();
+    // The text first, for a screen reader; the browser would start on the close button.
+    element.querySelector('form')?.focus();
+  });
 };
 
 export function renderPairingPanel(host: AppShellHost) {
   if (!host.pairingOpen) return '';
   return html`
     ${renderPairingPanelStyles()}
-    <div class="pairing-overlay" @click=${() => closePairingPanel(host)}>
+    <dialog
+      class="pairing-overlay"
+      aria-labelledby="pairing-title"
+      data-testid="pairing-dialog"
+      ${ref(showAsModal)}
+      @cancel=${(event: Event) => {
+        event.preventDefault();
+        closePairingPanel(host);
+      }}
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        // Handled here, so the same press cannot also close a panel behind the dialog.
+        event.preventDefault();
+        event.stopPropagation();
+        closePairingPanel(host);
+      }}
+      @click=${() => closePairingPanel(host)}
+    >
       <form
         class="pairing-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pairing-title"
-        data-testid="pairing-dialog"
         tabindex="-1"
-        ${ref(focusOnOpen)}
         @submit=${(event: Event) => void createCompanionPairing(host, event)}
         @click=${(event: Event) => event.stopPropagation()}
       >
@@ -370,6 +399,6 @@ export function renderPairingPanel(host: AppShellHost) {
         ${renderPairingQrSection(host)} ${renderCompanionInstallBanner()}
         ${renderPairingDetails(host)}
       </form>
-    </div>
+    </dialog>
   `;
 }

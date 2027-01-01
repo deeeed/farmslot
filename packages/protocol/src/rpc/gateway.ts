@@ -200,6 +200,8 @@ export interface GatewayDoctorCheck {
 /** A sign-in command a person finishes in a terminal on the gateway's machine. */
 export interface GatewayDoctorSignIn {
   command: string;
+  /** What to type in that command's own prompt once it runs, such as `/login`. */
+  next?: string;
   /** The connected node on that machine; absent while a client can open no terminal there. */
   machine?: string;
 }

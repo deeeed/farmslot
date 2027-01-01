@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { CredentialListResult, GatewayDoctorCheck } from '@farmslot/protocol';
+import type { GatewayDoctorCheck } from '@farmslot/protocol';
 
-import { pairedDeviceCount, setupBlockers, setupSteps } from './setup-checklist-model.js';
+import { setupBlockers, setupSteps } from './setup-checklist-model.js';
 
 const check = (id: string, warn = false): GatewayDoctorCheck => ({
   id,
@@ -32,8 +32,11 @@ test('nothing is called missing before the gateway has answered', () => {
 
 test('one signed-in runner is enough, and a warning is not a sign-in', () => {
   const runners = [check('runner:claude', true), check('runner:codex')];
-  const facts = { microphoneWorks: false, pairedDevices: 0 };
-  const some = states({ ...facts, section: section(...runners, check('github', true)) });
+  const facts = { microphoneWorks: false };
+  const some = states({
+    ...facts,
+    section: section(...runners, check('github', true), check('companion', true)),
+  });
   assert.deepEqual([some.runner, some.github, some.companion], ['ready', 'todo', 'todo']);
   const none = states({ ...facts, section: section(check('runner:claude', true)) });
   assert.equal(none.runner, 'todo');
@@ -41,18 +44,16 @@ test('one signed-in runner is enough, and a warning is not a sign-in', () => {
 
 test('the farm pack never blocks sessions', () => {
   const steps = setupSteps({
-    section: section(check('runner:pi'), check('github'), check('voice', true)),
+    section: section(check('runner:pi'), check('github'), check('voice', true), check('companion')),
     microphoneWorks: true,
-    pairedDevices: 1,
   });
   assert.deepEqual(setupBlockers(steps), []);
 });
 
-test('only a paired credential still in force counts as a phone', () => {
-  const credentials = [
-    { origin: 'issued' },
-    { origin: 'paired', revokedAt: '2026-12-01T00:00:00Z' },
-    { origin: 'paired' },
-  ];
-  assert.equal(pairedDeviceCount({ credentials } as CredentialListResult), 1);
+test('a gateway that cannot say leaves the steps unknown, not checking for ever', () => {
+  const unanswered = states({ microphoneWorks: false, unanswered: true });
+  assert.deepEqual(
+    [unanswered.runner, unanswered.github, unanswered.companion, unanswered.microphone],
+    ['unknown', 'unknown', 'unknown', 'todo'],
+  );
 });

@@ -2,11 +2,12 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
-  type CredentialListResult,
   type GatewayDoctorCheck,
+  type GatewayDoctorParams,
   type GatewayDoctorResult,
   type GatewayDoctorSignIn,
   Methods,
+  settingsTargetHash,
   viewToggleField,
 } from '@farmslot/protocol';
 
@@ -20,7 +21,6 @@ import { ProjectSources } from '../project-packs/project-sources.js';
 
 import type { MicrophoneSelfTest } from './microphone-self-test.js';
 import {
-  pairedDeviceCount,
   setupBlockers,
   type SetupFacts,
   type SetupStep,
@@ -29,6 +29,7 @@ import {
 
 /** The gateway waits up to 10 seconds for an agent CLI to say whether it is signed in. */
 const DOCTOR_TIMEOUT_MS = 20_000;
+const MARKS = { ready: 'Ready', todo: 'To do', checking: '…', unknown: 'Unknown' };
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** What an empty farm still needs, each with the button that settles it. Gone with the first project. */
@@ -42,7 +43,10 @@ export class SetupChecklist extends LitElement {
   @state() private busy = '';
   @state() private notice = '';
   @state() private microphone?: MicrophoneSelfTest | 'testing';
-  private asked?: number;
+  /** The connection the facts are about; undefined while the checklist is hidden. */
+  private about?: number;
+  /** Counts the checks, so that an answer to an earlier one is dropped. */
+  private run = 0;
   private test?: AbortController;
 
   static styles = [
@@ -108,42 +112,66 @@ export class SetupChecklist extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.test?.abort();
+    this.forget();
+    this.about = undefined;
   }
 
   private get shown(): boolean {
     return this.sources.projects?.length === 0;
   }
 
-  /** Once per connection, so a gateway that restarted is asked again. */
-  protected override updated(): void {
-    const connection = gateway.resourceConnectionId;
-    if (!this.shown || this.asked === connection) return;
-    this.asked = connection;
-    void this.check();
+  /** What one gateway answered says nothing about the next, nor about itself after a restart. */
+  protected override willUpdate(): void {
+    const about = this.shown ? gateway.resourceConnectionId : undefined;
+    if (this.about === about) return;
+    this.about = about;
+    this.forget();
+    if (about !== undefined) void this.check();
+  }
+
+  private forget(): void {
+    this.test?.abort();
+    this.test = undefined;
+    this.microphone = undefined;
+    this.run += 1;
+    this.checking = false;
+    this.error = '';
+    this.facts = { microphoneWorks: false };
   }
 
   private async check(): Promise<void> {
-    if (this.checking) return;
+    const run = ++this.run;
     this.checking = true;
     this.error = '';
+    let answer: Pick<SetupFacts, 'section' | 'unanswered'>;
+    let error = '';
     try {
-      await Promise.all([
-        gateway
-          .request<GatewayDoctorResult>(
-            Methods.GATEWAY_DOCTOR,
-            { sectionId: 'setup' },
-            DOCTOR_TIMEOUT_MS,
-          )
-          .then(({ sections: [section] }) => (this.facts = { ...this.facts, section })),
-        gateway
-          .request<CredentialListResult>(Methods.CREDENTIAL_LIST, { includeRevoked: false })
-          .then((list) => (this.facts = { ...this.facts, pairedDevices: pairedDeviceCount(list) })),
-      ]);
-    } catch (error) {
-      this.error = `Some checks did not finish: ${errorText(error)}`;
-    } finally {
-      this.checking = false;
+      const { sections } = await this.askDoctor({ sectionId: 'setup' });
+      answer = { section: sections[0], unanswered: false };
+    } catch (cause) {
+      answer = { section: undefined, unanswered: true };
+      error = (await this.isOutdated())
+        ? 'This gateway is older than this page and cannot check sign-ins. Update the gateway.'
+        : `The checks did not finish: ${errorText(cause)}`;
+    }
+    if (run !== this.run) return;
+    this.facts = { ...this.facts, ...answer };
+    this.error = error;
+    this.checking = false;
+  }
+
+  private askDoctor(params: GatewayDoctorParams): Promise<GatewayDoctorResult> {
+    return gateway.request<GatewayDoctorResult>(Methods.GATEWAY_DOCTOR, params, DOCTOR_TIMEOUT_MS);
+  }
+
+  /** A gateway from before the `setup` section refuses it, and does not list it. */
+  private async isOutdated(): Promise<boolean> {
+    try {
+      const { availableSections } = await this.askDoctor({ run: false });
+      return !availableSections.some(({ id }) => id === 'setup');
+    } catch {
+      // It does not answer at all: the first error, which the caller shows, already says so.
+      return false;
     }
   }
 
@@ -182,11 +210,16 @@ export class SetupChecklist extends LitElement {
       const speech = gateway.authenticatedConnection?.capabilities?.voiceStt;
       result = await testMicrophone(speech, test.signal);
     } catch (error) {
-      result = { works: false, message: errorText(error) };
+      result = { works: false, lines: [{ ok: false, message: errorText(error) }] };
     }
     if (this.test !== test) return;
     this.microphone = result;
     this.facts = { ...this.facts, microphoneWorks: result?.works === true };
+  }
+
+  private renderHint({ hint, signIn }: GatewayDoctorCheck) {
+    const text = signIn?.next ? `Sign in, then type ${signIn.next} there.` : signIn ? '' : hint;
+    return text ? html`<span class="muted"> ${text}</span>` : nothing;
   }
 
   private renderCheck(check: GatewayDoctorCheck) {
@@ -194,10 +227,7 @@ export class SetupChecklist extends LitElement {
     const passing = check.ok && !check.warn;
     return html`<div class="check" data-testid="setup-check" data-check=${id}>
       <span class="dot ${passing ? 'ok' : check.ok ? 'warn' : 'fail'}"></span>
-      <span class="grow"
-        >${label}:
-        ${detail}${signIn || !hint ? nothing : html`<span class="muted"> ${hint}</span>`}</span
-      >
+      <span class="grow">${label}: ${detail}${this.renderHint(check)}</span>
       ${signIn
         ? html`<button
             type="button"
@@ -254,10 +284,30 @@ export class SetupChecklist extends LitElement {
     return nothing;
   }
 
+  private renderHeard({ lines, works }: MicrophoneSelfTest) {
+    return html`<div role="status" data-testid="setup-microphone-result">
+      ${lines.map(
+        ({ ok, message }) =>
+          html`<div class="check">
+            <span class="dot ${ok ? 'ok' : 'fail'}"></span><span class="grow">${message}</span>
+          </div>`,
+      )}
+      ${lines[0]?.ok && !works
+        ? html`<div class="check">
+            <a
+              class="btn"
+              href=${settingsTargetHash({ section: 'chat-composer' })}
+              data-testid="setup-voice-settings"
+              >Set up dictation</a
+            >
+          </div>`
+        : nothing}
+    </div>`;
+  }
+
   private renderStep(step: SetupStep) {
     const { id, title, why, state } = step;
-    const mark =
-      id === 'farm' ? 'Optional' : { ready: 'Ready', todo: 'To do', checking: '…' }[state];
+    const mark = id === 'farm' ? 'Optional' : MARKS[state];
     const heard = this.microphone;
     return html`<li data-testid="setup-step" data-step=${id} data-state=${state}>
       <div class="step">
@@ -267,12 +317,7 @@ export class SetupChecklist extends LitElement {
         <span class="grow"><strong>${title}</strong> <span class="muted">${why}</span></span>
         ${this.renderAction(step)}
       </div>
-      ${id === 'microphone' && heard && heard !== 'testing'
-        ? html`<div class="check" role="status" data-testid="setup-microphone-result">
-            <span class="dot ${heard.works ? 'ok' : 'fail'}"></span>
-            <span class="grow">${heard.message}</span>
-          </div>`
-        : nothing}
+      ${id === 'microphone' && heard && heard !== 'testing' ? this.renderHeard(heard) : nothing}
       ${step.checks.map((check) => this.renderCheck(check))}
     </li>`;
   }

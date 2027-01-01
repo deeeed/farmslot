@@ -6,6 +6,7 @@ import {
   formatRunnerLoginCommand,
 } from '@farmslot/agent-runtime/native/auth-error';
 import { nativeRunnerLoginSpec } from '@farmslot/agent-runtime/native/registry';
+import { activePersonSession, type CredentialStore } from '@farmslot/credential-store';
 import type {
   ConfigGitHubAccountsResult,
   GatewayDoctorCheck,
@@ -42,13 +43,26 @@ const gatewayProbes: SetupProbes = {
   machine: () => getAllNodes().find(({ machine }) => isLocal(undefined, machine))?.machine,
 };
 
+async function answerWithin<T>(answer: Promise<T>, waitMs: number): Promise<T | typeof SILENT> {
+  const wait = new AbortController();
+  try {
+    return await Promise.race([
+      answer,
+      delay(waitMs, SILENT as typeof SILENT, { signal: wait.signal }),
+    ]);
+  } finally {
+    wait.abort();
+  }
+}
+
 function runnerCheck(
   runner: string,
   account: NativeAccountObservation | typeof SILENT | null,
   machine: string | undefined,
 ): GatewayDoctorCheck {
   const base = { id: `runner:${runner}`, label: runner };
-  if (account !== SILENT && account?.login === 'authenticated')
+  const expired = account !== SILENT && account?.authHealth === 'expired';
+  if (account !== SILENT && account?.login === 'authenticated' && !expired)
     return { ...base, ok: true, detail: account.identity?.email ?? 'signed in' };
   if (account !== SILENT && !account?.installed)
     return {
@@ -66,11 +80,18 @@ function runnerCheck(
     detail:
       account === SILENT
         ? 'did not answer in time'
-        : account.login === 'signed-out'
-          ? 'not signed in'
-          : `sign-in could not be read (${account.reason ?? 'unknown'})`,
+        : expired
+          ? 'the sign-in has expired'
+          : account.login === 'signed-out'
+            ? 'not signed in'
+            : `sign-in could not be read (${account.reason ?? 'unknown'})`,
     hint: formatRunnerAuthUserAction(runner, undefined, login),
-    signIn: { command: formatRunnerLoginCommand(runner, login), ...(machine ? { machine } : {}) },
+    signIn: {
+      command: formatRunnerLoginCommand(runner, login),
+      // A CLI without a login command signs in from its own prompt.
+      ...(login?.loginArgs.length === 0 ? { next: '/login' } : {}),
+      ...(machine ? { machine } : {}),
+    },
   };
 }
 
@@ -103,8 +124,39 @@ function voiceCheck({ enabled, provider, model }: GatewayVoiceSttCapability): Ga
       };
 }
 
+/**
+ * Devices signed in through Companion: a person gets a device session, a service a paired
+ * credential. A node is enrolled with a paired credential too, and is no phone.
+ */
+export function pairedDevices(store: CredentialStore, now = Date.now()): string[] {
+  const services = new Set(
+    store.principals.filter(({ subject }) => subject.type === 'service').map(({ id }) => id),
+  );
+  return [
+    ...store.personSessions
+      .filter(
+        ({ id, deviceKind }) => deviceKind === 'companion' && activePersonSession(store, id, now),
+      )
+      .map(({ deviceName }) => deviceName),
+    ...store.credentials
+      .filter(
+        ({ origin, revokedAt, principalId }) =>
+          origin === 'paired' && !revokedAt && services.has(principalId),
+      )
+      .map(({ displayName }) => displayName),
+  ];
+}
+
+function companionCheck(devices: readonly string[]): GatewayDoctorCheck {
+  const base = { id: 'companion', label: 'Companion', ok: true };
+  return devices.length
+    ? { ...base, detail: devices.join(', ') }
+    : { ...base, warn: true, detail: 'no phone is paired' };
+}
+
 /** Warnings only: Sessions and Drops work without any one of these. */
 export async function setupSection(
+  store?: CredentialStore,
   probes = gatewayProbes,
   waitMs = RUNNER_WAIT_MS,
 ): Promise<GatewayDoctorSection> {
@@ -112,19 +164,17 @@ export async function setupSection(
   const [github, ...runners] = await Promise.all([
     probes.github(),
     ...FIRST_RUN_RUNNERS.map(async (runner) =>
-      runnerCheck(
-        runner,
-        await Promise.race([
-          probes.runner(runner),
-          delay(waitMs, SILENT as typeof SILENT, { ref: false }),
-        ]),
-        machine,
-      ),
+      runnerCheck(runner, await answerWithin(probes.runner(runner), waitMs), machine),
     ),
   ]);
   return {
     id: 'setup',
     label: 'First-run setup',
-    checks: [...runners, githubCheck(github, machine), voiceCheck(probes.voice())],
+    checks: [
+      ...runners,
+      githubCheck(github, machine),
+      voiceCheck(probes.voice()),
+      ...(store ? [companionCheck(pairedDevices(store))] : []),
+    ],
   };
 }

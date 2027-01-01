@@ -6,7 +6,13 @@ const PAIRING_PANEL_CSS = `
       farm-app .pairing-overlay {
         position: fixed;
         inset: 0;
-        z-index: 50;
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        border: 0;
+        color: inherit;
         background: rgba(0, 0, 0, 0.68);
         display: flex;
         align-items: center;
