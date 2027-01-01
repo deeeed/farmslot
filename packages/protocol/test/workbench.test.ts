@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  foreignSearchMetadata,
+  matchesWorkbenchQuery,
   normalizeRuntimeCapabilityClaimsParams,
   normalizeWorkbenchGetParams,
   normalizeWorkbenchListParams,
@@ -11,6 +13,7 @@ import {
   WORKBENCH_KIND_FIELD,
   WORKBENCH_PANE_FIELD,
   WORKBENCH_SEL_FIELD,
+  type WorkbenchRecord,
   workbenchRowKey,
 } from '../src/index.js';
 import { validViewRoute } from '../src/surfaces/view-links.js';
@@ -122,4 +125,32 @@ test('workbench URL view fields round-trip through validViewRoute', () => {
     ),
     true,
   );
+});
+
+test('extra search text answers words, never the prompt: qualifier', () => {
+  const record: WorkbenchRecord = {
+    key: 'terminal:macpro/demo',
+    ref: { entity: 'terminal', executionNodeId: 'macpro', tmuxSession: 'demo' },
+    archetype: 'terminal',
+    title: 'demo',
+    roles: {},
+    executionCount: 1,
+    links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
+    tmuxLinkCount: 0,
+    attention: { descendantCount: 0 },
+    leases: [],
+    leasesOverflow: false,
+    layers: { passive: { failingChecks: 0 } },
+    updatedAt: '2026-12-18T10:00:00.000Z',
+    revision: 'r1',
+  };
+  const fields = { ...foreignSearchMetadata('active'), extraText: ['/w/storefront', 'vim'] };
+  const matches = (raw: string) => {
+    const query = parseWorkbenchSearchQuery(raw);
+    assert.ok(query.ok);
+    return matchesWorkbenchQuery(record, fields, query.value);
+  };
+  assert.equal(matches('demo Storefront vim'), true);
+  assert.equal(matches('storefront emacs'), false);
+  assert.equal(matches('prompt:storefront'), false);
 });

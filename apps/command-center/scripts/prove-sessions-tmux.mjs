@@ -26,6 +26,7 @@ const STATE = `const count=f=>Number(text(id('workbench-facet-'+f)?.querySelecto
     errors:all.filter(e=>e.getAttribute('role')==='alert'&&shown(e)).map(text)};`;
 
 const IDLE = ['promo-demo-1', 'bare-shell'];
+const isIdle = (name) => IDLE.includes(name);
 const tmuxRows = ({ rows }) => rows.filter((row) => row.startsWith('tmux:')).sort();
 
 const rowNamed = (name) =>
@@ -36,7 +37,9 @@ function startSessions() {
   const shell = ['-c', temporary, 'sh'];
   tmux('new-session', '-d', '-s', 'demo-agent', ...shell);
   tmux('split-window', '-t', 'demo-agent', ...shell);
-  tmux('send-keys', '-t', 'demo-agent', 'while :; do date; sleep 1; done', 'Enter');
+  // The node reads activity from a pane's title and command, as an agent's spinner changes it.
+  const work = `while :; do printf '\\033]2;build %s\\007' "$(date +%S)"; sleep 1; done`;
+  tmux('send-keys', '-t', 'demo-agent', work, 'Enter');
   for (const name of IDLE) tmux('new-session', '-d', '-s', name, ...shell);
 }
 
@@ -51,17 +54,16 @@ async function proveGateway(call) {
   const browsed = await until(
     async () => {
       const seen = await list({ query: 'state:active' });
-      return seen.names.includes('demo-agent') && !seen.names.some((name) => IDLE.includes(name))
-        ? seen
-        : null;
+      const agent = seen.rows.find(({ ref }) => ref.tmuxSession === 'demo-agent');
+      const settled = agent?.current.state === 'active' && !seen.names.some(isIdle);
+      return settled ? seen : null;
     },
-    'the shells settle as idle',
+    'the shells settle as idle beside the working session',
     90_000,
   );
   assert.equal(browsed.counts.all, browsed.rows.length);
   const agent = browsed.rows.find(({ ref }) => ref.tmuxSession === 'demo-agent');
   assert.equal(agent.executionCount, 2);
-  assert.equal(agent.current.state, 'active');
   const { workers } = await call('tmux.worker.list', {});
   const panes = workers.filter(({ ref }) => ref.session === 'demo-agent');
   assert.equal(panes[0].active, false, 'the first listed pane has no focus');
