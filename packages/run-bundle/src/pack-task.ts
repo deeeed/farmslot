@@ -16,6 +16,7 @@ import path from 'node:path';
 
 import {
   canonicalRecipeJson,
+  isRecord,
   isRunBundleManifest,
   isSkillOnlyOrigin,
   type Run,
@@ -124,7 +125,6 @@ function scrubText(
   kind: 'json' | 'jsonl' | 'text',
   label: string,
 ): string {
-  // Repeated keys are judged on the bytes as they are on disk.
   const { text, refused } = context.scrubber.text(context.replacePaths(content), kind);
   if (refused === 'duplicate-json-key')
     refusePack(`${label} repeats a key inside one JSON object.`);
@@ -206,7 +206,7 @@ function scrubRecordFields(context: PackContext, fields: TaskRecordText): TaskRe
 
 /** The report the worker named, when it was packed, else the PR description. */
 function reportPath(signal: TaskSignal, files: readonly TaskTreeFile[]): string | undefined {
-  const evidence = signal.raw.evidence as { reportPath?: unknown } | undefined;
+  const evidence = isRecord(signal.raw.evidence) ? signal.raw.evidence : undefined;
   const packed = (original: unknown) => files.find((file) => file.original === original)?.relative;
   return packed(evidence?.reportPath) ?? packed('artifacts/pr-description.md');
 }
