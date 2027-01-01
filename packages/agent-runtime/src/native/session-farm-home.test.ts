@@ -10,7 +10,7 @@ test("a session's farm home is the one its own runner resolves", (t) => {
   const sessions = mkdtempSync(join(tmpdir(), 'farm-homes-'));
   t.after(() => rmSync(sessions, { recursive: true, force: true }));
   const recorded = (environment: NodeJS.ProcessEnv) => {
-    recordSessionFarmHome(sessions, 'session', environment);
+    recordSessionFarmHome(sessions, 'session', environment, '/checkout');
     return recordedSessionFarmHome(sessions, 'session');
   };
   assert.equal(recordedSessionFarmHome(sessions, 'session'), undefined);
@@ -20,5 +20,6 @@ test("a session's farm home is the one its own runner resolves", (t) => {
     recorded({ HOME: '/profile', FARMSLOT_HOME: '~/.farmslot-dev' }),
     '/profile/.farmslot-dev',
   );
+  assert.equal(recorded({ HOME: '/profile', FARMSLOT_HOME: './.farmslot' }), '/checkout/.farmslot');
   assert.equal(recorded({}), join(homedir(), '.farmslot'));
 });

@@ -4,7 +4,7 @@
 // kept its session id but lost FARMSLOT_HOME, as in a tmux pane.
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { durableWrite, privateDirectory } from './storage.js';
 
@@ -13,18 +13,23 @@ const recordFile = (sessions: string, sessionId: string) =>
 
 /**
  * `environment` is the one the session's runner gets. Without FARMSLOT_HOME its CLI uses the default
- * home under its own HOME, which a named profile can set apart from this host's.
+ * home under its own HOME, which a named profile can set apart from this host's. A relative home is
+ * relative to `cwd`, where the runner starts: a tmux pane can open anywhere else.
  */
 export function recordSessionFarmHome(
   sessions: string,
   sessionId: string,
   environment: NodeJS.ProcessEnv,
+  cwd: string,
 ): void {
   const userHome = environment.HOME?.trim() || homedir();
   const configured = environment.FARMSLOT_HOME?.trim() || '~/.farmslot';
   privateDirectory(join(sessions, 'farm-homes'));
   durableWrite(recordFile(sessions, sessionId), {
-    home: configured.replace(/^~(?=\/|$)/u, () => userHome),
+    home: resolve(
+      cwd,
+      configured.replace(/^~(?=\/|$)/u, () => userHome),
+    ),
   });
 }
 

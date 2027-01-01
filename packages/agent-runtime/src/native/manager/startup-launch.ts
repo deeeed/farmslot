@@ -217,7 +217,7 @@ function launchEnvironment(
   const { info } = record;
   if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
-  recordSessionFarmHome(state.root, info.id, identified);
+  recordSessionFarmHome(state.root, info.id, identified, info.cwd);
   if (workerLaunch) return identified;
   const reporting = {
     ...identified,

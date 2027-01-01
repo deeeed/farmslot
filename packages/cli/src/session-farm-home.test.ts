@@ -84,7 +84,7 @@ test('the home the host recorded wins over the home that keeps the journal', (t)
   const sessions = join(root, '.farmslot/native-sessions/sessions');
   chmodSync(sessions, 0o700);
   // The pool gives this worker a service home; its node keeps the journal in the default one.
-  recordSessionFarmHome(sessions, SESSION, { FARMSLOT_HOME: join(root, 'service-home') });
+  recordSessionFarmHome(sessions, SESSION, { FARMSLOT_HOME: join(root, 'service-home') }, root);
   assert.equal(foundIn(root), 'service-home');
   withUserHome(root, () =>
     assert.throws(() => assertSessionFarmHome(IN_SESSION), /FARMSLOT_HOME is missing/),
