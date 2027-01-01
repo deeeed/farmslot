@@ -53,6 +53,29 @@ function resolveRootFlag(root: string | undefined): string {
 type PruneRunListRes = { runs: Array<{ id: string; status: string }> };
 const PRUNE_LIST_PARAMS = { limit: 1000, view: 'summary' } as const;
 
+function printImportResult(
+  output: OutputContext,
+  result: Awaited<ReturnType<typeof importBundle>>,
+  mode: string,
+  useGateway: boolean,
+): void {
+  output.write(
+    `${green('Bundle imported')} ${bold(String(result.importedRunIds.length))} run(s) · ${dim(mode)}\n`,
+  );
+  for (const id of result.importedRunIds) {
+    const note = result.existingRunIds?.includes(id)
+      ? ` ${dim('already imported, nothing changed')}`
+      : '';
+    output.write(`  ${cyan(id)}${note}\n`);
+  }
+  if (result.packagePaths.length) {
+    output.write(`  ${dim('packages')} ${result.packagePaths.join(', ')}\n`);
+  }
+  if (!useGateway) {
+    output.write(`  ${dim('tip')} use --gateway/--url import to refresh the live run list\n`);
+  }
+}
+
 export function registerRunsCommand(program: Command): void {
   const runs = program
     .command('runs')
@@ -163,25 +186,7 @@ export function registerRunsCommand(program: Command): void {
           }
         }
         if (emit.machine) emit.ok(result);
-        else {
-          output.write(
-            `${green('Bundle imported')} ${bold(String(result.importedRunIds.length))} run(s) · ${dim(mode)}\n`,
-          );
-          for (const id of result.importedRunIds) {
-            const note = result.existingRunIds?.includes(id)
-              ? ` ${dim('already imported, nothing changed')}`
-              : '';
-            output.write(`  ${cyan(id)}${note}\n`);
-          }
-          if (result.packagePaths.length) {
-            output.write(`  ${dim('packages')} ${result.packagePaths.join(', ')}\n`);
-          }
-          if (!useGateway) {
-            output.write(
-              `  ${dim('tip')} use --gateway/--url import to refresh the live run list\n`,
-            );
-          }
-        }
+        else printImportResult(output, result, mode, useGateway);
       } catch (err) {
         emit.fail(err);
         return;

@@ -1886,7 +1886,7 @@
       "complexity": 54
     },
     "packages/cli/src/commands/runs.ts::registerRunsCommand": {
-      "lines": 308,
+      "lines": 291,
       "complexity": 1
     },
     "packages/cli/src/commands/scripted-runner.ts::runScriptedRunner": {
@@ -2730,12 +2730,8 @@
       "complexity": 34
     },
     "packages/run-bundle/src/export.ts::exportRunsToBundle": {
-      "lines": 163,
-      "complexity": 30
-    },
-    "packages/run-bundle/src/import.ts::importBundle": {
-      "lines": 155,
-      "complexity": 30
+      "lines": 138,
+      "complexity": 26
     },
     "packages/slot-config/src/fixtures.ts::computeFixturePlan": {
       "lines": 135,
@@ -4416,10 +4412,6 @@
     "services/gateway/src/run-lifecycle/slot-teardown.ts::slotTeardownBlocker": {
       "lines": 246,
       "complexity": 85
-    },
-    "services/gateway/src/run-traces/labels.ts::buildTraceLabels": {
-      "lines": 112,
-      "complexity": 29
     },
     "services/gateway/src/runners/claude-background-work.ts::renderClaudeBackgroundProbe": {
       "lines": 165,

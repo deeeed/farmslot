@@ -8,7 +8,6 @@ import {
   type FamilyObservabilityArtifact,
   isFamilyDiffProvenance,
   isResultPackageManifest,
-  isSkillOnlyRun,
   parseGitHubRef,
   type ResultPackageManifest,
   type Run,
@@ -33,6 +32,8 @@ import {
   normalizeTicketRef,
   resolvePrRef,
 } from '../dispatch/ticket-ref.js';
+
+import { referenceFamily } from './reference-family.js';
 
 export interface ResolvedEvalSource {
   source: EvalPackageSource;
@@ -325,21 +326,9 @@ async function resolvePriorRunSource(
 ): Promise<ResolvedEvalSource> {
   const run = getRun(source.runId);
   if (!run) throw new Error(`Prior run not found: ${source.runId}`);
-  if (isSkillOnlyRun(run))
-    throw new Error(
-      'A skill-only run cannot be an eval reference: no gateway controlled its worker.',
-    );
-  const familyRuns = getAllRuns().filter(
-    (candidate) => candidate.familyId === run.familyId && !isSkillOnlyRun(candidate),
-  );
-  const diff = await bestReferenceDiffForPriorRun(
-    project,
-    run,
-    familyRuns.length ? familyRuns : [run],
-  );
-  const packageArtifacts = await scanPriorRunFamilyArtifacts(
-    familyRuns.length ? familyRuns : [run],
-  );
+  const familyRuns = referenceFamily(run, getAllRuns());
+  const diff = await bestReferenceDiffForPriorRun(project, run, familyRuns);
+  const packageArtifacts = await scanPriorRunFamilyArtifacts(familyRuns);
   return {
     source: { kind: 'prior-run', runId: run.id, familyId: run.familyId, taskFile: run.taskFile },
     referenceLabel: `run ${run.id.slice(0, 8)}`,
