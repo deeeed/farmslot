@@ -16,7 +16,18 @@ import test from 'node:test';
 
 import type { CheckoutUpdateOperation } from '@farmslot/protocol';
 
-import { readCheckoutUpdate, watchCheckoutUpdateChanges } from './gateway-update.js';
+import {
+  admitDisruptiveStep,
+  beginGatewayDrain,
+  cancelGatewayDrain,
+  isGatewayDraining,
+} from '../core/gateway-drain.js';
+
+import {
+  readCheckoutUpdate,
+  restartWhenDrained,
+  watchCheckoutUpdateChanges,
+} from './gateway-update.js';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -159,7 +170,8 @@ test('a rollback that local edits block still ends the stopped update', async (t
   writeFileSync(path.join(c.root, 'file.txt'), 'local edit\n');
   c.write({
     phase: 'running',
-    localSha: target,
+    localSha: c.headSha,
+    targetSha: target,
     pid: deadPid(),
     updatedAt: stale(),
     restore: { branch: 'main', previous: c.headSha, target },
@@ -167,9 +179,49 @@ test('a rollback that local edits block still ends the stopped update', async (t
   mkdirSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock'));
   const operation = await readCheckoutUpdate(c.root);
   assert.equal(operation?.phase, 'error');
-  assert.match(operation?.message ?? '', /Could not restore/);
+  assert.match(operation?.message ?? '', /Could not restore[^]*git reset --keep/);
+  assert.equal(
+    (await readCheckoutUpdate(c.root))?.phase,
+    'error',
+    'still reported when read again',
+  );
   assert.equal(readFileSync(path.join(c.root, 'file.txt'), 'utf8'), 'local edit\n');
   assert.equal(existsSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock')), false);
+});
+
+test('an update restarts only after the steps in flight finish', async (t) => {
+  const c = checkout(t);
+  t.after(() => cancelGatewayDrain());
+  const step = { runId: 'run-1', step: 'dispatch', stillWanted: () => true };
+  c.write({ phase: 'complete', localSha: c.oldSha, targetSha: c.headSha });
+
+  const release = await admitDisruptiveStep(step);
+  await restartWhenDrained(c.root, 300, () => assert.fail('exited with a step in flight'));
+  assert.equal(isGatewayDraining(), false, 'a drain that ran out reopens admissions');
+  const blocked = await readCheckoutUpdate(c.root);
+  assert.equal(blocked?.gatewayRestartRequired, true);
+
+  const taken = restartWhenDrained(c.root, 5000, () => assert.fail('exited on a hold it lost'));
+  beginGatewayDrain({ holdId: 'operator' });
+  await taken;
+  assert.equal(isGatewayDraining(), true, 'the other hold stays');
+  cancelGatewayDrain();
+
+  let exited = false;
+  const restarting = restartWhenDrained(c.root, 5000, () => (exited = true));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(exited, false);
+  release?.();
+  await restarting;
+  assert.equal(exited, true);
+  assert.match((await readCheckoutUpdate(c.root))?.message ?? '', /updated to/);
+});
+
+test('an update that failed before the merge is reported', async (t) => {
+  const c = checkout(t);
+  const restore = { branch: 'main', previous: c.headSha, target: 'd'.repeat(40) };
+  c.write({ phase: 'error', localSha: c.headSha.slice(0, 8), restore });
+  assert.equal((await readCheckoutUpdate(c.root))?.phase, 'error');
 });
 
 test('owning atomic operation and Git ref writes notify without viewer polling', async (t) => {

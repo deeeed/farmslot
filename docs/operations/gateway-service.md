@@ -101,22 +101,26 @@ deploy-node would rewrite (a `wss://` URL, another label) is reported as unsuppo
 a workspace unloads the gateway services installed from it, and removes nothing when one cannot
 be unloaded. One `install` per label runs at a time (`<plist>.install-claim`).
 
-## One-click update on Linux
+## One-click update
 
 **Update checkout** in the Command Center banner calls `gateway.update`. It fast-forwards a clean
-default branch. For a compiled gateway that systemd restarts, it then installs
-changed dependencies, builds the gateway, node and UI, and ends the gateway process so systemd
-starts the new build. A checkout installed without Companion gets only the packages those builds
-need. A failed build restores the previous commit, and the old gateway keeps
-running. Any other gateway stops after the fast-forward and refuses a dependency change.
+default branch. For a compiled gateway that launchd or systemd starts again, it then:
 
-The unit needs:
+1. Installs dependencies when they changed. A checkout installed without Companion gets only the
+   packages the builds need.
+2. Builds the gateway, node and UI. If the install or a build fails, it restores the previous
+   commit and the old gateway keeps running.
+3. Holds new disruptive steps, waits up to 5 minutes for those in flight, and restarts. If they do
+   not finish, the gateway stays up and the banner asks for a restart.
+
+Any other gateway stops after the fast-forward and refuses a dependency change.
+
+The checkout must be on the default branch, not a detached commit. The service needs `yarn` on its
+`PATH` and a writable `HOME`. The job that `farmslot gateway install` writes restarts as is. A
+systemd unit also needs:
 
 - `Restart=always` or `Restart=on-failure`.
-- `yarn` on `PATH` and a writable `HOME`.
-- `MemoryMax` high enough for the build, which runs in the gateway's own cgroup.
-
-The checkout needs to be on the default branch, not a detached commit.
+- A `MemoryMax` that fits the build, which runs in the gateway's own cgroup.
 
 ## Bind address
 

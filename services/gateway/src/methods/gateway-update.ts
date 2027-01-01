@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,10 +9,18 @@ import { watch } from 'chokidar';
 
 import type { CheckoutUpdateOperation, GatewayUpdateParams } from '@farmslot/protocol';
 
+import {
+  beginGatewayDrain,
+  cancelGatewayDrain,
+  gatewayDrainStatus,
+  isGatewayDraining,
+} from '../core/gateway-drain.js';
 import { farmslotRoot } from '../core/index.js';
 import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 const exec = promisify(execFile);
+const DRAIN_TIMEOUT_MS = 5 * 60_000;
+
 async function recordPath(root = farmslotRoot()): Promise<string> {
   const { stdout } = await exec(
     'git',
@@ -155,23 +163,28 @@ export async function watchCheckoutUpdateChanges(
 
 async function restoreUnbuilt(
   root: string,
-  { branch, previous, target }: NonNullable<StoredOperation['restore']>,
-): Promise<string> {
+  restore: NonNullable<StoredOperation['restore']>,
+): Promise<Pick<StoredOperation, 'message' | 'restore'>> {
+  const { branch, previous, target } = restore;
   const stopped = 'The update worker stopped before the build finished.';
   const git = async (...args: string[]) =>
     (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
   const current = await git('rev-parse', '--abbrev-ref', 'HEAD');
   // Anyone who switched or moved the branch since owns the checkout now.
   if (current !== branch || (await git('rev-parse', 'HEAD')) !== target)
-    return `${stopped} The checkout has changed since, so it was left as it is.`;
+    return { message: `${stopped} The checkout has changed since, so it was left as it is.` };
   try {
     await git('reset', '--keep', previous);
   } catch (error) {
     // Local edits conflict. The stopped update must still be reported and release its lock.
-    return `${stopped} Could not restore ${previous.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      restore,
+      message: `${stopped} Could not restore the previous commit: ${reason}\nMove your local edits, then run in the checkout: git reset --keep ${previous.slice(0, 12)}`,
+    };
   }
   // Some packages may already be newer builds; updating again builds everything to one commit.
-  return `${stopped} Refresh the checkout status and update again to finish it.`;
+  return { message: `${stopped} Refresh the checkout status and update again to finish it.` };
 }
 
 export async function readCheckoutUpdate(
@@ -212,7 +225,7 @@ export async function readCheckoutUpdate(
       };
       // The checkout may already be on a commit that was never built. Left there it would look up
       // to date, with nothing to retry.
-      if (restore) operation.message = await restoreUnbuilt(root, restore);
+      if (restore) operation = { ...operation, ...(await restoreUnbuilt(root, restore)) };
       await writeOperation(path, operation);
       await rm(`${path}.lock`, { recursive: true, force: true });
     }
@@ -221,24 +234,51 @@ export async function readCheckoutUpdate(
     // A finished record describes one commit: the target once complete, the
     // untouched local commit after an error. When HEAD moved on by any route
     // (a terminal pull, another update), it no longer describes this checkout.
-    const describes = operation.phase === 'complete' ? operation.targetSha : operation.localSha;
+    const describes =
+      operation.phase === 'complete'
+        ? [operation.targetSha]
+        : // An update that could not be undone left HEAD on its unbuilt target.
+          [operation.localSha, ...(operation.restore ? [operation.restore.target] : [])];
     const head = await exec('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 8000 }).then(
       ({ stdout }) => stdout.trim(),
       () => '',
     );
-    if (head && !head.startsWith(describes)) return undefined;
+    if (head && !describes.some((sha) => head.startsWith(sha))) return undefined;
   }
   return operation;
 }
 
 /**
- * The systemd unit that starts this compiled gateway again after the update worker ends it, as
- * worker arguments, or none. The gateway answers SIGTERM with exit code 143, which `on-failure`
- * restarts unless the unit redefines that code.
+ * The supervisor that starts this compiled gateway again once it exits, as worker arguments, or
+ * none. Only then can an update build and restart it.
  */
-async function restartingUnit(): Promise<string[]> {
-  if (process.platform !== 'linux' || !process.env.INVOCATION_ID) return [];
+async function restartingSupervisor(): Promise<string[]> {
   if (!import.meta.url.includes('/services/gateway/dist/')) return [];
+  if (process.platform === 'darwin') return restartingLaunchdJob();
+  return process.platform === 'linux' ? restartingSystemdUnit() : [];
+}
+
+async function restartingLaunchdJob(): Promise<string[]> {
+  const label = process.env.XPC_SERVICE_NAME;
+  // launchd sets `0` for processes that are not a job of their own.
+  if (!label || label === '0' || !process.getuid) return [];
+  const target = `gui/${process.getuid()}/${label}`;
+  const job = await exec('launchctl', ['print', target], { timeout: 8000 }).catch(
+    (error: { code?: unknown }) => {
+      // 113: no such service in this domain, so nothing here restarts the gateway.
+      if (error.code === 113) return { stdout: '' };
+      throw error;
+    },
+  );
+  const restarts =
+    new RegExp(`^\\s*pid = ${process.pid}$`, 'm').test(job.stdout) &&
+    /^\s*properties = .*\bkeepalive\b/m.test(job.stdout);
+  return restarts ? ['launchd', target] : [];
+}
+
+/** The gateway answers SIGTERM with exit code 143, which `on-failure` restarts unless redefined. */
+async function restartingSystemdUnit(): Promise<string[]> {
+  if (!process.env.INVOCATION_ID) return [];
   const cgroup = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('\n').at(-1) ?? '';
   const unit = basename(cgroup);
   if (!unit.endsWith('.service')) return [];
@@ -261,7 +301,54 @@ async function restartingUnit(): Promise<string[]> {
     !lists143('RestartPreventExitStatus') &&
     (property.get('Restart') === 'always' ||
       (property.get('Restart') === 'on-failure' && !lists143('SuccessExitStatus')));
-  return restarts ? [unit, ...scope] : [];
+  return restarts ? ['systemd', unit, ...scope] : [];
+}
+
+/**
+ * Ends this gateway for its supervisor to start on the new build, once no disruptive step is in
+ * flight. New steps wait meanwhile and resume after the restart. A drain that runs out or is
+ * cancelled leaves the gateway running and says so.
+ */
+export async function restartWhenDrained(
+  root = farmslotRoot(),
+  timeoutMs = DRAIN_TIMEOUT_MS,
+  exit: () => void = () => process.kill(process.pid, 'SIGTERM'),
+): Promise<void> {
+  const { holdId } = beginGatewayDrain({
+    reason: 'gateway update',
+    ttlSec: Math.ceil(timeoutMs / 1000) + 60,
+  });
+  const path = await recordPath(root);
+  const read = async () => JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
+  // A cancelled drain, or one another caller took over, is no longer ours to restart on.
+  const held = () => gatewayDrainStatus().holdId === holdId;
+  const deadline = Date.now() + timeoutMs;
+  while (held() && Date.now() < deadline) {
+    if (gatewayDrainStatus().drained) {
+      const operation = await read();
+      // Another update started before this drain: its own worker restarts the gateway.
+      if (operation.phase === 'running') break;
+      await writeOperation(path, {
+        ...operation,
+        message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
+      });
+      // Checked again with nothing awaited before the exit, so no step can start in between.
+      if (held() && gatewayDrainStatus().drained) {
+        // The supervisor may end the update worker with this process before it lets go.
+        rmSync(`${path}.lock`, { recursive: true, force: true });
+        return exit();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  cancelGatewayDrain(holdId);
+  const operation = await read();
+  if (operation.phase === 'running') return;
+  await writeOperation(path, {
+    ...operation,
+    gatewayRestartRequired: true,
+    message: `Built ${operation.targetSha.slice(0, 8)}, but running steps did not finish in time or the drain was cancelled. Restart the gateway to use it.`,
+  });
 }
 
 export async function gatewayUpdate(params: GatewayUpdateParams): Promise<CheckoutUpdateOperation> {
@@ -273,6 +360,8 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
     !/^[a-f0-9]{7,40}$/.test(params.targetSha)
   )
     throw new Error('Refresh the checkout status before updating.');
+  if (isGatewayDraining())
+    throw new Error('The gateway is draining before a restart. Update again once it is back.');
   const previous = await readCheckoutUpdate();
   if (previous?.phase === 'running') return previous;
   const path = await recordPath();
@@ -293,14 +382,14 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
   };
   try {
     await writeOperation(path, operation);
-    const unit = await restartingUnit();
+    const supervisor = await restartingSupervisor();
     const child = spawn(
       process.execPath,
       [
         fileURLToPath(new URL('../../../../scripts/update-checkout.mjs', import.meta.url)),
         farmslotRoot(),
         path,
-        ...unit,
+        ...supervisor,
       ],
       {
         detached: true,
