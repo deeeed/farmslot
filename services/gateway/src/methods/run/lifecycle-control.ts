@@ -39,6 +39,7 @@ import type { RunResumeAcknowledgement } from '../../run-lifecycle/resume-types.
 import {
   buildCleanupReentryPatch,
   cleanupFailureBlocker,
+  needsCancelledCheckoutReturn,
 } from '../../run-lifecycle/slot-release-policy.js';
 import {
   RESUMABLE_STEPS,
@@ -436,6 +437,7 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
   const { reconcileSlotSnapshotWriteFences } = await import('../../review/snapshot-write-fence.js');
   await reconcileSlotSnapshotWriteFences(slotId);
   const {
+    clearCheckoutRetainedNote,
     recordSlotTeardownBlocker,
     recordSlotTeardownSkipped,
     fenceRunSlotCleanup,
@@ -471,8 +473,12 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
         returnReleasedCheckoutToIdle(getRun(run.id) ?? run, broadcastEvent),
       );
       if (result) {
-        if (result.kind !== 'ready')
+        if (result.kind !== 'ready') {
           await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
+          const { holdFailedCheckoutReturn } =
+            await import('../../run-lifecycle/checkout-after-release.js');
+          await holdFailedCheckoutReturn(slotId, run, fence.before, result.reason);
+        }
         return result.kind === 'ready'
           ? { released: true }
           : { released: false, skipped: result.reason };
@@ -493,7 +499,11 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     }
     const retainedCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
     const returnsToIdle =
-      run.status === 'done' || retainedCandidate || parksOnRelease || preWorkerFailure;
+      run.status === 'done' ||
+      retainedCandidate ||
+      parksOnRelease ||
+      preWorkerFailure ||
+      needsCancelledCheckoutReturn(run);
     // Recovery refuses a checkout a cancelled run still owns, so a cancelled run gives the slot up
     // first and returns the checkout below, as its cancel does. Trying here would hold it forever.
     if (!blocker && returnsToIdle && run.status !== 'cancelled') {
@@ -521,7 +531,10 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
             retainedCandidate,
           }),
         );
-        if (result.kind === 'ready') return { released: true };
+        if (result.kind === 'ready') {
+          await clearCheckoutRetainedNote(run);
+          return { released: true };
+        }
         checkoutHasLocalWork = result.kind === 'local-work';
         await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
         if ((await readSlotRow(slotId))?.workspace_recovery)

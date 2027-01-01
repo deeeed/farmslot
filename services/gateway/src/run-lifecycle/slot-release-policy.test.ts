@@ -8,6 +8,7 @@ import { makeVars } from '../runners/test-fixtures.js';
 import {
   buildCleanupReentryPatch,
   cleanupFailureBlocker,
+  needsCancelledCheckoutReturn,
   resolveIdleReturnParkRunId,
   settleParkedBranch,
   shouldDeferCompleteSlotRelease,
@@ -125,7 +126,10 @@ test('buildCleanupReentryPatch and cleanupFailureBlocker handle finished-run cle
   });
   assert.deepEqual(buildCleanupReentryPatch(false, 'run-done-1'), { agent: 'idle' });
 
-  assert.equal(cleanupFailureBlocker(false, false, 'dirty'), null);
+  assert.equal(
+    cleanupFailureBlocker(false, false, 'dirty'),
+    'Finished run checkout return failed: dirty',
+  );
   assert.equal(
     cleanupFailureBlocker(true, false, 'dirty'),
     'Pre-worker checkout return failed: dirty',
@@ -133,6 +137,19 @@ test('buildCleanupReentryPatch and cleanupFailureBlocker handle finished-run cle
   assert.equal(
     cleanupFailureBlocker(false, true, 'dirty'),
     'Finished run checkout return failed: dirty',
+  );
+  assert.equal(
+    needsCancelledCheckoutReturn(
+      makeRun({ status: 'cancelled', steps: [{ name: 'prepare', status: 'running' }] }),
+    ),
+    true,
+  );
+  assert.equal(needsCancelledCheckoutReturn(makeRun({ status: 'cancelled', steps: [] })), false);
+  assert.equal(
+    needsCancelledCheckoutReturn(
+      makeRun({ status: 'done', steps: [{ name: 'prepare', status: 'done' }] }),
+    ),
+    false,
   );
 });
 

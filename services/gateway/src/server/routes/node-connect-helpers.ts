@@ -30,9 +30,10 @@ import {
   shouldAutoStartResourceWatches,
 } from '../../fleet/resource-manager.js';
 import { watchNodeStorage } from '../../fleet/slot-storage.js';
-import { loadFleetStatus } from '../../fleet/state.js';
+import { hasStaleOfflineSlots, loadFleetStatus } from '../../fleet/state.js';
 import { refreshBranches } from '../../methods/dispatch.js';
 import { retryRuntimeCapabilityCleanupOnNode } from '../../methods/runtime-capabilities.js';
+import { refreshMachineHealth } from '../../methods/slot-health-refresh.js';
 import { resubscribeAgentScreenSessions } from '../../runtime/screen-session.js';
 import type { GatewayAuthRuntime } from '../../security/auth.js';
 import type { nativeNodeDeclaration } from '../../security/native-node.js';
@@ -51,7 +52,11 @@ async function refreshConnectedNodeBranches(
   const machineSlots = fleet.slots.filter((slot) => slot.machine === machine && slot.enabled);
   let refreshError: unknown;
   try {
-    if (machineSlots.length > 0) await refreshBranches(machineSlots);
+    if (hasStaleOfflineSlots(machine)) {
+      await refreshMachineHealth(machine);
+    } else if (machineSlots.length > 0) {
+      await refreshBranches(machineSlots);
+    }
   } catch (err) {
     refreshError = err;
   }

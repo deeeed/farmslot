@@ -34,8 +34,8 @@ import { getRun, updateRun } from '../runs/store.js';
 import { schedulerTick } from '../work-graph/store.js';
 
 import { episodeCaptureEffect } from './episode-capture-effect.js';
+import { needsCancelledCheckoutReturn } from './slot-release-policy.js';
 import {
-  clearCheckoutRetainedNote,
   fenceRunSlotCleanup,
   recordSlotTeardownSkipped,
   releaseRunOwnedCapabilities,
@@ -56,7 +56,6 @@ import {
   type RunTransitionRequest,
   type RunTransitionSyncEffect,
 } from './transition-router.js';
-import { parksBranchCommits } from './validation-run-commits.js';
 
 interface SkippedSlotRelease {
   skipped: string;
@@ -419,17 +418,21 @@ export async function finishCancelledSlot(
   if (releaseBlocker) return { skipped: releaseBlocker };
   if (!kept) return { skipped: 'Slot ownership changed during cancellation' };
   const blindCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
-  // A reclaimed artifact-only run cannot replay any more: its own commits are parked.
-  if (!keepSlot && (blindCandidate || parksBranchCommits(run))) {
-    const { reuseSafeIdleSlot } = await import('./safe-idle-slot.js');
-    const result = await reuseSafeIdleSlot(run.slotId!, broadcastTransitionEvent, {
-      epoch: Number(fence.before?.slot_epoch) || 0,
-      runId: null,
-      recordRunId: run.id,
-      retainedCandidate: blindCandidate,
-    });
-    if (result.kind === 'ready') await clearCheckoutRetainedNote(run);
-    else await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
+  // ADR-054: workspaceProtectedReason refuses recovery while a cancelled run owns current_run_id,
+  // so ownership is released first and returnCheckoutAfterRelease immediately verifies clean base
+  // or reclaims the held/occupied cleanup hold on failure.
+  if (!keepSlot && needsCancelledCheckoutReturn(run)) {
+    const { returnCheckoutAfterRelease } = await import('./checkout-after-release.js');
+    const held = await returnCheckoutAfterRelease(
+      run,
+      fence.before,
+      broadcastTransitionEvent,
+      blindCandidate,
+    );
+    if (held) {
+      await broadcastTransitionEvent(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
+      return { skipped: held };
+    }
   }
   await broadcastTransitionEvent(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
   console.log(

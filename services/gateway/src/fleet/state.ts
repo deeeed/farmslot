@@ -9,7 +9,6 @@ import path from 'node:path';
 import { watch } from 'chokidar';
 
 import {
-  type ActiveResourcePointer,
   computeSummary,
   deepFreeze,
   type FleetPoolReadError,
@@ -24,7 +23,6 @@ import {
   type PoolConfig,
   type ProjectConfig,
   type ReadinessRecord,
-  type ResourceRollup,
   type SafetyTier,
   SLOT_LIFECYCLE,
   type SlotActionDefinition,
@@ -86,6 +84,11 @@ import {
 import { publishWorkerResources } from '../resources/worker-changes.js';
 
 import {
+  applyLiveConnectivityOverlay,
+  staleOfflineSlotIds,
+  watchNodeConnectivityOverlay,
+} from './live-connectivity.js';
+import {
   machineDispatchPolicies,
   rememberPoolFile,
   resolveMachinePoolConfig,
@@ -97,7 +100,7 @@ import {
 import { manualReservationTransformField } from './manual-reservation.js';
 import { enrichSlotHostLoad, getAllMachineHealth } from './node-health.js';
 import { normalizeProjectWebhooks } from './project-webhooks.js';
-import { getActiveResources, getCachedSlotResources } from './resource-manager.js';
+import { computeResourceRollup } from './resource-rollup.js';
 import {
   bindSlotCheckouts,
   localSlotRepos,
@@ -652,37 +655,19 @@ function transformSlot(raw: RawSlot): SlotStatus {
   };
 }
 
-function computeResourceRollup(slot: SlotStatus): ResourceRollup {
-  const statuses = getCachedSlotResources(slot.slot);
-  if (!statuses || statuses.size === 0) return 'none';
-  const pointers = getActiveResources(slot.slot);
-  let running = 0;
-  let stopped = 0;
-  let staleHits = 0;
-  let ownedMismatch = false;
-  for (const [resourceId, status] of statuses) {
-    if (status === 'running') {
-      running++;
-      const ptr: ActiveResourcePointer | undefined = pointers?.get(resourceId);
-      const ptrRunId = ptr?.runId ?? null;
-      if (ptrRunId && slot.currentRunId && ptrRunId !== slot.currentRunId) {
-        ownedMismatch = true;
-      }
-    } else if (status === 'stale') {
-      // stale means the process is alive but owned by a prior run — count
-      // toward `running` so the rollup lands on 'stale' (see line 259), not
-      // 'none'. The staleHits counter drives the final verdict.
-      staleHits++;
-      running++;
-    } else if (status === 'stopped' || status === 'error') {
-      stopped++;
-    }
-  }
-  if (running === 0) return 'none';
-  if (staleHits > 0 || ownedMismatch) return 'stale';
-  if (stopped > 0) return 'partial';
-  return 'coherent';
+/** Whether persisted fleet rows for `machine` still carry a stale `ssh: 'FAIL'` flag. */
+export function hasStaleOfflineSlots(machine: string): boolean {
+  const rows = entityBase?.fleet.slots ?? cachedFleet?.slots ?? [];
+  return staleOfflineSlotIds(machine, rows).length > 0;
 }
+
+watchNodeConnectivityOverlay(
+  () => entityBase?.fleet.slots ?? cachedFleet?.slots ?? [],
+  (slotIds) => {
+    fleetReadVersion++;
+    for (const slotId of slotIds) slotResources.overlayChanged(slotId);
+  },
+);
 
 /** A row's workspace overlay describes the slot for this long after it was observed. */
 export const WORKSPACE_OVERLAY_MAX_AGE_MS = 30_000;
@@ -728,6 +713,7 @@ function overlaySlot(
     slot.lifecycle = 'disabled';
     slot.repoBlocker = storageError;
   }
+  applyLiveConnectivityOverlay(slot);
   slot.resourceRollup = computeResourceRollup(slot);
   return slot;
 }

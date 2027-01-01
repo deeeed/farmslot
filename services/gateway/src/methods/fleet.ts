@@ -7,7 +7,6 @@ import {
   type AgentContextSummary,
   DEFAULT_BRANCH,
   defaultBranchProbeCommand,
-  type ExecResult,
   type FleetPoolReadError,
   type FleetStatus,
   type FleetStatusParams,
@@ -92,6 +91,11 @@ import {
   observedFleetWorkspaces,
 } from './slot/workspace.js';
 import { healthProbe, readHealth } from './fleet-health-probe.js';
+import {
+  type HostProbeExec,
+  type NodeLinkProgramProbe,
+  probeRemoteHostConnectivity,
+} from './fleet-host-probe.js';
 import {
   type HostCheck,
   newestSlotChecks,
@@ -972,11 +976,8 @@ export async function loadAllPools(
 export async function checkSSHPerMachine(
   pools: RawPoolJson[],
   load: (slotId: string) => Promise<SlotVars> = loadSlotVars,
-  exec: (
-    vars: SlotVars,
-    cmd: string,
-    opts: { timeout: number; cwd: string },
-  ) => Promise<ExecResult> = execOnSlot,
+  exec: HostProbeExec = execOnSlot,
+  probeNodeLink?: NodeLinkProgramProbe,
 ): Promise<Map<string, HostCheck>> {
   const status = new Map<string, HostCheck>();
   const seen = new Set<string>();
@@ -1013,16 +1014,10 @@ export async function checkSSHPerMachine(
             status.set(key, 'unloadable');
             return;
           }
-          try {
-            // From `/`: this asks for the host, and the slot's own volume may not be mounted.
-            const result = await exec(vars, 'echo ok', {
-              timeout: SLOT_CHECK_TIMEOUT_MS,
-              cwd: '/',
-            });
-            status.set(key, result.exitCode === 0 ? 'ok' : 'fail');
-          } catch {
-            status.set(key, 'fail');
-          }
+          status.set(
+            key,
+            await probeRemoteHostConnectivity(vars, SLOT_CHECK_TIMEOUT_MS, exec, probeNodeLink),
+          );
         })(),
       );
     }
