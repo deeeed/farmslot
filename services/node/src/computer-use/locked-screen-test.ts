@@ -243,16 +243,12 @@ async function proveLocked(
 
 /** Whatever is left running fails the check, and the throwaway checkout always goes. */
 async function cleanUp(calculator: ProcessIdentity | undefined, slotRepo: string): Promise<void> {
-  try {
-    await runtime.stop('released');
-  } finally {
-    try {
-      if (calculator && !(await endProcess(calculator, 2_000)))
-        throw new Error(`Calculator (${calculator.pid}) is still running`);
-    } finally {
-      await rm(slotRepo, { recursive: true, force: true });
-    }
-  }
+  const [stopped] = await Promise.allSettled([runtime.stop('released')]);
+  const [quit] = await Promise.allSettled([calculator ? endProcess(calculator, 2_000) : true]);
+  await rm(slotRepo, { recursive: true, force: true });
+  if (stopped.status === 'rejected') throw stopped.reason;
+  if (quit.status === 'rejected') throw quit.reason;
+  if (!quit.value) throw new Error(`Calculator (${calculator?.pid}) is still running`);
 }
 
 async function main(): Promise<void> {
