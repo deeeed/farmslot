@@ -9,5 +9,7 @@ export {
 } from './decision-history.js';
 export * from './export.js';
 export * from './import.js';
+export * from './output-inventory.js';
+export * from './pack-task.js';
 export * from './paths.js';
 export * from './retained.js';

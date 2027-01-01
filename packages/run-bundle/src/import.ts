@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
-  cpSync,
   existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -19,20 +17,18 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   isRunBundleManifest,
   type Run,
-  type RunBundleEntryMeta,
   type RunBundleImportMode,
   type RunBundleImportRequest,
   type RunBundleImportResult,
   type RunBundleManifest,
+  type RunBundleRunEntry,
   type RunDecision,
+  type SkillOnlyOrigin,
 } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
-import {
-  assertApprovedTaskRestoreRelativePath,
-  resolveTaskFileAbsolute,
-  stripRunnerSessionArchives,
-} from '@farmslot/protocol/runs/portable-bundle';
+import { stripRunnerSessionArchives } from '@farmslot/protocol/runs/portable-bundle';
 
+import { withBundleLock } from './retained/locks.js';
 import { readBundleManifestFromDir, unpackFarmrunArchive } from './archive.js';
 import { isRunBundleMedia } from './copy-tree.js';
 import {
@@ -41,26 +37,25 @@ import {
   mergeDecisionHistoryFile,
 } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
+import { assertManifestEntryPathMatchesKey, restoreTaskTree } from './import-task-tree.js';
 import { resolveRunsDir } from './paths.js';
 import { materializeRunBundle, openRunBundleStore, type RunBundleStore } from './retained.js';
 import {
   assertSafeBundleRelativePath,
-  assertSafeBundleSegment,
   assertSafeRunId,
   resolvePathInsideRoot,
 } from './safe-paths.js';
+import {
+  checkSkillOnlyEntries,
+  existingSkillOnlyRun,
+  restoreTranscripts,
+  skillOnlyRunId,
+} from './skill-only-import.js';
 
 export function parseManifest(bundleDir: string): RunBundleManifest {
   const parsed = JSON.parse(readBundleManifestFromDir(bundleDir)) as unknown;
   if (!isRunBundleManifest(parsed)) throw new Error('Invalid farmrun manifest.json');
   return parsed;
-}
-
-function assertManifestEntryPathMatchesKey(key: string, meta: RunBundleEntryMeta): void {
-  assertSafeBundleRelativePath(key);
-  if (meta.path !== key) {
-    throw new Error(`Bundle entry path alias not allowed: ${key} -> ${meta.path}`);
-  }
 }
 
 function verifyEntries(bundleDir: string, manifest: RunBundleManifest): void {
@@ -99,53 +94,6 @@ function loadBundledRun(bundleDir: string, runPath: string, manifest: RunBundleM
   delete run.claimOverrideReceipts;
   delete run.beforeAttemptAttestations;
   return run;
-}
-
-function assertNoUnlistedFilesInBundleSubtree(
-  bundleDir: string,
-  manifest: RunBundleManifest,
-  relativeDir: string,
-): void {
-  const bundleRoot = path.resolve(bundleDir);
-  const subtreeRoot = resolvePathInsideRoot(bundleRoot, relativeDir);
-  if (!existsSync(subtreeRoot)) return;
-
-  const walk = (currentDir: string): void => {
-    for (const entry of readdirSync(currentDir)) {
-      const sourcePath = path.join(currentDir, entry);
-      const stats = statSync(sourcePath);
-      if (stats.isDirectory()) {
-        walk(sourcePath);
-        continue;
-      }
-      if (!stats.isFile()) continue;
-      const relative = path.relative(bundleRoot, sourcePath).replace(/\\/g, '/');
-      if (!manifest.entries[relative]) {
-        throw new Error(`Bundle contains unlisted file: ${relative}`);
-      }
-    }
-  };
-  walk(subtreeRoot);
-}
-
-function copyListedTaskTreeFiles(input: {
-  bundleDir: string;
-  manifest: RunBundleManifest;
-  taskKey: string;
-  destDir: string;
-}): void {
-  const prefix = `tasks/${input.taskKey}/`;
-  const bundleRoot = path.resolve(input.bundleDir);
-  mkdirSync(input.destDir, { recursive: true });
-  for (const [key, meta] of Object.entries(input.manifest.entries)) {
-    assertManifestEntryPathMatchesKey(key, meta);
-    if (!key.startsWith(prefix)) continue;
-    const suffix = key.slice(prefix.length);
-    const sourcePath = resolvePathInsideRoot(bundleRoot, key);
-    const destPath = path.join(input.destDir, suffix);
-    mkdirSync(path.dirname(destPath), { recursive: true });
-    cpSync(sourcePath, destPath);
-  }
 }
 
 function persistRunRecord(runsDir: string, run: Run): void {
@@ -210,37 +158,7 @@ function persistImportedRunRecord(
       closeSync(directory);
     }
   }
-  persistRunRecord(path.dirname(record), stripRunnerSessionArchives(run));
-}
-
-function restoreTaskTree(input: {
-  bundleDir: string;
-  farmslotRoot: string;
-  manifest: RunBundleManifest;
-  taskKey: string;
-  taskRelativePath?: string;
-}): string | null {
-  assertSafeBundleSegment(input.taskKey, 'task key');
-  const taskBundleDir = path.join('tasks', input.taskKey).replace(/\\/g, '/');
-  const sourceTaskDir = resolvePathInsideRoot(path.resolve(input.bundleDir), taskBundleDir);
-  if (!existsSync(sourceTaskDir)) return null;
-  assertNoUnlistedFilesInBundleSubtree(input.bundleDir, input.manifest, taskBundleDir);
-  const taskRelative = input.taskRelativePath?.replace(/\\/g, '/');
-  if (taskRelative) {
-    assertApprovedTaskRestoreRelativePath(taskRelative);
-  }
-  const relativeDir = taskRelative
-    ? path.dirname(taskRelative)
-    : path.join('.sandbox', 'imported', 'tasks', input.taskKey).replace(/\\/g, '/');
-  const destDir = resolvePathInsideRoot(path.resolve(input.farmslotRoot), relativeDir);
-  copyListedTaskTreeFiles({
-    bundleDir: input.bundleDir,
-    manifest: input.manifest,
-    taskKey: input.taskKey,
-    destDir,
-  });
-  const taskFileRelative = taskRelative ?? `${relativeDir}/TASK.md`;
-  return resolveTaskFileAbsolute(input.farmslotRoot, taskFileRelative);
+  persistRunRecord(path.dirname(record), run);
 }
 
 function applyImportMode(
@@ -248,6 +166,7 @@ function applyImportMode(
   mode: RunBundleImportRequest['mode'],
   manifest: RunBundleManifest,
   idMap: Record<string, string>,
+  origin: SkillOnlyOrigin | undefined,
 ): Run {
   const importedAt = new Date().toISOString();
   const sourceRunId = run.id;
@@ -265,8 +184,9 @@ function applyImportMode(
       readOnly: false,
     };
   }
-  const nextId =
-    mode === 'seed'
+  const nextId = origin
+    ? skillOnlyRunId(manifest.bundleId!, sourceRunId, mode)
+    : mode === 'seed'
       ? randomUUID()
       : `ref-${sourceRunId.slice(0, 8)}-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   idMap[sourceRunId] = nextId;
@@ -280,6 +200,7 @@ function applyImportMode(
       sourceGatewayUrl: manifest.source.gatewayUrl,
       bundleId: manifest.bundleId,
       mode,
+      ...(origin ? { origin } : {}),
     },
     readOnly: mode === 'reference-only',
     monitorState: undefined,
@@ -329,6 +250,184 @@ function remapNestedRunIdReferences(run: Run, idMap: Record<string, string>): Ru
   return next;
 }
 
+interface ImportContext {
+  request: RunBundleImportRequest;
+  bundleDir: string;
+  manifest: RunBundleManifest;
+  runsDir: string;
+  openStore(): Promise<RunBundleStore>;
+}
+
+interface StagedRun {
+  entry: RunBundleRunEntry;
+  run: Run;
+  historySource: string;
+}
+
+function stageRun(
+  { request, bundleDir, manifest, runsDir }: ImportContext,
+  entry: RunBundleRunEntry,
+  idMap: Record<string, string>,
+): StagedRun {
+  const bundled = loadBundledRun(bundleDir, entry.runPath, manifest);
+  if (entry.origin && bundled.id !== entry.originalRunId)
+    throw new Error('Skill-only run id does not match its bundle entry.');
+  if (request.mode === 'mirror') assertSafeRunId(bundled.id);
+  const livePath = path.join(runsDir, `${bundled.id}.json`);
+  const archivedPath = path.join(runsDir, 'archive', `${bundled.id}.json`);
+  const existingPath = existsSync(livePath) ? livePath : archivedPath;
+  if (request.mode === 'mirror' && existsSync(existingPath) && !request.force) {
+    throw new Error(
+      `mirror import refused: run id ${bundled.id} already exists — pass --force to overwrite`,
+    );
+  }
+
+  const run = applyImportMode(bundled, request.mode, manifest, idMap, entry.origin);
+  const historyPath = decisionHistoryFile(entry.runPath);
+  const historySource = resolvePathInsideRoot(path.resolve(bundleDir), historyPath);
+  if (existsSync(historySource) && !manifest.entries[historyPath])
+    throw new Error(`Bundle contains unlisted file: ${historyPath}`);
+  if (bundled.decisionHistoryCount && !manifest.entries[historyPath])
+    throw new Error(`Decision history missing for run ${bundled.id}`);
+  const staged = (next: Run): StagedRun => ({ entry, run: next, historySource });
+  if (entry.taskKey) {
+    const taskFile = restoreTaskTree({
+      bundleDir,
+      farmslotRoot: request.farmslotRoot,
+      manifest,
+      taskKey: entry.taskKey,
+      // A changed skill-only task keeps its task key, so each import gets its own directory.
+      taskRelativePath: entry.origin ? undefined : entry.taskRelativePath,
+      restoreKey: entry.origin ? run.id : entry.taskKey,
+    });
+    return staged(taskFile ? { ...run, taskFile, activeTaskFile: taskFile } : run);
+  }
+  return staged(
+    request.mode === 'mirror' ? run : { ...run, taskFile: null, activeTaskFile: undefined },
+  );
+}
+
+/** The bundle's files for this task, keeping what the run recorded about each of them. */
+function importedArtifacts(manifest: RunBundleManifest, taskKey: string, run: Run) {
+  const prefix = `tasks/${taskKey}/`;
+  const originals = new Map(
+    (run.output?.artifactManifest ?? []).map((artifact) => [artifact.path, artifact]),
+  );
+  return Object.entries(manifest.entries)
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([key, meta]) => {
+      const file = key.slice(prefix.length);
+      return {
+        ...originals.get(file),
+        path: file,
+        purpose: originals.get(file)?.purpose ?? 'artifact',
+        sha256: meta.sha256,
+        sizeBytes: meta.bytes,
+      };
+    });
+}
+
+async function saveStagedRun(context: ImportContext, { entry, run, historySource }: StagedRun) {
+  const { bundleDir, manifest, request, runsDir } = context;
+  let next = run;
+  const persist = () => {
+    const stripped = stripRunnerSessionArchives(next);
+    const restored = restoreTranscripts({ bundleDir, runsDir, manifest, entry, run: stripped });
+    persistImportedRunRecord(runsDir, restored, historySource, request.mode);
+  };
+  if (!entry.taskKey || !next.taskFile) {
+    // Imported missing data stays unavailable; it never points back into the source gateway.
+    delete next.artifactBundle;
+    if (next.output) delete next.output.artifactBundle;
+    persist();
+    return;
+  }
+  const taskDir = path.dirname(next.taskFile);
+  const artifacts = importedArtifacts(manifest, entry.taskKey, next);
+  // Artifact capture needs the incoming journal, but displaced rows must wait for commit.
+  next.decisionHistoryCount = mergeDecisionHistoryFile(
+    historySource,
+    decisionHistoryFile(importRecordPath(runsDir, next.id, request.mode)),
+  );
+  await materializeRunBundle({
+    store: await context.openStore(),
+    farmslotRoot: request.farmslotRoot,
+    run: next,
+    taskDir,
+    artifacts,
+    stagingBytes: artifacts.reduce((bytes, artifact) => bytes + artifact.sizeBytes, 0) * 2,
+    manifestDigest: next.output?.manifestDigest ?? sha256Text(JSON.stringify(artifacts)),
+    captureKey: `import:${manifest.bundleId}:${next.id}`,
+    commit: async (ref, missingData) => {
+      next = {
+        ...next,
+        artifactBundle: ref,
+        ...(next.output
+          ? {
+              output: {
+                ...next.output,
+                artifactBundle: ref,
+                retentionMissingData: missingData,
+              },
+            }
+          : {}),
+        ...(next.importProvenance
+          ? {
+              importProvenance: {
+                ...next.importProvenance,
+                artifactBundleRefs: Object.fromEntries(
+                  (entry.artifactBundleDigests ?? []).map((source) => [source, ref]),
+                ),
+              },
+            }
+          : {}),
+      };
+      persist();
+      for (const artifact of artifacts) {
+        if (isRunBundleMedia(artifact.path))
+          rmSync(path.join(taskDir, artifact.path), { force: true });
+      }
+    },
+  });
+}
+
+async function importRuns(context: ImportContext): Promise<RunBundleImportResult> {
+  const { manifest, request, runsDir } = context;
+  const idMap: Record<string, string> = {};
+  const existingRunIds: string[] = [];
+  const packagePaths: string[] = [];
+  const pending: RunBundleRunEntry[] = [];
+  for (const entry of manifest.runs) {
+    const existing = existingSkillOnlyRun(runsDir, manifest, entry);
+    if (!existing) pending.push(entry);
+    else {
+      idMap[entry.originalRunId] = existing;
+      existingRunIds.push(existing);
+    }
+  }
+  const staged = pending.map((entry) => stageRun(context, entry, idMap));
+  for (const item of staged) {
+    const run = remapNestedRunIdReferences(
+      remapImportedRunLineage(item.run, idMap, request.mode),
+      idMap,
+    );
+    if (run.taskFile) {
+      for (const name of ['reference.result-package.json', 'candidate.result-package.json']) {
+        const candidate = path.join(path.dirname(run.taskFile), 'artifacts', 'packages', name);
+        if (existsSync(candidate)) packagePaths.push(candidate);
+      }
+    }
+    await saveStagedRun(context, { ...item, run });
+  }
+  return {
+    manifest,
+    importedRunIds: [...existingRunIds, ...staged.map(({ run }) => run.id)],
+    ...(existingRunIds.length ? { existingRunIds } : {}),
+    idMap,
+    packagePaths,
+  };
+}
+
 export async function importBundle(
   request: RunBundleImportRequest & { retentionStore?: RunBundleStore },
 ): Promise<RunBundleImportResult> {
@@ -340,145 +439,25 @@ export async function importBundle(
         'mirror import refuses multi-entry bundles without --force — use seed or reference-only for sandboxes',
       );
     }
+    const skillOnly = checkSkillOnlyEntries(manifest, request.mode);
     verifyEntries(bundleDir, manifest);
     const runsDir = resolveRunsDir(request.farmslotRoot);
-    const idMap: Record<string, string> = {};
-    const importedRunIds: string[] = [];
-    const packagePaths: string[] = [];
-    const stagedRuns: Run[] = [];
-    const historySources = new Map<string, string>();
-
-    for (const entry of manifest.runs) {
-      const bundled = loadBundledRun(bundleDir, entry.runPath, manifest);
-      if (request.mode === 'mirror') assertSafeRunId(bundled.id);
-      const livePath = path.join(runsDir, `${bundled.id}.json`);
-      const archivedPath = path.join(runsDir, 'archive', `${bundled.id}.json`);
-      const existingPath = existsSync(livePath) ? livePath : archivedPath;
-      if (request.mode === 'mirror' && existsSync(existingPath) && !request.force) {
-        throw new Error(
-          `mirror import refused: run id ${bundled.id} already exists — pass --force to overwrite`,
-        );
-      }
-
-      let next = applyImportMode(bundled, request.mode, manifest, idMap);
-      const historyPath = decisionHistoryFile(entry.runPath);
-      const historySource = resolvePathInsideRoot(path.resolve(bundleDir), historyPath);
-      if (existsSync(historySource) && !manifest.entries[historyPath])
-        throw new Error(`Bundle contains unlisted file: ${historyPath}`);
-      if (bundled.decisionHistoryCount && !manifest.entries[historyPath])
-        throw new Error(`Decision history missing for run ${bundled.id}`);
-      historySources.set(next.id, historySource);
-      if (entry.taskKey) {
-        const taskFile = restoreTaskTree({
-          bundleDir,
-          farmslotRoot: request.farmslotRoot,
-          manifest,
-          taskKey: entry.taskKey,
-          taskRelativePath: entry.taskRelativePath,
-        });
-        if (taskFile) {
-          next = { ...next, taskFile, activeTaskFile: taskFile };
-        }
-      } else if (request.mode === 'seed' || request.mode === 'reference-only') {
-        next = { ...next, taskFile: null, activeTaskFile: undefined };
-      }
-      stagedRuns.push(next);
-    }
-
-    for (const staged of stagedRuns) {
-      let next = remapNestedRunIdReferences(
-        remapImportedRunLineage(staged, idMap, request.mode),
-        idMap,
-      );
-      const historySource = historySources.get(next.id)!;
-      if (next.taskFile) {
-        for (const name of ['reference.result-package.json', 'candidate.result-package.json']) {
-          const candidate = path.join(path.dirname(next.taskFile), 'artifacts', 'packages', name);
-          if (existsSync(candidate)) packagePaths.push(candidate);
-        }
-      }
-      const entry = manifest.runs.find(
-        (entry) => entry.originalRunId === staged.importProvenance?.importedFromRunId,
-      );
-      if (entry?.taskKey && next.taskFile) {
-        const prefix = `tasks/${entry.taskKey}/`;
-        const originals = new Map(
-          (next.output?.artifactManifest ?? []).map((artifact) => [artifact.path, artifact]),
-        );
-        const artifacts = Object.entries(manifest.entries)
-          .filter(([key]) => key.startsWith(prefix))
-          .map(([key, meta]) => {
-            const file = key.slice(prefix.length);
-            return {
-              ...originals.get(file),
-              path: file,
-              purpose: originals.get(file)?.purpose ?? 'artifact',
-              sha256: meta.sha256,
-              sizeBytes: meta.bytes,
-            };
-          });
-        // Artifact capture needs the incoming journal, but displaced rows must wait for commit.
-        next.decisionHistoryCount = mergeDecisionHistoryFile(
-          historySource,
-          decisionHistoryFile(importRecordPath(runsDir, next.id, request.mode)),
-        );
-        const store =
-          request.retentionStore ??
-          (await openRunBundleStore({
-            runsDir,
-            home: farmslotHome(),
-            create: !process.env.FARMSLOT_RUNS_DIR && !process.env.FARMSLOT_SANDBOX_HOME,
-          }));
-        await materializeRunBundle({
-          store,
-          farmslotRoot: request.farmslotRoot,
-          run: next,
-          taskDir: path.dirname(next.taskFile),
-          artifacts,
-          stagingBytes: artifacts.reduce((bytes, artifact) => bytes + artifact.sizeBytes, 0) * 2,
-          manifestDigest: next.output?.manifestDigest ?? sha256Text(JSON.stringify(artifacts)),
-          captureKey: `import:${manifest.bundleId}:${next.id}`,
-          commit: async (ref, missingData) => {
-            next = {
-              ...next,
-              artifactBundle: ref,
-              ...(next.output
-                ? {
-                    output: {
-                      ...next.output,
-                      artifactBundle: ref,
-                      retentionMissingData: missingData,
-                    },
-                  }
-                : {}),
-              ...(next.importProvenance
-                ? {
-                    importProvenance: {
-                      ...next.importProvenance,
-                      artifactBundleRefs: Object.fromEntries(
-                        (entry.artifactBundleDigests ?? []).map((source) => [source, ref]),
-                      ),
-                    },
-                  }
-                : {}),
-            };
-            persistImportedRunRecord(runsDir, next, historySource, request.mode);
-            for (const artifact of artifacts) {
-              if (isRunBundleMedia(artifact.path))
-                rmSync(path.join(path.dirname(next.taskFile!), artifact.path), { force: true });
-            }
-          },
-        });
-      } else {
-        // Imported missing data stays unavailable; it never points back into the source gateway.
-        delete next.artifactBundle;
-        if (next.output) delete next.output.artifactBundle;
-        persistImportedRunRecord(runsDir, next, historySource, request.mode);
-      }
-      importedRunIds.push(next.id);
-    }
-
-    return { manifest, importedRunIds, idMap, packagePaths };
+    const openStore = async () =>
+      request.retentionStore ??
+      (await openRunBundleStore({
+        runsDir,
+        home: farmslotHome(),
+        create: !process.env.FARMSLOT_RUNS_DIR && !process.env.FARMSLOT_SANDBOX_HOME,
+      }));
+    const context: ImportContext = { request, bundleDir, manifest, runsDir, openStore };
+    if (!skillOnly) return await importRuns(context);
+    // Two imports of one pack take turns, so the second finds the run record of the first.
+    return await withBundleLock(
+      await openStore(),
+      `skill-only-import-${manifest.bundleId}.lock`,
+      { label: 'skill-only import' },
+      () => importRuns(context),
+    );
   } finally {
     const parent = path.dirname(bundleDir);
     if (parent.includes('farmrun-unpack-')) rmSync(parent, { recursive: true, force: true });

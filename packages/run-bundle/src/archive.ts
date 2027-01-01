@@ -36,16 +36,24 @@ function resolveTool(name: string, extraPaths: string[]): string {
   );
 }
 
-export function packFarmrunDirectory(sourceDir: string, outputPath: string): void {
+/** `anonymous` keeps this machine's user and group names and file attributes out of the archive. */
+export function packFarmrunDirectory(
+  sourceDir: string,
+  outputPath: string,
+  { anonymous = false } = {},
+): void {
   const zstd = resolveTool('zstd', ['/opt/homebrew/bin', '/usr/local/bin']);
   const tar = resolveTool('tar', ['/usr/bin']);
   const tmpTar = `${path.resolve(outputPath)}.tar.tmp`;
   mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
-  const tarResult = spawnSync(tar, ['-cf', tmpTar, '-C', sourceDir, '.'], {
+  const owner = anonymous ? ['--numeric-owner', '--no-xattrs'] : [];
+  const tarResult = spawnSync(tar, [...owner, '-cf', tmpTar, '-C', sourceDir, '.'], {
     stdio: 'pipe',
     encoding: 'utf-8',
+    ...(anonymous ? { env: { ...process.env, COPYFILE_DISABLE: '1' } } : {}),
   });
   if (tarResult.status !== 0) {
+    rmSync(tmpTar, { force: true });
     throw new Error(`tar pack failed: ${tarResult.stderr || tarResult.stdout || 'unknown error'}`);
   }
   const zstdResult = spawnSync(zstd, ['-T0', '-q', '-f', '-o', outputPath, tmpTar], {

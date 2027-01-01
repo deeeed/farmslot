@@ -1,0 +1,2 @@
+- Pack a finished skill-only task directory with `packTask`, offline and scrubbed.
+- Import a skill-only pack once: a second import returns the first run. Its origin survives export.

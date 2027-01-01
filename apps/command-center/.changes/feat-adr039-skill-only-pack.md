@@ -1,0 +1,1 @@
+- Show a `Skill-only` badge in the run list and run detail for work imported from a skill task that had no gateway run.

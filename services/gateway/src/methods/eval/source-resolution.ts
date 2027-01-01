@@ -8,6 +8,7 @@ import {
   type FamilyObservabilityArtifact,
   isFamilyDiffProvenance,
   isResultPackageManifest,
+  isSkillOnlyRun,
   parseGitHubRef,
   type ResultPackageManifest,
   type Run,
@@ -324,7 +325,13 @@ async function resolvePriorRunSource(
 ): Promise<ResolvedEvalSource> {
   const run = getRun(source.runId);
   if (!run) throw new Error(`Prior run not found: ${source.runId}`);
-  const familyRuns = getAllRuns().filter((candidate) => candidate.familyId === run.familyId);
+  if (isSkillOnlyRun(run))
+    throw new Error(
+      'A skill-only run cannot be an eval reference: no gateway controlled its worker.',
+    );
+  const familyRuns = getAllRuns().filter(
+    (candidate) => candidate.familyId === run.familyId && !isSkillOnlyRun(candidate),
+  );
   const diff = await bestReferenceDiffForPriorRun(
     project,
     run,

@@ -1,0 +1,1 @@
+- Import skill-only packs: their episode is captured at once, `labels.task.origin` names where the work came from, and they never count in eval comparisons or benchmarks.

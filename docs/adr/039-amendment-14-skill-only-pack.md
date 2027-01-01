@@ -1,6 +1,6 @@
 # ADR-039 Amendment 14: skill-only task packing and import
 
-**Status:** Proposed, 2027-01-01. Implementation pending.
+**Status:** Accepted by Arthur, 2027-01-01. Field detail: [skill-only packs](../reference/skill-only-packs.md).
 **Builds on:** [ADR-039](039-run-portable-bundles.md), the `farmrun` v1 format and import modes, Amendment 1 (retained bundles), Amendment 4 (episodes), Amendment 10 (run traces).
 **Amends:** the import rules for skill-only bundles only. Every other bundle imports as before.
 **Numbering:** Amendment 13 is [archive expiry](039-amendment-13-archive-expiry.md).

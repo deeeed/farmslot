@@ -141,4 +141,4 @@ ADR-039 [Amendment 12](039-run-portable-bundles.md#amendment-12-2026-11-26-task-
 
 ADR-039 [Amendment 13](039-amendment-13-archive-expiry.md), Accepted by Arthur, 2027-01-01: storage archived longer than `runBundleRetention.archiveRetentionDays` is deleted unless its run is held. Off by default (`0`), 30 days recommended when opting in, with a dry-run preview; run records and archive manifests stay.
 
-ADR-039 [Amendment 14](039-amendment-14-skill-only-pack.md), Proposed 2027-01-01: `farmslot runs pack-task` packs a finished skill-only `temp/tasks/` directory into a standard `.farmrun` offline, scrubbed before the archive is written. Imported runs keep a `skill-only` origin and never count on blind benchmark scoreboards; importing the same bundle again returns the same run.
+ADR-039 [Amendment 14](039-amendment-14-skill-only-pack.md), Accepted by Arthur, 2027-01-01: `farmslot runs pack-task` packs a finished skill-only `temp/tasks/` directory into a standard `.farmrun` offline, scrubbed before the archive is written. Imported runs keep a `skill-only` origin and never count on blind benchmark scoreboards; importing the same bundle again returns the same run.

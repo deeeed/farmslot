@@ -1,3 +1,5 @@
+import { isRecord } from '../recipe/common.js';
+
 import type { Run, RunDecisionPayload } from './runs.js';
 
 export const RUN_BUNDLE_VERSION = 1 as const;
@@ -8,6 +10,15 @@ export type RunBundleRemapPolicy = 'preserve-ids' | 'remap-ids' | 'reference-onl
 
 export type RunBundleImportMode = 'reference-only' | 'seed' | 'mirror';
 
+/** Work a skill did in a plain checkout, with no gateway run behind it (ADR-039 Amendment 14). */
+export interface SkillOnlyOrigin {
+  kind: 'skill-only';
+  attemptId: string;
+  repo: string | null;
+  baseSha: string | null;
+  headSha: string | null;
+}
+
 export interface RunImportProvenance {
   importedFromRunId: string;
   importedAt: string;
@@ -15,6 +26,8 @@ export interface RunImportProvenance {
   sourceFarmslotRoot?: string;
   bundleId?: string;
   mode: RunBundleImportMode;
+  /** Where the work came from when no gateway dispatched it. No command clears it. */
+  origin?: SkillOnlyOrigin;
   /** Source digest aliases resolve only to target-owned captures after import. */
   artifactBundleRefs?: Record<string, RunArtifactBundleRef>;
 }
@@ -59,6 +72,17 @@ export interface RunBundleDebriefEvidence {
   files: Record<string, string>;
 }
 
+/** Runners whose native session JSONL a skill-only pack may carry. */
+export const RUN_BUNDLE_TRANSCRIPT_RUNNERS = ['claude', 'codex', 'pi'] as const;
+export type RunBundleTranscriptRunner = (typeof RUN_BUNDLE_TRANSCRIPT_RUNNERS)[number];
+
+/** One opt-in transcript, outside the task tree at `transcripts/<taskKey>/<sessionKey>.jsonl`. */
+export interface RunBundleTranscript {
+  path: string;
+  runner: RunBundleTranscriptRunner;
+  sessionKey: string;
+}
+
 export interface RunBundleRunEntry {
   originalRunId: string;
   runPath: string;
@@ -68,6 +92,8 @@ export interface RunBundleRunEntry {
   taskRelativePath?: string;
   packagePaths?: string[];
   missingData?: string[];
+  origin?: SkillOnlyOrigin;
+  transcripts?: RunBundleTranscript[];
 }
 
 export interface RunBundleManifest {
@@ -106,6 +132,8 @@ export interface RunBundleImportRequest {
 export interface RunBundleImportResult {
   manifest: RunBundleManifest;
   importedRunIds: string[];
+  /** The imported ids that were already here: importing the same skill-only pack changes nothing. */
+  existingRunIds?: string[];
   idMap: Record<string, string>;
   packagePaths: string[];
 }
@@ -120,6 +148,31 @@ export function isRunBundleProfile(value: unknown): value is RunBundleProfile {
 
 export function isRunBundleImportMode(value: unknown): value is RunBundleImportMode {
   return value === 'reference-only' || value === 'seed' || value === 'mirror';
+}
+
+const FULL_COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export function isSkillOnlyOrigin(value: unknown): value is SkillOnlyOrigin {
+  const sha = (commit: unknown) =>
+    commit === null || (typeof commit === 'string' && FULL_COMMIT_SHA.test(commit));
+  return (
+    isRecord(value) &&
+    value.kind === 'skill-only' &&
+    typeof value.attemptId === 'string' &&
+    value.attemptId.length > 0 &&
+    (value.repo === null ||
+      (typeof value.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value.repo))) &&
+    sha(value.baseSha) &&
+    sha(value.headSha)
+  );
+}
+
+/**
+ * Nobody controlled what a skill-only run's worker could read, so it never counts on a blind
+ * scoreboard. Every scoreboard must call this.
+ */
+export function isSkillOnlyRun(run: Pick<Run, 'importProvenance'>): boolean {
+  return run.importProvenance?.origin?.kind === 'skill-only';
 }
 
 export function isRunBundleManifest(value: unknown): value is RunBundleManifest {

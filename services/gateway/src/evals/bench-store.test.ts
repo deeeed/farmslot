@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
+import type { Run } from '@farmslot/protocol';
+
 import { parseBenchTrial, readEvalBench } from './bench-store.js';
 
 const usage = { costUsd: 1, turns: 3 };
@@ -80,6 +82,18 @@ test('configured index reads actual records, refreshes edits and rejects escapin
   await writeFile(file, JSON.stringify(fixture()));
   const result = await readEvalBench(root);
   assert.equal(result.rollups[0].solved, 1);
+  const skillOnly = {
+    importProvenance: {
+      importedFromRunId: 'run',
+      importedAt: '',
+      mode: 'seed',
+      origin: { kind: 'skill-only', attemptId: 'a', repo: null, baseSha: null, headSha: null },
+    },
+  } satisfies Partial<Run>;
+  await assert.rejects(
+    readEvalBench(root, async () => skillOnly as Run),
+    /skill-only run/,
+  );
   await writeFile(file, JSON.stringify({ ...fixture(), outcome: { unscored: 'policy-cancel' } }));
   assert.equal((await readEvalBench(root)).rollups[0].unscored, 1);
   await writeIndex('../outside.json');

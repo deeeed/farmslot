@@ -1,8 +1,9 @@
-import type {
-  EvalBlindTrial,
-  EvalComparisonEligibility,
-  Run,
-  RunDecision,
+import {
+  type EvalBlindTrial,
+  type EvalComparisonEligibility,
+  isSkillOnlyRun,
+  type Run,
+  type RunDecision,
 } from '@farmslot/protocol';
 
 import { blindTrialEligibility } from './blind-inputs.js';
@@ -23,6 +24,8 @@ export function trialComparisonEligibility(
   run: Run,
   blind: EvalBlindTrial | undefined,
 ): EvalComparisonEligibility {
+  if (isSkillOnlyRun(run))
+    return { status: 'invalid', reason: 'Skill-only run: produced outside a blind trial.' };
   const eligibility = blindTrialEligibility(blind);
   const nudged = run.metrics.nudgeCount > 0 || run.decisions.some(isMaxNudgesDecision);
   return eligibility.status === 'eligible' && nudged

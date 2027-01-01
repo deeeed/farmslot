@@ -17,6 +17,7 @@ import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
 import { resolveRunsExportProfile, resolveRunsImportMode } from './runs-cli-options.js';
+import { registerRunsPackTaskCommand } from './runs-pack-task.js';
 
 interface ExportOptions {
   output?: string;
@@ -112,6 +113,8 @@ export function registerRunsCommand(program: Command): void {
       }
     });
 
+  registerRunsPackTaskCommand(runs);
+
   runs
     .command('import <bundlePath>')
     .description('Load a .farmrun bundle (default: writable sandbox copy)')
@@ -166,7 +169,10 @@ export function registerRunsCommand(program: Command): void {
             `${green('Bundle imported')} ${bold(String(result.importedRunIds.length))} run(s) · ${dim(mode)}\n`,
           );
           for (const id of result.importedRunIds) {
-            output.write(`  ${cyan(id)}\n`);
+            const note = result.existingRunIds?.includes(id)
+              ? ` ${dim('already imported, nothing changed')}`
+              : '';
+            output.write(`  ${cyan(id)}${note}\n`);
           }
           if (result.packagePaths.length) {
             output.write(`  ${dim('packages')} ${result.packagePaths.join(', ')}\n`);

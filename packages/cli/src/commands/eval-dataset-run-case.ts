@@ -1,0 +1,54 @@
+// eval dataset add-case --run — an eval case from a finished run (ADR-039 Amendment 14)
+import type { EvalDatasetCaseFields, EvalTaskProfile, Run } from '@farmslot/protocol';
+
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+const refuse = (runId: string, reason: string) =>
+  Object.assign(new Error(`Run ${runId} cannot become an eval case: ${reason}`), {
+    code: 'EVAL_DATASET_USAGE',
+    userAction: 'Use --pr <owner/repo#N> once the work is merged, or --file <json>.',
+  });
+
+function caseProfile(run: Run): EvalTaskProfile {
+  if (run.flowType === 'dev' || run.flowType === 'fix-bug') return run.flowType;
+  throw refuse(run.id, `its flow is ${run.flowType}, and only dev and fix-bug runs are supported.`);
+}
+
+/** Title, description and acceptance criteria: what the worker was asked, not what it did. */
+function problemStatement(run: Run): string {
+  const ticket = run.ticketData;
+  const criteria = ticket?.acceptanceCriteria ?? [];
+  return [
+    ticket?.title ?? run.summary ?? run.ticketOrPr,
+    ticket?.description ?? '',
+    criteria.length
+      ? `Acceptance criteria:\n${criteria.map((criterion) => `- ${criterion}`).join('\n')}`
+      : '',
+  ]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function caseFromRun(run: Run): EvalDatasetCaseFields {
+  const taskProfile = caseProfile(run);
+  const origin = run.importProvenance?.origin;
+  const repository = origin?.repo ?? run.prPublications?.at(-1)?.pr.repo;
+  const baseSha = origin ? origin.baseSha : run.startRef?.resolvedSha;
+  const headSha = origin ? origin.headSha : run.finalHead;
+  if (!repository) throw refuse(run.id, 'it records no repository.');
+  if (!baseSha || !FULL_COMMIT.test(baseSha))
+    throw refuse(run.id, 'it records no full base commit.');
+  const head = headSha && FULL_COMMIT.test(headSha) ? headSha : undefined;
+  return {
+    source: {
+      kind: 'git-ref',
+      ref: head ?? baseSha,
+      repository,
+      baseSha,
+      ...(head ? { headSha: head } : {}),
+    },
+    taskProfile,
+    problemStatement: problemStatement(run),
+  };
+}

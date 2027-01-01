@@ -28,7 +28,11 @@ import {
 
 import { packFarmrunDirectory, writeBundleManifest } from './archive.js';
 import { selectRunsForExport } from './collect.js';
-import { copyDirectoryRecursive, registerDirectoryEntries } from './copy-tree.js';
+import {
+  copyDirectoryRecursive,
+  registerDirectoryEntries,
+  RESULT_PACKAGE_FILENAMES,
+} from './copy-tree.js';
 import { captureDecisionHistoryPrefix, decisionHistoryFile } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
 import { resolveRunsDir, sanitizeBundleRunId } from './paths.js';
@@ -40,12 +44,6 @@ import {
   resolveRunBundleEntry,
   type RunBundleStore,
 } from './retained.js';
-
-const PACKAGE_FILENAMES = [
-  'reference.result-package.json',
-  'candidate.result-package.json',
-  'experiment-manifest.json',
-];
 
 function inferProfile(
   runCount: number,
@@ -59,7 +57,7 @@ function inferProfile(
 
 function collectPackagePaths(taskDir: string): string[] {
   const found: string[] = [];
-  for (const name of PACKAGE_FILENAMES) {
+  for (const name of RESULT_PACKAGE_FILENAMES) {
     const direct = path.join(taskDir, 'artifacts', 'packages', name);
     if (existsSync(direct)) found.push(direct);
     const flat = path.join(taskDir, 'artifacts', name);
@@ -299,6 +297,9 @@ export async function exportRunsToBundle(
       } else {
         missingData.push(`retention-missing:${run.id}`);
       }
+
+      // `importProvenance` stays behind, so the origin travels on the entry.
+      if (run.importProvenance?.origin) entry.origin = run.importProvenance.origin;
 
       if (profile === 'full') {
         const analyticsDir = path.join(resolveRunsDir(request.farmslotRoot), 'analytics');

@@ -6,6 +6,7 @@ import {
   type RunAttemptLogEntry,
   type RunnerSessionArchiveRef,
   type RunnerSessionUsage,
+  type SkillOnlyOrigin,
 } from '@farmslot/protocol';
 
 import { archiveRefsOf } from '../runners/session-archive.js';
@@ -40,6 +41,8 @@ export interface TraceLabels {
     note: string | null;
     launchPlanId: string | null;
     candidateId: string | null;
+    /** Set for work a skill did with no gateway run (ADR-039 Amendment 14). */
+    origin: SkillOnlyOrigin | null;
   };
   roles: {
     role: string;
@@ -172,6 +175,7 @@ export function buildTraceLabels(run: Run): TraceLabels {
       note: run.taskNote ?? null,
       launchPlanId: run.launchPlanId ?? null,
       candidateId: run.launchCandidateId ?? null,
+      origin: run.importProvenance?.origin ?? null,
     },
     roles: contexts.map((context) => ({
       role: context.role,

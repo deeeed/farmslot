@@ -1,13 +1,14 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type {
-  RunBundleExportParams,
-  RunBundleExportResult,
-  RunBundleImportParams,
-  RunBundleImportResult,
-  RunBundleListParams,
-  RunBundleListResult,
+import {
+  isSkillOnlyRun,
+  type RunBundleExportParams,
+  type RunBundleExportResult,
+  type RunBundleImportParams,
+  type RunBundleImportResult,
+  type RunBundleListParams,
+  type RunBundleListResult,
 } from '@farmslot/protocol';
 import {
   exportRunsToBundle,
@@ -60,6 +61,17 @@ export async function runBundleImport(
     force: params.force,
   });
   await loadAllRuns();
+  // These runs ended elsewhere, so no completion step captures their episode. Advisory: the
+  // hourly pass captures one that failed here.
+  for (const runId of result.importedRunIds) {
+    const run = getRun(runId);
+    if (!run || !isSkillOnlyRun(run) || result.existingRunIds?.includes(runId)) continue;
+    await captureRunEpisode(run).catch((error) =>
+      console.warn(
+        `[run-episode] ${runId}: capture after import failed: ${(error as Error).message}`,
+      ),
+    );
+  }
   return result;
 }
 
