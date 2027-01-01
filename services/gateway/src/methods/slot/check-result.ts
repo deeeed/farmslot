@@ -1,6 +1,6 @@
 import type { SlotCheckResult, SlotHealth, SlotStatus } from '@farmslot/protocol';
 
-import type { SlotVars } from '../../core/index.js';
+import { isLocal, type SlotVars } from '../../core/index.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import {
   isNodeRequestNotAcceptedError,
@@ -53,7 +53,16 @@ export function slotCheckResult(
   const health = { ...slot.health };
   for (const check of checks) {
     const field = LIVE_HEALTH_FIELD[check.name];
-    if (field && check.status === 'fail') health[field] = 'FAIL';
+    if (!field) continue;
+    if (check.status === 'fail') {
+      health[field] = 'FAIL';
+    } else if (
+      field === 'ssh' &&
+      check.status === 'pass' &&
+      (health.ssh === 'FAIL' || health.ssh === '-')
+    ) {
+      health.ssh = isLocal(slotVars.host, slotVars.machine) ? 'LOCAL' : 'OK';
+    }
   }
   return {
     ready,

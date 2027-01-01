@@ -79,7 +79,8 @@ await writeFile(
   }),
 );
 await import('../runtime/mock-pty.test-support.js');
-const { createSlotHealthRefresher, refreshSlotHealth } = await import('./slot-health-refresh.js');
+const { createSlotHealthRefresher, refreshMachineHealth, refreshSlotHealth } =
+  await import('./slot-health-refresh.js');
 const { fleetHealthRefresh } = await import('./fleet.js');
 const resources = await import('../fleet/resource-manager.js');
 const { onSlotResourceStarted } = await import('../fleet/resource-start-events.js');
@@ -208,4 +209,35 @@ test('a node push of a stopped resource coming up refreshes that slot until it i
   push('browser', 'running');
   await delay(30);
   assert.equal(asked.length, 2);
+});
+
+test('refreshMachineHealth clears stale ssh FAIL rows for only the reconnected machine', async () => {
+  await writePool({ PROOF_TOOL_ROOT: '/opt/tool' });
+  await writeFile(path.join(repo, 'runtime-up'), '');
+  await writeFile(
+    statusPath,
+    JSON.stringify({
+      checked_at: '2026-12-23T00:00:00Z',
+      slots: [
+        { slot: 'proof-1', machine: os.hostname(), ssh: 'FAIL', cdp: '-', lifecycle: 'ready' },
+        { slot: 'proof-2', machine: os.hostname(), ssh: 'FAIL', cdp: '-', lifecycle: 'ready' },
+        { slot: 'other-1', machine: 'other', ssh: 'FAIL', cdp: '-', lifecycle: 'ready' },
+      ],
+    }),
+  );
+  const updated = await probing(() => refreshMachineHealth(os.hostname()));
+  assert.equal(updated, true);
+  const saved = JSON.parse(await readFile(statusPath, 'utf8')) as {
+    checked_at: string;
+    slots: Array<{ slot: string; ssh: string; cdp: string }>;
+  };
+  assert.equal(saved.checked_at, '2026-12-23T00:00:00Z');
+  assert.deepEqual(
+    saved.slots.map(({ slot, ssh, cdp }) => [slot, ssh, cdp]),
+    [
+      ['proof-1', 'LOCAL', 'OK'],
+      ['proof-2', 'LOCAL', 'OK'],
+      ['other-1', 'FAIL', '-'],
+    ],
+  );
 });

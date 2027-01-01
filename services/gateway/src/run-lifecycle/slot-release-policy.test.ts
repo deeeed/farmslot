@@ -125,7 +125,10 @@ test('buildCleanupReentryPatch and cleanupFailureBlocker handle finished-run cle
   });
   assert.deepEqual(buildCleanupReentryPatch(false, 'run-done-1'), { agent: 'idle' });
 
-  assert.equal(cleanupFailureBlocker(false, false, 'dirty'), null);
+  assert.equal(
+    cleanupFailureBlocker(false, false, 'dirty'),
+    'Finished run checkout return failed: dirty',
+  );
   assert.equal(
     cleanupFailureBlocker(true, false, 'dirty'),
     'Pre-worker checkout return failed: dirty',

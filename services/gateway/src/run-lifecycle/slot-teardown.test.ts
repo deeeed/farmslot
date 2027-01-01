@@ -509,6 +509,16 @@ mock.module('./safe-idle-slot.js', {
       idleReturnCalls++;
       idleReturnRetained.push(expected?.retainedCandidate);
       onIdleReturn?.();
+      if (idleReturnResult.kind === 'ready' && slotRow) {
+        slotRow = {
+          ...slotRow,
+          current_run_id: null,
+          cleanup_run_id: null,
+          lifecycle: 'ready',
+          phase: null,
+          held_reason: null,
+        };
+      }
       return idleReturnResult;
     },
   },
@@ -592,7 +602,7 @@ beforeEach(() => {
   idleReturnRetained = [];
   run.engineState = undefined;
   run.status = 'cancelled';
-  idleReturnResult = { kind: 'unavailable', reason: 'No fixture Git checkout' };
+  idleReturnResult = { kind: 'ready' };
   idleReturnCalls = 0;
   onIdleReturn = undefined;
   run.slotReclaimed = undefined;
@@ -2278,14 +2288,22 @@ for (const status of ['done', 'failed'] as const) {
   });
 }
 
-test('an idle return that succeeds after release clears the first attempt note', async () => {
+test('an idle return that fails holds the slot, and a succeeding retry clears the first attempt note', async () => {
   run.status = 'done';
   idleReturnResult = { kind: 'unavailable', reason: 'Slot is working' };
-  onIdleReturn = () => {
-    if (idleReturnCalls === 2) idleReturnResult = { kind: 'ready' };
-  };
-  await releaseCompletedRunSlot(run);
+  const first = await releaseCompletedRunSlot(run);
+  assert.equal(first.released, false);
+  assert.equal(idleReturnCalls, 1);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.phase, 'occupied');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID);
+  assert.ok(slotWrites.every((write) => write.lifecycle !== 'ready'));
+  assert.equal(run.slotTeardownSkipped, 'Checkout retained: Slot is working');
+
+  idleReturnResult = { kind: 'ready' };
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
   assert.equal(idleReturnCalls, 2);
+  assert.equal(slotRow?.lifecycle, 'ready');
   const notes = runUpdates.filter((patch) => 'slotTeardownSkipped' in patch);
   assert.equal(notes[0]?.slotTeardownSkipped, 'Checkout retained: Slot is working');
   assert.equal(notes.at(-1)?.slotTeardownSkipped, undefined);
@@ -2549,13 +2567,17 @@ test('pre-worker cleanup cannot return a foreign owner to idle', async () => {
 });
 
 for (const reason of ['dirty files', 'unpushed commits'])
-  test(`done cleanup retains ${reason} without retrying recovery`, async () => {
+  test(`done cleanup holds ${reason} without marking ready or collecting recipes`, async () => {
     run.status = 'done';
     recipeBucketsPresent = true;
     idleReturnResult = { kind: 'local-work', reason };
     const result = await releaseCompletedRunSlot(run);
-    assert.equal(result.released, true);
+    assert.equal(result.released, false);
+    assert.equal(slotRow?.lifecycle, 'held');
+    assert.equal(slotRow?.phase, 'occupied');
+    assert.equal(slotRow?.cleanup_run_id, RUN_ID);
     assert.equal(slotRow?.current_run_id, null);
+    assert.ok(slotWrites.every((write) => write.lifecycle !== 'ready'));
     assert.equal(idleReturnCalls, 1);
     assert.equal(recipeCollections, 0);
     assert.equal(recipeBucketsPresent, true);
@@ -2571,16 +2593,18 @@ test('done cleanup preserves an unfinished recovery hold', async () => {
   assert.equal(slotRow?.current_run_id, RUN_ID);
   assert.equal(idleReturnCalls, 1);
 });
-test('done cleanup retries an unavailable return only after ownership release', async () => {
+test('done cleanup fails closed to held instead of ready when idle return is unavailable', async () => {
   run.status = 'done';
-  idleReturnResult = { kind: 'unavailable', reason: 'busy observation' };
-  const owners: unknown[] = [];
-  onIdleReturn = () => {
-    owners.push(slotRow?.current_run_id);
-  };
+  idleReturnResult = { kind: 'unavailable', reason: 'Node is offline' };
   const result = await releaseCompletedRunSlot(run);
-  assert.equal(result.released, true);
-  assert.deepEqual(owners, [RUN_ID, null]);
+  assert.equal(result.released, false);
+  assert.match(result.skipped ?? '', /Finished run checkout return failed: Node is offline/);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.phase, 'occupied');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID);
+  assert.equal(slotRow?.current_run_id, null);
+  assert.ok(slotWrites.every((write) => write.lifecycle !== 'ready'));
+  assert.equal(idleReturnCalls, 1);
 });
 
 test('a normal-slot first output releases through ordinary cleanup without capsule restore', async () => {

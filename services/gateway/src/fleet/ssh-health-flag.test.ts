@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import { WebSocket, WebSocketServer } from 'ws';
+
+import { slotRecoveryEligibility, type SlotStatus } from '@farmslot/protocol';
+
+import { slotCheckResult } from '../methods/slot/check-result.js';
+import { makeVars } from '../runners/test-fixtures.js';
+
+import { nodeLinkOffline, NodeRpcTimeoutError } from './node-transport-errors.js';
+
+const root = await mkdtemp(path.join(os.tmpdir(), 'ssh-health-flag-'));
+after(() => rm(root, { recursive: true, force: true }));
+for (const dir of ['pool', 'projects/demo', 'scripts', 'services/gateway', 'home'])
+  await mkdir(path.join(root, dir), { recursive: true });
+const statusPath = path.join(root, 'status.json');
+Object.assign(process.env, {
+  NODE_TEST_CONTEXT: '1',
+  FARMSLOT_ROOT: root,
+  FARMSLOT_HOME: path.join(root, 'home'),
+  FARMSLOT_POOL_DIR: path.join(root, 'pool'),
+  FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
+  FARMSLOT_TEST_STATUS_FILE: statusPath,
+});
+await writeFile(path.join(root, 'CLAUDE.md'), '# Fixture\n');
+await writeFile(path.join(root, 'scripts/dev.sh'), 'exit 1\n');
+await writeFile(path.join(root, 'services/gateway/package.json'), '{}');
+await writeFile(
+  path.join(root, 'projects/demo/project.json'),
+  JSON.stringify({ name: 'demo', default_branch: 'main' }),
+);
+await writeFile(
+  path.join(root, 'pool/biggy.json'),
+  JSON.stringify({
+    machine: 'biggy',
+    host: 'biggy.local',
+    ssh_user: 'operator',
+    platform: 'cli',
+    project: 'demo',
+    node_link: 'on',
+    slots: [{ id: 'biggy-mme-1', repo: '/repos/biggy-mme-1', session: 'mme-1' }],
+  }),
+);
+await writeFile(
+  statusPath,
+  JSON.stringify({
+    checked_at: new Date().toISOString(),
+    slots: [
+      {
+        slot: 'biggy-mme-1',
+        machine: 'biggy',
+        platform: 'cli',
+        project: 'demo',
+        ssh: 'FAIL',
+        dev: '-',
+        devserver: '-',
+        cdp: '-',
+        fixtures: '-',
+        branch: 'feat/trial',
+        agent: 'idle',
+        enabled: true,
+        mode: 'dispatch',
+        dispatchable: false,
+        lifecycle: 'ready',
+        phase: null,
+        warm: false,
+        slot_epoch: 1,
+      },
+    ],
+  }),
+);
+
+const { registerNode, unregisterByWs } = await import('./machine-registry.js');
+const { getCachedFleet, hasStaleOfflineSlots, loadFleetStatus } = await import('./state.js');
+const { checkSSHPerMachine } = await import('../methods/fleet.js');
+
+async function openLoopbackSocket(): Promise<{ ws: WebSocket; close: () => Promise<void> }> {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  const connected = once(server, 'connection');
+  const client = new WebSocket(`ws://127.0.0.1:${port}`);
+  const [peer] = await connected;
+  assert(peer instanceof WebSocket);
+  await once(client, 'open');
+  return {
+    ws: peer,
+    close: async () => {
+      client.terminate();
+      peer.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+test('connected node-link machine clears stale FAIL ssh health on fleet reads and recovery eligibility', async (t) => {
+  const before = await loadFleetStatus(true);
+  const offlineSlot = before.slots.find((s) => s.slot === 'biggy-mme-1');
+  assert.ok(offlineSlot);
+  assert.equal(offlineSlot.health.ssh, 'FAIL', 'offline node keeps FAIL');
+  assert.equal(slotRecoveryEligibility(offlineSlot).detail, 'Node is offline');
+
+  const { ws, close } = await openLoopbackSocket();
+  registerNode('biggy', 4242, ws);
+  t.after(async () => {
+    unregisterByWs(ws);
+    await close();
+  });
+
+  const live = getCachedFleet();
+  const connectedSlot = live?.slots.find((s) => s.slot === 'biggy-mme-1');
+  assert.ok(connectedSlot);
+  assert.equal(
+    connectedSlot.health.ssh,
+    'OK',
+    'live connected node must not stick on stale ssh FAIL',
+  );
+  const eligibility = slotRecoveryEligibility({
+    ...connectedSlot,
+    workspace: {
+      epoch: 1,
+      currentRunId: null,
+      cleanupRunId: null,
+      handoffRunId: null,
+      branch: 'feat/trial',
+      defaultBranch: 'main',
+      headSha: 'a'.repeat(40),
+      dirtyFingerprint: 'b'.repeat(64),
+      recoveryId: null,
+      observedAt: new Date().toISOString(),
+      localDefaultSha: 'c'.repeat(40),
+      defaultFetchedAt: new Date().toISOString(),
+      remoteDefaultSha: 'c'.repeat(40),
+      remoteObservedAt: new Date().toISOString(),
+      behind: 0,
+      remoteAdvanced: false,
+      publication: 'unpushed',
+      dirtyCount: 0,
+      unpublishedCount: 1,
+    },
+  });
+  assert.equal(eligibility.allowed, true, eligibility.detail);
+
+  unregisterByWs(ws);
+  const afterDisconnect = getCachedFleet()?.slots.find((s) => s.slot === 'biggy-mme-1');
+  assert.equal(afterDisconnect?.health.ssh, 'FAIL', 'disconnect restores underlying FAIL');
+});
+
+test('slotCheckResult overrides stale cached ssh FAIL when live node-link check passes', () => {
+  const vars = makeVars({
+    slotId: 'biggy-mme-1',
+    machine: 'biggy',
+    host: 'biggy.local',
+    projectName: 'demo',
+  });
+  const cached: SlotStatus = {
+    slot: 'biggy-mme-1',
+    machine: 'biggy',
+    platform: 'cli',
+    project: 'demo',
+    health: { ssh: 'FAIL', device: '-', devserver: 'OK', cdp: 'OK', fixtures: 'OK' },
+    branch: 'main',
+    agent: 'idle',
+    enabled: true,
+    dispatchable: true,
+    lifecycle: 'ready',
+    phase: null,
+    warm: true,
+    taskId: null,
+    taskFile: null,
+    dispatchedAt: null,
+    completedAt: null,
+    runner: null,
+    model: null,
+    deviceName: null,
+    taskPhase: null,
+    taskStepProgress: null,
+  };
+  const { ready, result } = slotCheckResult(
+    vars,
+    [{ name: 'node-link', status: 'pass', detail: 'Connected via node-link to biggy' }],
+    cached,
+  );
+  assert.equal(ready, true);
+  assert.equal(result.slot.health.ssh, 'OK');
+});
+
+test('hasStaleOfflineSlots detects persisted FAIL rows for reconnect refresh', async () => {
+  await loadFleetStatus(true);
+  assert.equal(hasStaleOfflineSlots('biggy'), true);
+  assert.equal(hasStaleOfflineSlots('other-host'), false);
+});
+
+test('checkSSHPerMachine uses fast ephemeral node-link probe and falls back to control-lane exec on transient error', async () => {
+  const pool = {
+    machine: 'biggy',
+    project: 'demo',
+    platform: 'cli',
+    os: 'darwin',
+    host: 'biggy.local',
+    ssh_user: 'operator',
+    node_link: 'on' as const,
+    slots: [{ id: 'biggy-mme-1', enabled: true, repo: '/repos/biggy-mme-1', session: 'mme-1' }],
+  };
+  const vars = makeVars({ slotId: 'biggy-mme-1', machine: 'biggy', host: 'biggy.local' });
+
+  // 1. Ephemeral probe succeeds -> no durable shell exec needed
+  const execCalls: Array<{ cmd: string; lane?: string }> = [];
+  const okStatus = await checkSSHPerMachine(
+    [pool],
+    async () => vars,
+    async (_v, cmd, opts) => {
+      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      return { exitCode: 0, stdout: 'ok', stderr: '' };
+    },
+    async () => ({ paths: { sh: '/bin/sh' } }),
+  );
+  assert.equal(okStatus.get('biggy.local'), 'ok');
+  assert.deepEqual(execCalls, [], 'fast ephemeral system.which skips durable shell echo');
+
+  // 2. Transient timeout on ephemeral probe -> falls back to control-lane echo ok
+  const fallbackStatus = await checkSSHPerMachine(
+    [pool],
+    async () => vars,
+    async (_v, cmd, opts) => {
+      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      return { exitCode: 0, stdout: 'ok', stderr: '' };
+    },
+    async () => {
+      throw new NodeRpcTimeoutError('biggy', 5_000);
+    },
+  );
+  assert.equal(fallbackStatus.get('biggy.local'), 'ok');
+  assert.deepEqual(execCalls, [{ cmd: 'echo ok', lane: 'control' }]);
+
+  // 3. Definitive offline error -> fails immediately without shell fallback
+  execCalls.length = 0;
+  const offlineStatus = await checkSSHPerMachine(
+    [pool],
+    async () => vars,
+    async (_v, cmd, opts) => {
+      execCalls.push({ cmd, lane: opts.nodeLinkLane });
+      return { exitCode: 0, stdout: 'ok', stderr: '' };
+    },
+    async () => {
+      throw nodeLinkOffline('biggy', false);
+    },
+  );
+  assert.equal(offlineStatus.get('biggy.local'), 'fail');
+  assert.deepEqual(execCalls, [], 'offline node does not run fallback shell command');
+});

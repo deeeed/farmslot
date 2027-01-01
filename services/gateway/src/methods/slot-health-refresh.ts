@@ -48,6 +48,58 @@ export async function refreshSlotHealth(slotId: string): Promise<string | undefi
   return results[0]?.cdp;
 }
 
+const machineRefreshes = new Map<string, Promise<boolean>>();
+
+/**
+ * Re-probe one machine's pool slots and update only its saved rows. Used on node reconnect
+ * when persisted rows still carry stale `ssh: 'FAIL'` from an offline refresh.
+ */
+export function refreshMachineHealth(machine: string): Promise<boolean> {
+  const existing = machineRefreshes.get(machine);
+  if (existing) return existing;
+  const run = refreshMachineHealthOnce(machine).finally(() => {
+    if (machineRefreshes.get(machine) === run) machineRefreshes.delete(machine);
+  });
+  machineRefreshes.set(machine, run);
+  return run;
+}
+
+async function refreshMachineHealthOnce(machine: string): Promise<boolean> {
+  const { pools } = await loadAllPools();
+  const machinePools = pools.filter((entry) => entry.machine === machine);
+  if (machinePools.length === 0) return false;
+  const entries = machinePools.flatMap((pool) =>
+    pool.slots.map((_slot, slotIdx) => ({ pool, slotIdx })),
+  );
+  if (entries.length === 0) return false;
+  const slotIds = new Set(entries.map(({ pool, slotIdx }) => pool.slots[slotIdx].id));
+  const results = await checkAllSlots(entries, await checkSSHPerMachine(machinePools));
+  let updated = false;
+  await rewriteStatusFile((current) => {
+    const rows = current?.slots ?? [];
+    const matching = rows.filter((row) => slotIds.has(String(row.slot)));
+    if (matching.length === 0) return current ?? { checked_at: '', slots: [] };
+    const refreshed = buildFleetRefreshSnapshot(
+      matching,
+      newestSlotChecks(results).filter((result) =>
+        matching.some((row) => row.slot === result.slot),
+      ),
+      listRuns({ active: true }).runs.filter((run) =>
+        Boolean(run.slotId && slotIds.has(run.slotId)),
+      ),
+      '',
+    ).slots;
+    const bySlot = new Map(refreshed.map((row) => [String(row.slot), row]));
+    updated = bySlot.size > 0;
+    return {
+      ...current,
+      slots: rows.map((row) => bySlot.get(String(row.slot)) ?? row),
+    };
+  });
+  if (updated) await loadFleetStatus(true);
+  return updated;
+}
+
 /** A browser's process is up well before its runtime answers, so OFF is asked again twice. */
 const RECHECK_DELAYS_MS = [2_000, 15_000, 60_000];
 

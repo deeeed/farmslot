@@ -72,10 +72,9 @@ export function buildCleanupReentryPatch(
 
 export function cleanupFailureBlocker(
   preWorkerFailure: boolean,
-  reentersCleanupHold: boolean,
+  _reentersCleanupHold: boolean,
   reason: string,
-): string | null {
-  if (!preWorkerFailure && !reentersCleanupHold) return null;
+): string {
   return `${preWorkerFailure ? 'Pre-worker' : 'Finished run'} checkout return failed: ${reason}`;
 }
 
