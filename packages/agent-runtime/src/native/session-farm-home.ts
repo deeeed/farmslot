@@ -3,24 +3,28 @@
 // does not say whose CLI sign-in the session uses. The CLI reads this when a process it runs in
 // kept its session id but lost FARMSLOT_HOME, as in a tmux pane.
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { durableWrite, privateDirectory } from './storage.js';
 
 const recordFile = (sessions: string, sessionId: string) =>
   join(sessions, 'farm-homes', `${sessionId}.json`);
 
-/** `environment` is the one the session's runner gets; without FARMSLOT_HOME it uses the default. */
+/**
+ * `environment` is the one the session's runner gets. Without FARMSLOT_HOME its CLI uses the default
+ * home under its own HOME, which a named profile can set apart from this host's.
+ */
 export function recordSessionFarmHome(
   sessions: string,
   sessionId: string,
   environment: NodeJS.ProcessEnv,
 ): void {
+  const userHome = environment.HOME?.trim() || homedir();
+  const configured = environment.FARMSLOT_HOME?.trim() || '~/.farmslot';
   privateDirectory(join(sessions, 'farm-homes'));
   durableWrite(recordFile(sessions, sessionId), {
-    home: currentFarmPaths('node', { FARMSLOT_HOME: environment.FARMSLOT_HOME }).home,
+    home: configured.replace(/^~(?=\/|$)/u, () => userHome),
   });
 }
 

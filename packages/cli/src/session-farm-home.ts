@@ -8,78 +8,76 @@ import { join } from 'node:path';
 
 import { recordedSessionFarmHome } from '@farmslot/agent-runtime/native/session-farm-home';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { readWorkspaceState, resolveWorkspaceRoot } from '@farmslot/slot-config';
 
+import { repoRoot } from './onboarding/repo-root.js';
 import { nativeSessionClaimFromEnv } from './native-session-attribution.js';
-
-/**
- * `known`: the one home the session runs with. `worker`: a managed worker of a host that did not
- * record homes yet; its home came from its pool, so the journal's place would be a guess.
- */
-type SessionHome = { kind: 'known'; home: string } | { kind: 'worker' } | { kind: 'unknown' };
 
 const entries = (directory: string): string[] =>
   existsSync(directory) ? readdirSync(directory) : [];
 const realPath = (path: string): string => (existsSync(path) ? realpathSync(path) : path);
 
-/** What one farm home's native hosts say about the session. */
-function findSession(home: string, sessionId: string): SessionHome {
+/** The home install.sh saved for this installation, which can lie outside `~/.farmslot*`. */
+function savedHome(env: NodeJS.ProcessEnv): string | undefined {
+  const root = resolveWorkspaceRoot(env, repoRoot()) ?? currentFarmPaths('node', env).home;
+  try {
+    return readWorkspaceState<{ schema_version: number; home_dir?: string }>(root)?.home_dir;
+  } catch {
+    // `farmslot doctor` reports a corrupt state.json; here it only names no further home to search.
+    return undefined;
+  }
+}
+
+/**
+ * The homes one farm home's native hosts name for the session. `undefined` in the list is a managed
+ * worker whose host recorded none: its home came from its pool, so the journal's place is a guess.
+ */
+function sessionHomesIn(home: string, sessionId: string): (string | undefined)[] {
   let root: string;
   try {
     root = currentFarmPaths('node', { FARMSLOT_HOME: home }).state.nativeSessions;
   } catch {
     // A home with an unreadable instance marker cannot serve a CLI call, so it is never the answer.
     // The caller still refuses when no other home records the session.
-    return { kind: 'unknown' };
+    return [];
   }
-  for (const host of [root, ...entries(join(root, 'nodes')).map((n) => join(root, 'nodes', n))]) {
+  const hosts = [root, ...entries(join(root, 'nodes')).map((node) => join(root, 'nodes', node))];
+  return hosts.flatMap((host) => {
     const recorded = recordedSessionFarmHome(join(host, 'sessions'), sessionId);
-    if (recorded) return { kind: 'known', home: recorded };
+    if (recorded) return [recorded];
     const workers = join(host, 'workers');
     if (entries(workers).some((owner) => existsSync(join(workers, owner, sessionId))))
-      return { kind: 'worker' };
-    if (
-      ['sessions', 'archive'].some((kind) => existsSync(join(host, kind, `${sessionId}.journal`)))
+      return [undefined];
+    return ['sessions', 'archive'].some((kind) =>
+      existsSync(join(host, kind, `${sessionId}.journal`)),
     )
-      return { kind: 'known', home };
-  }
-  return { kind: 'unknown' };
+      ? [home]
+      : [];
+  });
 }
 
-function lookUp(env: NodeJS.ProcessEnv, otherHome?: string): SessionHome {
+/** The one home this process's session runs with; undefined without a single answer. */
+export function sessionFarmHome(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const sessionId = nativeSessionClaimFromEnv(env)?.sessionId;
   // The id becomes a file name.
-  if (!sessionId || !/^[\w-]+$/u.test(sessionId)) return { kind: 'unknown' };
+  if (!sessionId || !/^[\w-]+$/u.test(sessionId)) return undefined;
   const homes = entries(homedir())
     .filter((name) => name.startsWith('.farmslot'))
     .map((name) => join(homedir(), name));
-  const found = [...homes, ...(otherHome ? [otherHome] : [])]
-    .map((home) => findSession(home, sessionId))
-    .filter((answer) => answer.kind !== 'unknown');
-  const distinct = new Map(
-    found.map((answer) => [answer.kind === 'known' ? realPath(answer.home) : '', answer]),
+  const saved = savedHome(env);
+  const found = new Map(
+    [...homes, ...(saved ? [saved] : [])]
+      .flatMap((home) => sessionHomesIn(home, sessionId))
+      .map((home) => [home && realPath(home), home]),
   );
-  return distinct.size === 1 ? [...distinct.values()][0]! : { kind: 'unknown' };
+  return found.size === 1 ? [...found.values()][0] : undefined;
 }
 
-/** The home this process's session runs with; `otherHome` is searched beside `~/.farmslot*`. */
-export function sessionFarmHome(
-  env: NodeJS.ProcessEnv = process.env,
-  otherHome?: string,
-): string | undefined {
-  const answer = lookUp(env, otherHome);
-  return answer.kind === 'known' ? answer.home : undefined;
-}
-
-/** Whether this process is in a session, lost its home, and no record says which one it was. */
-export function sessionFarmHomeLost(
-  env: NodeJS.ProcessEnv = process.env,
-  otherHome?: string,
-): boolean {
+/** Whether this process is in a session and lost its home. */
+export function sessionFarmHomeLost(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.FARMSLOT_HOME?.trim() || !nativeSessionClaimFromEnv(env)) return false;
-  const answer = lookUp(env, otherHome);
-  if (answer.kind === 'worker') return false;
-  const { home } = currentFarmPaths('node', env);
-  return answer.kind === 'unknown' || realPath(answer.home) !== realPath(home);
+  const home = sessionFarmHome(env);
+  return !home || realPath(home) !== realPath(currentFarmPaths('node', env).home);
 }
 
 /**

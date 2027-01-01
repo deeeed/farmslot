@@ -318,10 +318,9 @@ function acquireWorkspaceLocks(ws: Workspace, opts: WorkspaceLockOptions = {}): 
 export function bootstrapFarmslotHome(env: NodeJS.ProcessEnv = process.env): void {
   if (env.FARMSLOT_HOME) return;
   const sessionHome = sessionFarmHome(env);
-  if (sessionHome) {
-    env.FARMSLOT_HOME = sessionHome;
-    return;
-  }
+  if (sessionHome) env.FARMSLOT_HOME = sessionHome;
+  // No other home stands in for a session's lost one: leave it unset, so a sign-in is refused.
+  if (sessionHome || sessionFarmHomeLost(env)) return;
   const ws = resolveWorkspace(env);
   if (!ws || !existsSync(ws.statePath)) return;
   let state: WorkspaceState | null;
@@ -332,12 +331,7 @@ export function bootstrapFarmslotHome(env: NodeJS.ProcessEnv = process.env): voi
     // break every other command. Leave FARMSLOT_HOME at its default and continue.
     return;
   }
-  if (!state?.home_dir) return;
-  // A session started from a custom home is recorded there. When it is not, the installation's home
-  // is no more the session's than the default one: leave it unset so a sign-in is refused.
-  const home = sessionFarmHome(env, state.home_dir);
-  if (home) env.FARMSLOT_HOME = home;
-  else if (!sessionFarmHomeLost(env, state.home_dir)) env.FARMSLOT_HOME = state.home_dir;
+  if (state?.home_dir) env.FARMSLOT_HOME = state.home_dir;
 }
 
 /** Pool ownership follows the selected workspace's installation record. */

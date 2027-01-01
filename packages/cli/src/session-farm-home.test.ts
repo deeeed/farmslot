@@ -91,13 +91,15 @@ test('the home the host recorded wins over the home that keeps the journal', (t)
   );
 });
 
-test('a worker of a host that recorded no home is neither moved nor refused', (t) => {
+test('a worker of a host that recorded no home is refused, never guessed', (t) => {
   const root = userHome(t, [
-    journal('.farmslot-dev'),
-    `.farmslot-dev/native-sessions/workers/owner/${SESSION}/host.json`,
+    journal('.farmslot'),
+    `.farmslot/native-sessions/workers/owner/${SESSION}/host.json`,
   ]);
   assert.equal(foundIn(root), undefined);
-  withUserHome(root, () => assert.doesNotThrow(() => assertSessionFarmHome(IN_SESSION)));
+  withUserHome(root, () =>
+    assert.throws(() => assertSessionFarmHome(IN_SESSION), /FARMSLOT_HOME is missing/),
+  );
 });
 
 test('no home is chosen without a session, for an unsafe id, or between two copies', (t) => {
@@ -128,6 +130,16 @@ test('the home an installation saved is searched, and never stands in for a lost
   mkdirSync(dirname(join(root, journal('custom-home'))), { recursive: true });
   writeFileSync(join(root, journal('custom-home')), '');
   assert.equal(bootstrapped(IN_SESSION), custom);
+  // A stale copy in the default home makes the answer ambiguous, for startup and the guard alike.
+  mkdirSync(dirname(join(root, journal('.farmslot'))), { recursive: true });
+  writeFileSync(join(root, journal('.farmslot')), '');
+  assert.equal(bootstrapped(IN_SESSION), undefined);
+  withUserHome(root, () =>
+    assert.throws(
+      () => assertSessionFarmHome({ ...IN_SESSION, FARMSLOT_WORKSPACE: join(root, 'workspace') }),
+      /FARMSLOT_HOME is missing/,
+    ),
+  );
 });
 
 test('startup recovers the home of a session and leaves a human shell and an explicit home alone', (t) => {
