@@ -198,6 +198,7 @@ export async function updateCheckout(root, recordPath, deploy = null) {
         // the checkout matches it, the error stays visible and the update can be tried again.
         await progress('The build failed. Restoring the previous commit…');
         await restoreCheckout(root, restore);
+        await save({ restore: undefined });
         const restored = await deploy.build(root, { install: dependenciesChanged, progress }).then(
           () => 'The previous version is restored and still running.',
           (failure) => `Rebuilding the previous version also failed: ${failure.message}`,

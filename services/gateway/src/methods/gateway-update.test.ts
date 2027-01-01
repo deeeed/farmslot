@@ -18,6 +18,7 @@ import type { CheckoutUpdateOperation } from '@farmslot/protocol';
 
 import {
   admitDisruptiveStep,
+  beginGatewayDrain,
   cancelGatewayDrain,
   isGatewayDraining,
 } from '../core/gateway-drain.js';
@@ -169,7 +170,8 @@ test('a rollback that local edits block still ends the stopped update', async (t
   writeFileSync(path.join(c.root, 'file.txt'), 'local edit\n');
   c.write({
     phase: 'running',
-    localSha: target,
+    localSha: c.headSha,
+    targetSha: target,
     pid: deadPid(),
     updatedAt: stale(),
     restore: { branch: 'main', previous: c.headSha, target },
@@ -178,6 +180,11 @@ test('a rollback that local edits block still ends the stopped update', async (t
   const operation = await readCheckoutUpdate(c.root);
   assert.equal(operation?.phase, 'error');
   assert.match(operation?.message ?? '', /Could not restore/);
+  assert.equal(
+    (await readCheckoutUpdate(c.root))?.phase,
+    'error',
+    'still reported when read again',
+  );
   assert.equal(readFileSync(path.join(c.root, 'file.txt'), 'utf8'), 'local edit\n');
   assert.equal(existsSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock')), false);
 });
@@ -193,6 +200,12 @@ test('an update restarts only after the steps in flight finish', async (t) => {
   assert.equal(isGatewayDraining(), false, 'a drain that ran out reopens admissions');
   const blocked = await readCheckoutUpdate(c.root);
   assert.equal(blocked?.gatewayRestartRequired, true);
+
+  const taken = restartWhenDrained(c.root, 5000, () => assert.fail('exited on a hold it lost'));
+  beginGatewayDrain({ holdId: 'operator' });
+  await taken;
+  assert.equal(isGatewayDraining(), true, 'the other hold stays');
+  cancelGatewayDrain();
 
   let exited = false;
   const restarting = restartWhenDrained(c.root, 5000, () => (exited = true));

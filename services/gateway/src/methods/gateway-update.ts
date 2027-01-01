@@ -163,23 +163,25 @@ export async function watchCheckoutUpdateChanges(
 
 async function restoreUnbuilt(
   root: string,
-  { branch, previous, target }: NonNullable<StoredOperation['restore']>,
-): Promise<string> {
+  restore: NonNullable<StoredOperation['restore']>,
+): Promise<Pick<StoredOperation, 'message' | 'restore'>> {
+  const { branch, previous, target } = restore;
   const stopped = 'The update worker stopped before the build finished.';
   const git = async (...args: string[]) =>
     (await exec('git', args, { cwd: root, timeout: 30_000 })).stdout.trim();
   const current = await git('rev-parse', '--abbrev-ref', 'HEAD');
   // Anyone who switched or moved the branch since owns the checkout now.
   if (current !== branch || (await git('rev-parse', 'HEAD')) !== target)
-    return `${stopped} The checkout has changed since, so it was left as it is.`;
+    return { message: `${stopped} The checkout has changed since, so it was left as it is.` };
   try {
     await git('reset', '--keep', previous);
   } catch (error) {
     // Local edits conflict. The stopped update must still be reported and release its lock.
-    return `${stopped} Could not restore ${previous.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = error instanceof Error ? error.message : String(error);
+    return { restore, message: `${stopped} Could not restore ${previous.slice(0, 8)}: ${reason}` };
   }
   // Some packages may already be newer builds; updating again builds everything to one commit.
-  return `${stopped} Refresh the checkout status and update again to finish it.`;
+  return { message: `${stopped} Refresh the checkout status and update again to finish it.` };
 }
 
 export async function readCheckoutUpdate(
@@ -220,7 +222,7 @@ export async function readCheckoutUpdate(
       };
       // The checkout may already be on a commit that was never built. Left there it would look up
       // to date, with nothing to retry.
-      if (restore) operation.message = await restoreUnbuilt(root, restore);
+      if (restore) operation = { ...operation, ...(await restoreUnbuilt(root, restore)) };
       await writeOperation(path, operation);
       await rm(`${path}.lock`, { recursive: true, force: true });
     }
@@ -229,7 +231,11 @@ export async function readCheckoutUpdate(
     // A finished record describes one commit: the target once complete, the
     // untouched local commit after an error. When HEAD moved on by any route
     // (a terminal pull, another update), it no longer describes this checkout.
-    const describes = operation.phase === 'complete' ? operation.targetSha : operation.localSha;
+    // An update that could not be undone left HEAD on its unbuilt target, and says so until it moves.
+    const describes =
+      operation.phase === 'complete'
+        ? operation.targetSha
+        : (operation.restore?.target ?? operation.localSha);
     const head = await exec('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 8000 }).then(
       ({ stdout }) => stdout.trim(),
       () => '',
@@ -309,26 +315,32 @@ export async function restartWhenDrained(
     reason: 'gateway update',
     ttlSec: Math.ceil(timeoutMs / 1000) + 60,
   });
-  const deadline = Date.now() + timeoutMs;
-  while (!gatewayDrainStatus().drained && isGatewayDraining() && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  const drained = gatewayDrainStatus().drained && isGatewayDraining();
   const path = await recordPath(root);
-  const operation = JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
-  const sha = operation.targetSha.slice(0, 8);
-  if (drained) {
-    await writeOperation(path, {
-      ...operation,
-      message: `Gateway and Command Center updated to ${sha}.`,
-    });
-    exit();
-    return;
+  const read = async () => JSON.parse(await readFile(path, 'utf8')) as StoredOperation;
+  // A cancelled drain, or one another caller took over, is no longer ours to restart on.
+  const held = () => gatewayDrainStatus().holdId === holdId;
+  const deadline = Date.now() + timeoutMs;
+  while (held() && Date.now() < deadline) {
+    if (gatewayDrainStatus().drained) {
+      const operation = await read();
+      // Another update started before this drain: its own worker restarts the gateway.
+      if (operation.phase === 'running') break;
+      await writeOperation(path, {
+        ...operation,
+        message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
+      });
+      // Checked again with nothing awaited before the exit, so no step can start in between.
+      if (held() && gatewayDrainStatus().drained) return exit();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
   cancelGatewayDrain(holdId);
+  const operation = await read();
+  if (operation.phase === 'running') return;
   await writeOperation(path, {
     ...operation,
     gatewayRestartRequired: true,
-    message: `Built ${sha}, but running steps did not finish in time. Restart the gateway to use it.`,
+    message: `Built ${operation.targetSha.slice(0, 8)}, but running steps did not finish in time or the drain was cancelled. Restart the gateway to use it.`,
   });
 }
 
@@ -341,6 +353,8 @@ export async function gatewayUpdate(params: GatewayUpdateParams): Promise<Checko
     !/^[a-f0-9]{7,40}$/.test(params.targetSha)
   )
     throw new Error('Refresh the checkout status before updating.');
+  if (isGatewayDraining())
+    throw new Error('The gateway is draining before a restart. Update again once it is back.');
   const previous = await readCheckoutUpdate();
   if (previous?.phase === 'running') return previous;
   const path = await recordPath();
