@@ -8,6 +8,7 @@ import {
   type SessionGroupMode,
   type TmuxWorkerNodeResult,
   type TmuxWorkerWatchItem,
+  type WorkbenchFacetCounts,
   type WorkbenchRecord,
 } from '@farmslot/protocol';
 
@@ -193,6 +194,21 @@ function useSessionRows(
   return { chats, loadedRows, rows };
 }
 
+/** Facet counts from the read on screen, and the options that show them. */
+function useFacets(
+  scope: SessionsScope,
+  { kind }: SessionsView,
+  listed: Partial<WorkbenchFacetCounts> | undefined,
+  paneCount: number,
+) {
+  const facetCounts = useMemo(
+    (): Partial<WorkbenchFacetCounts> => (scope.panes ? { tmux: paneCount } : (listed ?? {})),
+    [listed, paneCount, scope],
+  );
+  const facetOptions = useMemo(() => buildFacetOptions(facetCounts, kind), [facetCounts, kind]);
+  return { facetCounts, facetOptions };
+}
+
 export function useWorkersListData(params: WorkersListDataParams) {
   const {
     collapsedGroups,
@@ -287,14 +303,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     ],
     [chatsRead, list.observation, ownRows, panes, readsChats, readsPanes, runs, scope],
   );
-  const facetCounts = useMemo(
-    () => (scope.panes ? { tmux: tmux.counts.all } : (list.counts ?? {})),
-    [list.counts, scope, tmux.counts.all],
-  );
-  const facetOptions = useMemo(
-    () => buildFacetOptions(facetCounts, view.kind),
-    [facetCounts, view.kind],
-  );
+  const { facetCounts, facetOptions } = useFacets(scope, view, list.counts, tmux.counts.all);
 
   return {
     emptyText: panesEmptyText({
