@@ -224,7 +224,7 @@
   {
     "file": "packages/cli/src/session-farm-home.ts",
     "literal": ".farmslot",
-    "reason": "Name prefix that finds every farm home in the user's home directory, to search for the session's records; each home's paths come from currentFarmPaths.",
+    "reason": "Name prefix of the candidate farm homes (.farmslot*) in the user's home directory, searched for the session's records; savedHome adds a custom one, and each home's paths come from currentFarmPaths.",
     "count": 1
   },
   {
