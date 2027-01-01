@@ -448,12 +448,15 @@ export async function importBundle(
       retentionPolicy,
       openStore,
     };
-    const ordinaryLockDirs = manifest.runs
-      .map((entry) => plannedTaskRestoreRelativeDir(entry))
-      .filter((dir): dir is string => Boolean(dir));
+    const ordinaryEntries = manifest.runs
+      .map((entry) => {
+        const relativeDir = plannedTaskRestoreRelativeDir(entry);
+        return relativeDir ? { entry, relativeDir } : undefined;
+      })
+      .filter((item): item is { entry: RunBundleRunEntry; relativeDir: string } => Boolean(item));
     const runWithTaskLocks = async () =>
-      ordinaryLockDirs.length > 0
-        ? withTaskTreeLocks(await openStore(), ordinaryLockDirs, () => importRuns(context))
+      ordinaryEntries.length > 0
+        ? withTaskTreeLocks(await openStore(), manifest, ordinaryEntries, () => importRuns(context))
         : importRuns(context);
     if (!skillOnly) return await runWithTaskLocks();
     // Two imports of one pack take turns, so the second finds the run record of the first.

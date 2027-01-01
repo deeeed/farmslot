@@ -359,7 +359,12 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     }),
   ]);
   assert.equal(failingMixed.status, 'rejected');
+  assert.match(String(failingMixed.reason), /capacity exhausted/);
   assert.equal(succeedingOrdinary.status, 'fulfilled');
+  const importedRunId = succeedingOrdinary.value.importedRunIds[0]!;
+  const importedRun = JSON.parse(
+    readFileSync(path.join(targetFarm, '.runs', `${importedRunId}.json`), 'utf8'),
+  ) as { taskFile?: string };
   const restoredTaskFile = path.join(
     targetFarm,
     'projects',
@@ -369,11 +374,129 @@ test('concurrent ordinary imports targeting one task path serialize cleanly and 
     't1',
     'TASK.md',
   );
+  assert.equal(importedRun.taskFile, restoredTaskFile);
   assert.equal(readFileSync(restoredTaskFile, 'utf8'), '# Shared task\n');
   assert.equal(
     readFileSync(path.join(path.dirname(restoredTaskFile), 'artifacts', 'report.md'), 'utf8'),
     'report\n',
   );
+
+  // 1b. Same-bundle conflicting destinations (exact, case-only, and parent/child) are refused before copying, leaving pre-existing sentinel intact.
+  const buildConflictBundle = (name: string, pathA: string, pathB: string): string => {
+    const dir = path.join(root, `stage-${name}`);
+    const idA = '55555555-5555-4555-8555-555555555551';
+    const idB = '55555555-5555-4555-8555-555555555552';
+    mkdirSync(path.join(dir, 'runs'), { recursive: true });
+    mkdirSync(path.join(dir, 'tasks', idA), { recursive: true });
+    mkdirSync(path.join(dir, 'tasks', idB), { recursive: true });
+    const runA = JSON.stringify({
+      id: idA,
+      familyId: idA,
+      lane: 'production',
+      flowType: 'dev',
+      status: 'done',
+      project: 'demo',
+      slotId: null,
+      taskFile: null,
+      steps: [],
+      decisions: [],
+      metrics: { nudgeCount: 0 },
+      createdAt: '2026-12-01T11:00:00.000Z',
+      updatedAt: '2026-12-01T12:00:00.000Z',
+    });
+    const runB = JSON.stringify({
+      id: idB,
+      familyId: idB,
+      lane: 'production',
+      flowType: 'dev',
+      status: 'done',
+      project: 'demo',
+      slotId: null,
+      taskFile: null,
+      steps: [],
+      decisions: [],
+      metrics: { nudgeCount: 0 },
+      createdAt: '2026-12-01T11:00:00.000Z',
+      updatedAt: '2026-12-01T12:00:00.000Z',
+    });
+    const taskA = '# Version A\n';
+    const taskB = '# Version B\n';
+    const rA = `runs/${idA}.json`;
+    const rB = `runs/${idB}.json`;
+    const tA = `tasks/${idA}/TASK.md`;
+    const tB = `tasks/${idB}/TASK.md`;
+    writeFileSync(path.join(dir, rA), runA, 'utf8');
+    writeFileSync(path.join(dir, rB), runB, 'utf8');
+    writeFileSync(path.join(dir, tA), taskA, 'utf8');
+    writeFileSync(path.join(dir, tB), taskB, 'utf8');
+    writeBundleManifest(
+      dir,
+      JSON.stringify({
+        version: 1,
+        profile: 'full',
+        exportedAt: '2026-12-01T12:00:00.000Z',
+        bundleId: `66666666-6666-4666-8666-${name.slice(0, 12).padEnd(12, '0')}`,
+        source: { farmslotRoot: '/source-farm', runIds: [idA, idB] },
+        remapPolicy: 'remap-ids',
+        runs: [
+          { originalRunId: idA, runPath: rA, taskKey: idA, taskRelativePath: pathA },
+          { originalRunId: idB, runPath: rB, taskKey: idB, taskRelativePath: pathB },
+        ],
+        entries: {
+          [rA]: { path: rA, sha256: sha256Text(runA), bytes: Buffer.byteLength(runA) },
+          [rB]: { path: rB, sha256: sha256Text(runB), bytes: Buffer.byteLength(runB) },
+          [tA]: { path: tA, sha256: sha256Text(taskA), bytes: Buffer.byteLength(taskA) },
+          [tB]: { path: tB, sha256: sha256Text(taskB), bytes: Buffer.byteLength(taskB) },
+        },
+      }),
+    );
+    const out = path.join(root, `${name}.farmrun`);
+    packFarmrunDirectory(dir, out);
+    return out;
+  };
+  const conflictFarm = path.join(root, 'conflict-farm');
+  mkdirSync(path.join(conflictFarm, '.runs'), { recursive: true });
+  const sentinelDir = path.join(conflictFarm, 'projects', 'demo', 'tasks', 'dev', 'case');
+  mkdirSync(sentinelDir, { recursive: true });
+  const sentinelFile = path.join(sentinelDir, 'TASK.md');
+  writeFileSync(sentinelFile, '# Sentinel must survive\n', 'utf8');
+  const conflictStore = await openRunBundleStore({
+    runsDir: path.join(conflictFarm, '.runs'),
+    home: path.join(root, 'conflict-home'),
+    create: true,
+  });
+  for (const [name, pathA, pathB, pattern] of [
+    [
+      'exact',
+      'projects/demo/tasks/dev/case/TASK.md',
+      'projects/demo/tasks/dev/case/TASK.md',
+      /conflicting task restore destinations/,
+    ],
+    [
+      'caseonly',
+      'projects/demo/tasks/dev/Case/TASK.md',
+      'projects/demo/tasks/dev/case/TASK.md',
+      /conflicting task restore destinations/,
+    ],
+    [
+      'parentchild',
+      'projects/demo/tasks/dev/case/TASK.md',
+      'projects/demo/tasks/dev/case/sub/TASK.md',
+      /overlapping task restore directories/,
+    ],
+  ] as const) {
+    const conflictBundle = buildConflictBundle(name, pathA, pathB);
+    await assert.rejects(
+      importBundle({
+        farmslotRoot: conflictFarm,
+        bundlePath: conflictBundle,
+        mode: 'seed',
+        retentionStore: conflictStore,
+      }),
+      pattern,
+    );
+    assert.equal(readFileSync(sentinelFile, 'utf8'), '# Sentinel must survive\n');
+  }
 
   // 2. Symlinked ancestor above destDir is refused before writing outside the root.
   const symlinkFarm = path.join(root, 'symlink-farm');

@@ -555,4 +555,54 @@ test('packTask accepts native Grok CLI session JSONL (updates, chat_history, eve
       }),
     /not a Claude, Codex, Pi, Antigravity or Grok session/,
   );
+
+  // Version marker alone without method or response shape is refused.
+  const versionOnlyUpdate = path.join(root, 'version-only-updates.jsonl');
+  writeFileSync(
+    versionOnlyUpdate,
+    [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        method: '_x.ai/session/update',
+        params: { update: { sessionUpdate: 'turn_completed' } },
+      }),
+      JSON.stringify({ jsonrpc: '2.0', unrelated: true }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'version-only-updates.farmrun'),
+        transcriptPath: versionOnlyUpdate,
+        scrubber: SCRUBBER,
+      }),
+    /not a Claude, Codex, Pi, Antigravity or Grok session/,
+  );
+
+  // Malformed second _x.ai/session/update with no update payload is refused.
+  const malformedUpdate = path.join(root, 'malformed-updates.jsonl');
+  writeFileSync(
+    malformedUpdate,
+    [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        method: '_x.ai/session/update',
+        params: { update: { sessionUpdate: 'turn_completed' } },
+      }),
+      JSON.stringify({ jsonrpc: '2.0', method: '_x.ai/session/update', params: {} }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  assert.throws(
+    () =>
+      packTask({
+        taskDir,
+        outputPath: path.join(root, 'malformed-updates.farmrun'),
+        transcriptPath: malformedUpdate,
+        scrubber: SCRUBBER,
+      }),
+    /not a Claude, Codex, Pi, Antigravity or Grok session/,
+  );
 });

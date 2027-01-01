@@ -79,17 +79,50 @@ export function plannedTaskRestoreRelativeDir(entry: RunBundleRunEntry): string 
   return path.join('.sandbox', 'imported', 'tasks', entry.taskKey).replace(/\\/g, '/');
 }
 
-/** Rejects overlapping or case-aliased ordinary task destinations within a single bundle. */
-export function assertNoOverlappingTaskRestoreDirs(relativeDirs: readonly string[]): void {
-  const normalized = relativeDirs.map((dir) => dir.replace(/\\/g, '/').toLowerCase());
-  for (let i = 0; i < normalized.length; i++) {
-    for (let j = i + 1; j < normalized.length; j++) {
-      const a = normalized[i]!;
-      const b = normalized[j]!;
-      if (a === b) continue;
-      if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
+/**
+ * Rejects parent/child overlaps and conflicting exact/case-aliased ordinary task destinations
+ * within a single bundle before any files are copied (allowing shared dirs only when all
+ * overlapping files have identical content hashes, as in family exports).
+ */
+export function assertNoConflictingTaskRestoreDirs(
+  manifest: RunBundleManifest,
+  entries: readonly { entry: RunBundleRunEntry; relativeDir: string }[],
+): void {
+  const byDir = new Map<string, { rawDir: string; hashes: Map<string, string> }>();
+  const fileHashesFor = (taskKey: string): Map<string, string> => {
+    const prefix = `tasks/${taskKey}/`;
+    const hashes = new Map<string, string>();
+    for (const [key, meta] of Object.entries(manifest.entries)) {
+      if (key.startsWith(prefix)) hashes.set(key.slice(prefix.length).toLowerCase(), meta.sha256);
+    }
+    return hashes;
+  };
+  for (const { entry, relativeDir } of entries) {
+    const normalized = relativeDir.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase();
+    const hashes = entry.taskKey ? fileHashesFor(entry.taskKey) : new Map<string, string>();
+    const existing = byDir.get(normalized);
+    if (existing) {
+      for (const [file, sha] of hashes) {
+        const prev = existing.hashes.get(file);
+        if (prev !== undefined && prev !== sha) {
+          throw new Error(
+            `Bundle contains conflicting task restore destinations: ${existing.rawDir} and ${relativeDir}`,
+          );
+        }
+        existing.hashes.set(file, sha);
+      }
+      continue;
+    }
+    byDir.set(normalized, { rawDir: relativeDir, hashes });
+  }
+  for (const [normalized, info] of byDir) {
+    let cursor = normalized;
+    while (cursor.includes('/')) {
+      cursor = cursor.slice(0, cursor.lastIndexOf('/'));
+      const ancestor = byDir.get(cursor);
+      if (ancestor) {
         throw new Error(
-          `Bundle contains overlapping task restore directories: ${relativeDirs[i]} and ${relativeDirs[j]}`,
+          `Bundle contains overlapping task restore directories: ${ancestor.rawDir} and ${info.rawDir}`,
         );
       }
     }
@@ -237,11 +270,12 @@ export function rollbackCreatedTaskDirs(farmslotRoot: string, dirs: readonly str
  */
 export async function withTaskTreeLocks<T>(
   store: RunBundleStore,
-  relativeDirs: readonly string[],
+  manifest: RunBundleManifest,
+  entries: readonly { entry: RunBundleRunEntry; relativeDir: string }[],
   fn: () => Promise<T>,
 ): Promise<T> {
-  if (relativeDirs.length === 0) return fn();
-  assertNoOverlappingTaskRestoreDirs(relativeDirs);
+  if (entries.length === 0) return fn();
+  assertNoConflictingTaskRestoreDirs(manifest, entries);
   return withBundleLock(
     store,
     'import-task-tree-restore.lock',

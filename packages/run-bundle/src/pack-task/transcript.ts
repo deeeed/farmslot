@@ -88,17 +88,17 @@ function isGrokUpdates(records: readonly Record<string, unknown>[]): boolean {
   if (records.length === 0) return false;
   let hasSessionUpdate = false;
   for (const record of records) {
-    const isRpcFrame =
-      typeof record.method === 'string' ||
-      record.jsonrpc === '2.0' ||
-      (record.id !== undefined && (record.result !== undefined || record.error !== undefined));
-    if (!isRpcFrame) return false;
+    const isMethodFrame = typeof record.method === 'string' && record.method.length > 0;
+    const isResponseFrame =
+      record.id !== undefined && (record.result !== undefined || record.error !== undefined);
+    if (!isMethodFrame && !isResponseFrame) return false;
     if (record.method === '_x.ai/session/update') {
       const params = isRecord(record.params) ? record.params : undefined;
       const update = isRecord(params?.update) ? params.update : undefined;
-      if (typeof update?.sessionUpdate === 'string' && update.sessionUpdate.length > 0) {
-        hasSessionUpdate = true;
+      if (typeof update?.sessionUpdate !== 'string' || update.sessionUpdate.length === 0) {
+        return false;
       }
+      hasSessionUpdate = true;
     }
   }
   return hasSessionUpdate;
