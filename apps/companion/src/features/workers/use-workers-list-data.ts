@@ -291,7 +291,10 @@ export function useWorkersListData(params: WorkersListDataParams) {
     () => (scope.panes ? { tmux: tmux.counts.all } : (list.counts ?? {})),
     [list.counts, scope, tmux.counts.all],
   );
-  const facetOptions = useMemo(() => buildFacetOptions(facetCounts), [facetCounts]);
+  const facetOptions = useMemo(
+    () => buildFacetOptions(facetCounts, view.kind),
+    [facetCounts, view.kind],
+  );
 
   return {
     emptyText: panesEmptyText({

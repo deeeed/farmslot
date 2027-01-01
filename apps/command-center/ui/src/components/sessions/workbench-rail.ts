@@ -19,6 +19,7 @@ import {
   WORKBENCH_FACETS,
   WORKBENCH_KIND_FILTERS,
   type WorkbenchFacet,
+  workbenchFacetCountHolds,
   type WorkbenchFacetCounts,
   type WorkbenchKindFilter,
   type WorkbenchRecord,
@@ -210,7 +211,9 @@ function renderRailFilters(state: WorkbenchRailState, cb: WorkbenchRailCallbacks
             @click=${() => cb.onFacetChange(facet)}
           >
             ${WORKBENCH_FACET_LABELS[facet]}
-            <span>${state.counts[facet]}</span>
+            ${workbenchFacetCountHolds(facet, state.kind)
+              ? html`<span>${state.counts[facet]}</span>`
+              : nothing}
           </button>`,
       )}
     </div>

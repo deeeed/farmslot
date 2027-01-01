@@ -276,7 +276,7 @@ export class SessionsWorkbench extends LitElement implements WorkbenchKeyboardHo
   }
 
   private _syncDetailQuery(): void {
-    const key = this._selectedKey.trim();
+    const key = this._selectedKey;
     if (!key) {
       this.detailQuery.setQuery(undefined);
       this._detail = null;

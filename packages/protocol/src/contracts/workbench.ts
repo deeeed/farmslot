@@ -394,6 +394,8 @@ export const WORKBENCH_PANE_FIELD = viewChoiceField('pane', '', [
   ...WORKBENCH_INSPECTOR_PANES,
 ] as const);
 
+/** tmux bounds no session name; past this its row would break `WORKBENCH_ROW_MAX_BYTES` anyway. */
+const ROW_KEY_MAX = 1024;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 
 export function workbenchRowKey(ref: WorkbenchEntityRef): WorkbenchRowKey {
@@ -403,7 +405,11 @@ export function workbenchRowKey(ref: WorkbenchEntityRef): WorkbenchRowKey {
 }
 
 export function parseWorkbenchRowKey(value: unknown): WorkbenchEntityRef | null {
-  if (typeof value !== 'string' || value.length > 300 || /[\u0000-\u001f\u007f]/.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length > ROW_KEY_MAX ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
     return null;
   }
   if (value.startsWith('run:')) {

@@ -216,7 +216,10 @@ test('formatWorkerRowTitle, formatSiblingExpandLabel, and normalizeBadgeTone for
 
 test('filter option builders and list key/type helpers match Sessions contract', () => {
   assert.deepEqual(
-    buildFacetOptions({ tmux: 3, 'needs-you': 0 }).map(({ label, testID }) => [label, testID]),
+    buildFacetOptions({ tmux: 3, 'needs-you': 0 }, 'all').map(({ label, testID }) => [
+      label,
+      testID,
+    ]),
     [
       ['All', 'sessions-filter-all'],
       ['Needs you 0', 'sessions-filter-needs-you'],
@@ -500,4 +503,11 @@ test('sub-bar filter summary, collapsible helpers, and compact item type match m
   };
   assert.equal(sessionItemType(compactItem), 'session-compact');
   assert.equal(sessionItemType({ ...compactItem, compact: false }), 'session');
+});
+
+test('All shows no count beside the run kind, which choosing All drops', () => {
+  const counts = { all: 0, runs: 0 };
+  const labels = (kind: 'run' | 'native') =>
+    buildFacetOptions(counts, kind).map(({ label }) => label);
+  assert.deepEqual([labels('run')[0], labels('native')[0]], ['All', 'All 0']);
 });

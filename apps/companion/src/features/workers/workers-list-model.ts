@@ -11,6 +11,7 @@ import {
   WORKBENCH_FACETS,
   WORKBENCH_KIND_FILTERS,
   type WorkbenchFacet,
+  workbenchFacetCountHolds,
   type WorkbenchFacetCounts,
   type WorkbenchKindFilter,
   type WorkbenchSearchQuery,
@@ -278,10 +279,11 @@ export function formatSiblingExpandLabel(expanded: boolean, siblingCount: number
 /** A facet says how many rows it holds only when the read on screen counted them. */
 export function buildFacetOptions(
   counts: Readonly<Partial<WorkbenchFacetCounts>>,
+  kind: WorkbenchKindFilter,
 ): readonly SegmentedControlOption<WorkbenchFacet>[] {
   return WORKBENCH_FACETS.map((value) => {
     const label = WORKBENCH_FACET_LABELS[value];
-    const count = counts[value];
+    const count = workbenchFacetCountHolds(value, kind) ? counts[value] : undefined;
     return {
       value,
       label: count === undefined ? label : `${label} ${count}`,

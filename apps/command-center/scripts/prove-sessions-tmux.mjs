@@ -18,7 +18,7 @@ import {
 const STATE = `const count=f=>Number(text(id('workbench-facet-'+f)?.querySelector('span')));
   const rows=all.filter(e=>e.hasAttribute('data-workbench-row')&&shown(e));
   return {counts:{all:count('all'),tmux:count('tmux')},
-    rows:rows.map(e=>e.getAttribute('data-workbench-row').replace(/^terminal:[^/]+\\//,'tmux:')),
+    allLabel:text(id('workbench-facet-all')),rows:rows.map(e=>e.getAttribute('data-workbench-row').replace(/^terminal:[^/]+\\//,'tmux:')),
     agent:text(rows.find(e=>e.getAttribute('data-workbench-row').endsWith('/demo-agent'))),
     title:text(id('workbench-inspector-title')),pane:text(id('workbench-pane-execution')),
     classic:all.filter(e=>e.dataset?.session&&shown(e)).map(e=>e.dataset.session),
@@ -88,6 +88,12 @@ async function proveWorkbench({ page, drive }, name, target) {
   assert.equal(browsed.counts.all, browsed.rows.length, 'All counts what it lists');
   assert.match(browsed.agent, /active.*2 panes/);
   await shot(`${name}-1-browse-all`);
+
+  await click("id('workbench-facet-runs')");
+  await click("id('workbench-kind-run')");
+  await reach((s) => s.allLabel === 'All', `${name} All claims no count it would not keep`);
+  await click("id('workbench-facet-all')");
+  await reach((s) => s.counts.all === browsed.counts.all, `${name} back to All`);
 
   await type("id('workbench-search-input')", 'demo');
   const searched = await reach((s) => s.rows.includes('tmux:promo-demo-1'), `${name} search`);

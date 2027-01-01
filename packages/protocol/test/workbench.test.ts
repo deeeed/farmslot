@@ -49,7 +49,7 @@ test('workbenchRowKey and parseWorkbenchRowKey round-trip all three entity kinds
     tmuxSession: 'dev-shell',
   });
 
-  for (const tmuxSession of ['build log', 'team/build', '_x', '日本'])
+  for (const tmuxSession of ['build log', 'team/build', '_x', '日本', 'trailing ', 'x'.repeat(400)])
     assert.deepEqual(parseWorkbenchRowKey(`terminal:mini/${tmuxSession}`), {
       entity: 'terminal',
       executionNodeId: 'mini',
