@@ -102,7 +102,6 @@ export async function updateCheckout(root, recordPath, deploy = null) {
     await writeFile(`${recordPath}.tmp`, JSON.stringify(operation), { mode: 0o600 });
     await rename(`${recordPath}.tmp`, recordPath);
   };
-  let deployed = false;
   try {
     await save({
       phase: 'running',
@@ -219,24 +218,24 @@ export async function updateCheckout(root, recordPath, deploy = null) {
       targetSha: target,
       restore: undefined,
     });
-    deployed = Boolean(deploy);
+    // Still locked: the gateway opens its drain, which refuses other updates, before the release.
+    if (deploy) {
+      try {
+        if (!(await deploy.restart()))
+          await save({
+            message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
+          });
+      } catch (error) {
+        await save({
+          gatewayRestartRequired: true,
+          message: `${operation.message} Could not restart the gateway: ${error.message}`,
+        });
+      }
+    }
   } catch (error) {
     await save({ phase: 'error', message: error instanceof Error ? error.message : String(error) });
   } finally {
     await rm(`${recordPath}.lock`, { recursive: true, force: true });
-  }
-  if (!deployed) return;
-  // Last: a supervisor may end this worker together with the gateway.
-  try {
-    if (!(await deploy.restart()))
-      await save({
-        message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
-      });
-  } catch (error) {
-    await save({
-      gatewayRestartRequired: true,
-      message: `${operation.message} Could not restart the gateway: ${error.message}`,
-    });
   }
 }
 

@@ -179,7 +179,7 @@ test('a rollback that local edits block still ends the stopped update', async (t
   mkdirSync(path.join(c.root, '.git/farmslot-checkout-update.json.lock'));
   const operation = await readCheckoutUpdate(c.root);
   assert.equal(operation?.phase, 'error');
-  assert.match(operation?.message ?? '', /Could not restore/);
+  assert.match(operation?.message ?? '', /Could not restore[^]*git reset --keep/);
   assert.equal(
     (await readCheckoutUpdate(c.root))?.phase,
     'error',
@@ -215,6 +215,13 @@ test('an update restarts only after the steps in flight finish', async (t) => {
   await restarting;
   assert.equal(exited, true);
   assert.match((await readCheckoutUpdate(c.root))?.message ?? '', /updated to/);
+});
+
+test('an update that failed before the merge is reported', async (t) => {
+  const c = checkout(t);
+  const restore = { branch: 'main', previous: c.headSha, target: 'd'.repeat(40) };
+  c.write({ phase: 'error', localSha: c.headSha.slice(0, 8), restore });
+  assert.equal((await readCheckoutUpdate(c.root))?.phase, 'error');
 });
 
 test('owning atomic operation and Git ref writes notify without viewer polling', async (t) => {

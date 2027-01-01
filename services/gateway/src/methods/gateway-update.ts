@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,7 +178,10 @@ async function restoreUnbuilt(
   } catch (error) {
     // Local edits conflict. The stopped update must still be reported and release its lock.
     const reason = error instanceof Error ? error.message : String(error);
-    return { restore, message: `${stopped} Could not restore ${previous.slice(0, 8)}: ${reason}` };
+    return {
+      restore,
+      message: `${stopped} Could not restore the previous commit: ${reason}\nMove your local edits, then run in the checkout: git reset --keep ${previous.slice(0, 12)}`,
+    };
   }
   // Some packages may already be newer builds; updating again builds everything to one commit.
   return { message: `${stopped} Refresh the checkout status and update again to finish it.` };
@@ -231,16 +234,16 @@ export async function readCheckoutUpdate(
     // A finished record describes one commit: the target once complete, the
     // untouched local commit after an error. When HEAD moved on by any route
     // (a terminal pull, another update), it no longer describes this checkout.
-    // An update that could not be undone left HEAD on its unbuilt target, and says so until it moves.
     const describes =
       operation.phase === 'complete'
-        ? operation.targetSha
-        : (operation.restore?.target ?? operation.localSha);
+        ? [operation.targetSha]
+        : // An update that could not be undone left HEAD on its unbuilt target.
+          [operation.localSha, ...(operation.restore ? [operation.restore.target] : [])];
     const head = await exec('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 8000 }).then(
       ({ stdout }) => stdout.trim(),
       () => '',
     );
-    if (head && !head.startsWith(describes)) return undefined;
+    if (head && !describes.some((sha) => head.startsWith(sha))) return undefined;
   }
   return operation;
 }
@@ -330,7 +333,11 @@ export async function restartWhenDrained(
         message: `Gateway and Command Center updated to ${operation.targetSha.slice(0, 8)}.`,
       });
       // Checked again with nothing awaited before the exit, so no step can start in between.
-      if (held() && gatewayDrainStatus().drained) return exit();
+      if (held() && gatewayDrainStatus().drained) {
+        // The supervisor may end the update worker with this process before it lets go.
+        rmSync(`${path}.lock`, { recursive: true, force: true });
+        return exit();
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
