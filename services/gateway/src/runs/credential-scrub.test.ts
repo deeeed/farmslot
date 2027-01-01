@@ -16,12 +16,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import {
-  defaultScrubRoots,
-  scrubRecordText,
-  scrubRunCredentials,
-  unsafeScrubRoot,
-} from './credential-scrub.js';
+import { scrubRecordText } from '@farmslot/trace-scrubber';
+
+import { defaultScrubRoots, scrubRunCredentials, unsafeScrubRoot } from './credential-scrub.js';
 
 const FAKE_KEY = 'fixture-provider-value-0002';
 const SCRIPT = path.resolve(import.meta.dirname, '../../../../scripts/scrub-run-credentials.mts');

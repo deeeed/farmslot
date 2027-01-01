@@ -24,7 +24,9 @@ recorded for it, never copied.
   captures every ended run updated since its last pass
   whose episode is missing or has an older `runUpdatedAt`. A failure keeps the
   watermark (`episodes/watermark.json`) at the failed run, so the next pass
-  retries it. The first pass after an upgrade covers the preceding 24 hours.
+  retries it. The first pass after an upgrade covers the preceding 24 hours. It also
+  captures every loaded [skill-only run](skill-only-packs.md) without an episode file.
+- A gateway import captures the episode of a skill-only run at once.
 - `farmslot runs bundle retain <runId>` rewrites the run's episode after the
   capture. A failed rewrite is logged; the retain result stands.
 - Capture reads the run record, the manifests of the bundles, and the task's small binding and receipt files it references

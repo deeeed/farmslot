@@ -56,11 +56,12 @@ import { colors } from '../../styles/theme-tokens.js';
 import { SLOT_OPERATION_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
 import { shortId } from '../../utils/short-id.js';
 import { navigateHash, replaceHistoryEntryState } from '../../utils/url-state.js';
-import { evalRunBadgeStyles, renderEvalRunBadge } from '../shared/eval-run-badge.js';
+import { evalRunBadgeStyles } from '../shared/eval-run-badge.js';
 import { flowBadgeStyles, renderFlowBadge } from '../shared/flow-badge.js';
 import { readCurrent } from '../shared/read-current.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
+import { renderRunOriginBadge, skillOnlyBadgeStyles } from '../shared/skill-only-badge.js';
 import {
   focusWorkInventoryRow,
   inventoryShowsDetail,
@@ -211,6 +212,7 @@ export class RunList extends RunListState {
     runStatusBadgeStyles,
     flowBadgeStyles,
     evalRunBadgeStyles,
+    skillOnlyBadgeStyles,
     workInventoryTableStyles,
   ];
 
@@ -993,8 +995,8 @@ export class RunList extends RunListState {
         (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
     const progress = runProgressSummary(run);
     // Beside the title when the row has one, otherwise first in the footer: never an extra line.
-    const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
-    const summary = renderRunRowSummary(run, evalBadge, showSummary);
+    const originBadge = renderRunOriginBadge(run, isEvalCandidateRun(run));
+    const summary = renderRunRowSummary(run, originBadge, showSummary);
     const cells = this.renderCardCells(run, showCheckbox, isSelected);
     return renderWorkInventoryRow({
       row: {
@@ -1032,7 +1034,7 @@ export class RunList extends RunListState {
             >${timing.label}</span
           >
         </div>
-        ${summary ? nothing : evalBadge}
+        ${summary ? nothing : originBadge}
         <div class="run-row-affordances" @click=${(e: Event) => e.stopPropagation()}>
           ${this.renderRunTags(run)} ${this.renderEvidenceSignals(run, evidenceSummary)}
           <a class="ext-link" href=${familyRunHash(run.familyId, run.id)}>retrospective</a>

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -16,9 +16,12 @@ import {
   runOutputReviewEnabled,
   type RunStatus,
 } from '@farmslot/protocol';
-import { isRunBundleMedia, waitForRunBundleQueueTurn } from '@farmslot/run-bundle';
+import {
+  isRunBundleMedia,
+  outputManifestDigest,
+  waitForRunBundleQueueTurn,
+} from '@farmslot/run-bundle';
 
-import { GATEWAY_OWNED_DIFF_ARTIFACT_PATHS } from '../core/artifact-copy-policy.js';
 import { failedBeforeWorkerLaunch } from '../run-lifecycle/pre-worker-failure.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
@@ -41,21 +44,7 @@ import {
 } from './retained-artifacts.js';
 import { keepsOutputReview, unretainedArtifacts } from './unretained-artifacts.js';
 
-// Completion writes the gateway diff files after the worker output gate opens.
-// Keep them browsable without changing the report and evidence being reviewed. The retained
-// capture key still names their content, so a capture after they change keeps the new bytes.
-export function outputManifestDigest(artifacts: ArtifactRef[]): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify(
-        [...artifacts]
-          .filter((artifact) => !GATEWAY_OWNED_DIFF_ARTIFACT_PATHS.has(artifact.path))
-          .sort((a, b) => a.path.localeCompare(b.path))
-          .map(({ path: file, sha256, sizeBytes }) => ({ path: file, sha256, sizeBytes })),
-      ),
-    )
-    .digest('hex');
-}
+export { outputManifestDigest };
 
 /** Only report-producing artifact runs request acknowledgement. Eval packages
  * and publication reviews keep their own existing decisions. */

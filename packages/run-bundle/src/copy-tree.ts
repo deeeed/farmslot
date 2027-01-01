@@ -17,6 +17,12 @@ const SENSITIVE_FILE_NAMES = new Set([
 ]);
 const SENSITIVE_FILE_SUFFIXES = ['.pem', '.key', '.p12', '.pfx'];
 
+export const RESULT_PACKAGE_FILENAMES = [
+  'reference.result-package.json',
+  'candidate.result-package.json',
+  'experiment-manifest.json',
+];
+
 export function isRunBundleMedia(file: string): boolean {
   return /\.(?:png|jpe?g|gif|webp|mp4|mov|webm|m4v|mp3|m4a|wav)$/iu.test(file);
 }

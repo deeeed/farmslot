@@ -1,0 +1,1 @@
+- One-click update also restarts a gateway that launchd runs, and waits up to 5 minutes for running steps before the restart. If they do not finish, the gateway stays up and the banner asks for a restart.

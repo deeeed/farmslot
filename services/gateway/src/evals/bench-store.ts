@@ -13,10 +13,13 @@ import {
   isEvalReviewOutputSummary,
   isHarnessProfile,
   isRecord,
+  isSkillOnlyRun,
   parseEvalRerunDimensions,
+  type Run,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { getRunWithArchived } from '../runs/store.js';
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`Invalid benchmark ${label}`);
@@ -215,6 +218,7 @@ export function parseBenchTrial(
 
 export async function readEvalBench(
   rootPath = process.env.FARMSLOT_EVAL_DATASET_ROOT,
+  findRun: (runId: string) => Promise<Run | undefined> = getRunWithArchived,
 ): Promise<EvalBenchResult> {
   if (!rootPath)
     return { configured: false, dataset: null, trials: [], rollups: [], infraFailures: [] };
@@ -246,6 +250,13 @@ export async function readEvalBench(
     const trial = parseBenchTrial(data.value, data.sha256, originals);
     if (trial.runId !== row.runId) throw new Error('Benchmark index and record run IDs differ');
     if (trials.some((t) => t.runId === trial.runId)) throw new Error('Duplicate benchmark run');
+    // An id this gateway does not know can name a run of another gateway. The original's cost is
+    // what the trial's cost is compared with.
+    for (const runId of [trial.runId, trial.original?.runId]) {
+      const run = runId === undefined ? undefined : await findRun(runId);
+      if (run && isSkillOnlyRun(run))
+        throw new Error('Benchmark index names a skill-only run, produced outside a blind trial');
+    }
     trials.push(trial);
   }
   const datasets = new Set(trials.map((t) => t.dataset));

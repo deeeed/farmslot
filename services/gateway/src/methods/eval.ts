@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   buildEvalRunDisplay,
   type CandidateStrategy,
-  evalComparisonEligibility,
   type EvalExperimentCreateParams,
   type EvalExperimentCreateResult,
   type EvalExperimentManifest,
@@ -92,7 +91,10 @@ import {
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
-import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
+import {
+  FIRST_OUTPUT_PENDING,
+  packageComparisonEligibility,
+} from '../evals/trial-comparison-eligibility.js';
 import {
   assertProofKeepsRecipes,
   resolveTrialRecipeLibraries,
@@ -104,7 +106,7 @@ import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { getReviewConfig } from '../review/templates.js';
 import { isKnownRunner, resolveRequestedHarnessProfile } from '../runners/registry.js';
-import { getRun, updateRun } from '../runs/store.js';
+import { getRun, getRunWithArchived, updateRun } from '../runs/store.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
 
 import {
@@ -1142,7 +1144,11 @@ export async function evalTrialResultGet(
   return {
     run,
     candidatePackage,
-    comparisonEligibility: evalComparisonEligibility(candidatePackage),
+    comparisonEligibility: await packageComparisonEligibility(
+      candidatePackage,
+      getRunWithArchived,
+      run.id,
+    ),
     candidatePackagePath: link.packagePath,
     experimentManifest,
   };

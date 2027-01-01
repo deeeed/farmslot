@@ -31,6 +31,7 @@ import { getGatewayVoiceSttCapability } from '../voice/stt.js';
 import {
   type CheckoutObservationChange,
   readCheckoutUpdate,
+  restartWhenDrained,
   watchCheckoutUpdateChanges,
 } from './gateway-update.js';
 import { workerSessionHistoryEnabled } from './worker-session-history.js';
@@ -326,7 +327,11 @@ export async function startGatewayUpdateObservation(options: {
     void updateObservation.tick().catch(installedFailure);
   }, GATEWAY_UPDATE_ERROR_TTL_MS);
   timer.unref();
+  // The update worker sends this after a build; the supervisor then starts the new one.
+  const restart = () => void restartWhenDrained().catch(installedFailure);
+  process.on('SIGUSR2', restart);
   return async () => {
+    process.off('SIGUSR2', restart);
     clearInterval(timer);
     sourceStopping = true;
     sourceGeneration++;

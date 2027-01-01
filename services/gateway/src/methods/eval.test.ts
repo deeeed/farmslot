@@ -348,6 +348,25 @@ test('evalExperimentCreate hydrates prior-run references from the original PR fa
     ),
     true,
   );
+
+  // The same run, once it says no gateway dispatched it, is not a reference.
+  updateRun(original.id, {
+    importProvenance: {
+      importedFromRunId: original.id,
+      importedAt: '2026-05-02T00:00:00.000Z',
+      mode: 'seed',
+      origin: { kind: 'skill-only', attemptId: 'a', repo: null, baseSha: null, headSha: null },
+    },
+  });
+  await assert.rejects(
+    evalExperimentCreate({
+      project: 'farmslot-farm',
+      taskProfile: 'fix-bug',
+      source: { kind: 'prior-run', runId: original.id },
+      datasetItemId: 'bugfix-pr-42284-skill-only',
+    }),
+    /skill-only run cannot be an eval reference/,
+  );
 });
 
 test('evalExperimentCreate rejects stale manifests with mismatched experiment keys', async () => {

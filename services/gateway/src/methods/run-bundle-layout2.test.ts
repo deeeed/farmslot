@@ -25,7 +25,7 @@ mock.module('../core/heavy-write-room.js', {
 });
 const realBundles = await import('@farmslot/run-bundle');
 mock.module('@farmslot/run-bundle', {
-  namedExports: { ...realBundles, importBundle: async () => ({}) },
+  namedExports: { ...realBundles, importBundle: async () => ({ importedRunIds: [] }) },
 });
 const { runBundleImport } = await import('./run-bundle.js');
 

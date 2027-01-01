@@ -1,0 +1,1 @@
+- Add `taskScrubber`, the scrub a skill-only task passes before it is packed, and `scrubRecordText`, moved here from the gateway.

@@ -19,6 +19,7 @@ import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-pane
 import { evalRunBadgeStyles } from '../shared/eval-run-badge.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { refreshRunMirror } from '../shared/run-mirror-refresh.js';
+import { skillOnlyBadgeStyles } from '../shared/skill-only-badge.js';
 
 import { handleRunDetailHashChange } from './run-detail/artifact-browser-controller.js';
 import {
@@ -53,7 +54,7 @@ import { runVisualProofStyles } from './run-visual-proof-styles.js';
 
 @customElement('run-detail')
 export class RunDetail extends RunDetailState implements RunDetailHost {
-  static styles = [runDetailStyles, runVisualProofStyles, evalRunBadgeStyles];
+  static styles = [runDetailStyles, runVisualProofStyles, evalRunBadgeStyles, skillOnlyBadgeStyles];
 
   @state({ hasChanged: resourcePresentationChanged })
   _runObservation: ResourceQueryState<RunGetResult> = { status: 'loading' };

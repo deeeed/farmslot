@@ -115,16 +115,17 @@ test('a supervised gateway installs, builds and then restarts on the new commit'
       steps.push(['build', install, f.git(root, 'rev-parse', 'HEAD')]);
     },
     restart: () => {
-      // The supervisor may end the worker here, so the finished record has to be on disk.
+      // The record is finished, and no other update can start before the gateway drains.
       const { phase } = JSON.parse(readFileSync(record, 'utf8'));
       steps.push(['restart', phase, existsSync(`${record}.lock`)]);
+      return true;
     },
   });
   assert.equal(result.phase, 'complete');
   assert.equal(result.gatewayRestartRequired, false);
   assert.deepEqual(steps, [
     ['build', true, target],
-    ['restart', 'complete', false],
+    ['restart', 'complete', true],
   ]);
 });
 
