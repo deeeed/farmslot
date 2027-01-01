@@ -25,6 +25,7 @@ import { isCheckoutGatewayUrl } from './onboarding/env-file.js';
 import type { GatewayCredential } from './gateway-credential.js';
 import { DEFAULT_GATEWAY_PORT, DEFAULT_GATEWAY_URL } from './gateway-defaults.js';
 import { deviceKeysPath, storedDeviceSigner } from './gateway-device-key.js';
+import { assertSessionFarmHome } from './session-farm-home.js';
 
 export type { GatewayAuthMode, GatewayProfile, GatewayProfilesFile };
 
@@ -306,6 +307,18 @@ export function resolveEnvGatewayUrl(
 export function resolveGatewayTarget(
   opts: { url?: string; gateway?: string },
   env: NodeJS.ProcessEnv = process.env,
+  profilesOverride?: GatewayProfilesFile,
+): GatewayTarget {
+  const target = selectGatewayTarget(opts, env, profilesOverride);
+  // A profile the caller did not name must come from its own session's home.
+  if (target.credential && target.source !== 'gateway-flag' && !profilesOverride)
+    assertSessionFarmHome(env);
+  return target;
+}
+
+function selectGatewayTarget(
+  opts: { url?: string; gateway?: string },
+  env: NodeJS.ProcessEnv,
   profilesOverride?: GatewayProfilesFile,
 ): GatewayTarget {
   const path = profilesPath();

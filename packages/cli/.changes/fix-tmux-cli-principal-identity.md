@@ -1,0 +1,1 @@
+- `farmslot` started inside tmux by a chat session now signs in as that session's principal even when `FARMSLOT_HOME` was not passed on: it finds the farm home recorded for `FARMSLOT_NATIVE_SESSION_ID`. If there is no single answer, it refuses the active profile and says what to pass. Shells outside a session are unchanged, and `--gateway <profile>` still picks a sign-in by name.

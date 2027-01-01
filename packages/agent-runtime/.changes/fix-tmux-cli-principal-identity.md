@@ -1,0 +1,1 @@
+- The native host records the farm home each session runs with, so a CLI call that kept only its session id, as in a tmux pane, can use the session's own sign-in.

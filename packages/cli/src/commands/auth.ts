@@ -37,6 +37,7 @@ import { signInWithGitHub } from '../github-login.js';
 import { openUrl } from '../open-url.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
+import { assertSessionFarmHome } from '../session-farm-home.js';
 
 import { registerAuthPasswordCommand } from './auth-password.js';
 import { readExistingPassword, readTokenArgument } from './password-prompt.js';
@@ -46,6 +47,8 @@ function requireProfile(
   name: string | undefined,
   output: OutputContext,
 ): { name: string } {
+  // The active profile of a home that is not this session's can be somebody else's sign-in.
+  if (!name) assertSessionFarmHome();
   const resolved = name ?? profiles.active;
   if (!resolved) {
     output.error(
@@ -102,6 +105,7 @@ export function resolveLoginProfileName(
         `No stored gateway profile matches ${envUrl.name} (${envUrl.url}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.${otherHostProfilesNote(envUrl.url, profiles)}`,
       );
     }
+    assertSessionFarmHome(env);
     return matched.name;
   }
   return undefined;
