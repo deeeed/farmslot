@@ -38,6 +38,11 @@ test('F414 shell expansion and width survive route navigation without carrying r
     navigationHash('#runs?panels=!sidebar', '#fleet?panels=sidebar'),
     '#runs?panels=%21sidebar',
   );
+  assert.equal(
+    navigationHash('#prs', '#home?panels=farmNav,setup'),
+    '#prs?panels=farmNav',
+    'the farm tabs stay shown on the next page',
+  );
 });
 
 function state(

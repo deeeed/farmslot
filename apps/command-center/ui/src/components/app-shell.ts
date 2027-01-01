@@ -170,6 +170,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() featureFlags: FeatureFlagsMap = getFeatureFlags();
   @state() quickAskConfig?: QuickAskConfig;
   @state() needsYouCount = 0;
+  @state() projectCount: number | null = null;
   @state() private decisions: readonly PendingDecision[] = [];
   /** Badge counts exclude archived failures; attention keeps its combined feed. */
   private runCounts = { activeCount: 0, failedCount: 0 };

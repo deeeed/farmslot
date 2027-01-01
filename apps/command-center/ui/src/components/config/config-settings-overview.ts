@@ -2,6 +2,8 @@ import { html, nothing } from 'lit';
 
 import { type SettingsSectionId, settingsTargetHash, subscriptionsHash } from '@farmslot/protocol';
 
+import { requestCompanionPairing } from '../app-shell/companion-pairing-event.js';
+
 import { renderConfigTip } from './config-tooltip.js';
 
 interface SettingsJumpLink {
@@ -89,5 +91,27 @@ export function renderSettingsOverview(isAdmin: boolean) {
           )
         : nothing}
     </nav>
+    ${isAdmin
+      ? html`<div
+          class="cp-auto-card-head cp-feature-row"
+          style="margin-top:12px"
+          data-testid="cc-settings-companion"
+        >
+          <div>
+            <div class="cp-auto-title">Companion</div>
+            <div class="cp-auto-subtitle">
+              Use this gateway from your phone. Shows a QR code that Companion scans once.
+            </div>
+          </div>
+          <button
+            type="button"
+            class="cp-btn-sm"
+            data-testid="cc-settings-pair-companion"
+            @click=${requestCompanionPairing}
+          >
+            Pair Companion
+          </button>
+        </div>`
+      : nothing}
   </header>`;
 }

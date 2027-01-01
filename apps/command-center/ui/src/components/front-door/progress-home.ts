@@ -17,7 +17,7 @@ import { pendingDispatches } from '@farmslot/protocol/client-cache';
 import './command-bar.js';
 import './idea-board.js';
 import './needs-call-list.js';
-import '../project-packs/farm-entry.js';
+import '../setup/setup-checklist.js';
 
 import { decisionsQuery, type GlobalFilters, queueQuery } from '../../state.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
@@ -334,7 +334,7 @@ export class ProgressHome extends LitElement {
     const beside = Boolean(work && this.inspectorReady);
     return html`<div class="page ${beside ? 'beside' : ''}" data-testid="progress-home">
         <div class="inner">
-          <farm-import-card></farm-import-card>
+          <setup-checklist></setup-checklist>
           <command-bar .shell=${this.shell} .sessions=${this.sessions}></command-bar>
           ${this.renderNeedsCall()} ${this.renderPendingDispatches()} ${this.renderActiveWork()}
           ${this.inspectorError

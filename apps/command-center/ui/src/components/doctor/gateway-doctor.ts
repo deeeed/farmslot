@@ -2,6 +2,7 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import type {
+  GatewayDoctorCheck,
   GatewayDoctorResult,
   GatewayDoctorSectionId,
   GatewayDoctorSectionReport,
@@ -300,6 +301,16 @@ export class GatewayDoctor extends LitElement {
     </div>`;
   }
 
+  private async signIn({ signIn }: GatewayDoctorCheck): Promise<void> {
+    if (!signIn) return;
+    try {
+      const { openSignInTerminal } = await import('../setup/sign-in-terminal.js');
+      await openSignInTerminal(signIn);
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   private renderSection(sectionState: GatewayDoctorSectionReport) {
     const section = sectionState.section;
     const statusLabel = sectionStatusLabel(sectionState);
@@ -336,6 +347,11 @@ export class GatewayDoctor extends LitElement {
                   <div class="detail">
                     ${check.detail}
                     ${check.hint ? html`<div class="hint">${check.hint}</div>` : nothing}
+                    ${check.signIn?.machine
+                      ? html`<button class="secondary" @click=${() => void this.signIn(check)}>
+                          Sign in
+                        </button>`
+                      : nothing}
                   </div>
                 </div>
               `,

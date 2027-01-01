@@ -122,7 +122,7 @@ export function classifyRunnerAuthRequiredError(
   });
 }
 
-async function observeNativeRunnerAuth(
+export async function observeNativeRunnerAuth(
   input: NativeRunnerAuthPreflightInput,
 ): Promise<NativeAccountObservation | null> {
   const runner = normalizeRunner(input.runner);

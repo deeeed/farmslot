@@ -47,6 +47,7 @@ import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.j
 import { gatewayListenChecks } from './gateway-doctor-listen.js';
 import { nodeParitySection } from './gateway-doctor-parity.js';
 import { DOCTOR_SECTION_DEFINITIONS } from './gateway-doctor-sections.js';
+import { setupSection } from './gateway-doctor-setup.js';
 import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
@@ -64,6 +65,7 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   simulator: simulatorSection,
   android: () => androidSection({ runCommand: runDoctorCommand }),
   'node-parity': () => nodeParitySection(),
+  setup: () => setupSection(),
 };
 
 /**

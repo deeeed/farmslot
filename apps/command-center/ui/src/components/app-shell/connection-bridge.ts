@@ -31,6 +31,7 @@ import {
 import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from '../../utils/quick-asks-events.js';
 import { startQuotaStopNotifications } from '../../utils/quota-stop-notification.js';
 import { createUiUpdatePoller, getCurrentLoadedEntryAsset } from '../../utils/ui-update-check.js';
+import { knownProjectCount } from '../app-shell-nav-model.js';
 import { nextSignInSecret } from '../app-shell-sign-in.js';
 import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
 import {
@@ -38,6 +39,7 @@ import {
   subscribeFileTransferStore,
 } from '../shared/file-transfer-progress-store.js';
 
+import { PAIR_COMPANION_EVENT } from './companion-pairing-event.js';
 import {
   bindCopilotAlertStatus,
   handleCopilotPromptRequest,
@@ -53,6 +55,7 @@ import {
   handleWorkspaceAnchorNavigation,
   navigateShellRoute,
 } from './navigation-controller.js';
+import { openLazyPairingPanel } from './overlays-renderers.js';
 import type { AppShellHost } from './types.js';
 
 const EMPTY_SLOTS: SlotStatus[] = [];
@@ -145,6 +148,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   host.hydrated = isFullyHydrated(s.hydrated);
   host.githubQuota = s.githubQuota;
   host.violationCount = s.violations.length;
+  host.projectCount = knownProjectCount(s, host.projectCount);
   host.runs = s.runs;
   host.globalFilters = s.globalFilters;
   if (['native', 'member'].includes(host.shownWorkspaceAccess)) preloadShellRoutePanel(host);
@@ -182,6 +186,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   const onGlobalKeyDown = createShellKeyHandler(host);
   const onCopilotPrompt = (event: Event) =>
     handleCopilotPromptRequest(host, event as CustomEvent<CopilotPromptRequestDetail>);
+  const onPairCompanion = () => openLazyPairingPanel(host);
   const onOpenCopilotOverlay = () => handleOpenCopilotOverlayEvent(host);
   const onPinnedSlotsChanged = () => {
     syncPinnedPreferences(host);
@@ -212,6 +217,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   window.addEventListener('pointermove', host.onSidebarResizeMove);
   window.addEventListener('pointerup', host.onSidebarResizeEnd);
   window.addEventListener('copilot-prompt-request', onCopilotPrompt);
+  window.addEventListener(PAIR_COMPANION_EVENT, onPairCompanion);
   window.addEventListener(OPEN_COPILOT_OVERLAY_EVENT, onOpenCopilotOverlay);
   window.addEventListener(PINNED_SLOTS_CHANGED, onPinnedSlotsChanged);
   window.addEventListener(FEATURE_FLAGS_CHANGED, onFeatureFlagsChanged);
@@ -268,6 +274,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     window.removeEventListener('pointermove', host.onSidebarResizeMove);
     window.removeEventListener('pointerup', host.onSidebarResizeEnd);
     window.removeEventListener('copilot-prompt-request', onCopilotPrompt);
+    window.removeEventListener(PAIR_COMPANION_EVENT, onPairCompanion);
     window.removeEventListener(OPEN_COPILOT_OVERLAY_EVENT, onOpenCopilotOverlay);
     window.removeEventListener(PINNED_SLOTS_CHANGED, onPinnedSlotsChanged);
     window.removeEventListener(FEATURE_FLAGS_CHANGED, onFeatureFlagsChanged);

@@ -1,0 +1,1 @@
+- `gateway.doctor` reports first-run setup: agent sign-in for Claude, Codex and Pi, the GitHub CLI, and speech-to-text.

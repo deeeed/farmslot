@@ -42,4 +42,9 @@ export const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
     description:
       'Connected nodes share Node versions, credentials, Skills ref and helper versions.',
   },
+  {
+    id: 'setup',
+    label: 'First-run setup',
+    description: 'Agent and GitHub sign-ins and speech-to-text on the gateway machine.',
+  },
 ];

@@ -1,0 +1,1 @@
+- `gateway.doctor` has a `setup` section, and a check can carry the sign-in command that settles it.
