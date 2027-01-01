@@ -39,6 +39,7 @@ export type LivePlanSession = Pick<NativeSessionSummary, 'id' | 'executionNodeId
       | 'hierarchy'
       | 'workLinks'
       | 'pendingRequestSince'
+      | 'queuedCount'
       | 'project'
       | 'observableWork'
       | 'closedAt'

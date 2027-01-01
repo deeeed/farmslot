@@ -24,17 +24,46 @@ export interface NativeSessionWaiting {
   queuedCount?: number;
 }
 
-export interface WaitingNativeSessionCandidate {
+export interface NativeSessionPendingRequestSignal {
+  state: NativeSessionInfo['state'];
+  pendingRequestSince?: string;
+  pendingRequestId?: string;
+}
+
+export interface NativeSessionPendingRequestEvent {
+  request?: { id?: string };
+  responseState?: 'unknown';
+}
+
+export interface WaitingNativeSessionCandidate extends NativeSessionPendingRequestSignal {
   id: string;
   executionNodeId: string;
-  state: NativeSessionInfo['state'];
   workerManaged?: boolean;
-  pendingRequestSince?: string;
 }
 
 export interface NativeSessionTargetRef {
   sessionId: string;
   executionNodeId?: string;
+}
+
+/**
+ * True when a live native session is actively waiting on an unanswered operator approval or
+ * question. Requires an explicit pending-request signal (`pendingRequests` or
+ * `pendingRequestSince`) so transient `state === 'waiting'` during ordinary sends and
+ * queued-message handoffs never marks a session as needing the operator.
+ */
+export function nativeSessionHasPendingRequest(
+  session: NativeSessionPendingRequestSignal | null | undefined,
+  pendingRequests?: readonly NativeSessionPendingRequestEvent[],
+): boolean {
+  if (!session) return false;
+  if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
+    return false;
+  }
+  if (pendingRequests !== undefined) {
+    return pendingRequests.some((event) => Boolean(event.request) && !event.responseState);
+  }
+  return Boolean(session.pendingRequestSince);
 }
 
 /**
@@ -48,9 +77,6 @@ export function isStandaloneNativeSessionWaiting(
   copilotNativeSession?: NativeSessionTargetRef | null,
 ): boolean {
   if (session.workerManaged) return false;
-  if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
-    return false;
-  }
   if (
     copilotNativeSession &&
     session.id === copilotNativeSession.sessionId &&
@@ -58,7 +84,7 @@ export function isStandaloneNativeSessionWaiting(
   ) {
     return false;
   }
-  return Boolean(session.pendingRequestSince);
+  return nativeSessionHasPendingRequest(session);
 }
 
 /** Filters standalone native sessions that currently need operator input or approval. */

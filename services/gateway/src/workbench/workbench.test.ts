@@ -246,6 +246,8 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
     // Admin principal succeeds through the real routeMethod boundary (including unlinked & Needs-You live chats)
     const unlinkedId = '55555555-5555-4555-8555-555555555555';
     const waitingId = '66666666-6666-4666-8666-666666666666';
+    const submittingQueuedId = '77777777-7777-4777-8777-777777777777';
+    const idleQueuedId = '88888888-8888-4888-8888-888888888888';
     ensureSessionLinksRecord({
       id: waitingId,
       executionNodeId: 'local',
@@ -304,6 +306,48 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
         accountMode: 'native',
         capabilities: baseCapabilities,
       },
+      {
+        id: submittingQueuedId,
+        executionNodeId: 'local',
+        ownerPrincipalId: adminPrincipal.id,
+        runner: 'claude',
+        model: 'opus',
+        cwd: '/tmp/submitting',
+        name: 'Submitting Queued Chat',
+        state: 'waiting',
+        queuedCount: 1,
+        queuedInputSince: '2026-12-18T11:02:00.000Z',
+        generation: 'gen-sub-1',
+        hostPid: 1003,
+        nativeSessionId: `conv-${submittingQueuedId}`,
+        accountContextId: 'ambient',
+        executable: '/bin/claude',
+        version: '1.0.0',
+        mode: 'default',
+        accountMode: 'native',
+        capabilities: baseCapabilities,
+      },
+      {
+        id: idleQueuedId,
+        executionNodeId: 'local',
+        ownerPrincipalId: adminPrincipal.id,
+        runner: 'claude',
+        model: 'opus',
+        cwd: '/tmp/queued-idle',
+        name: 'Idle With Queued Chat',
+        state: 'idle',
+        queuedCount: 2,
+        queuedInputSince: '2026-12-18T11:03:00.000Z',
+        generation: 'gen-idle-q-1',
+        hostPid: 1004,
+        nativeSessionId: `conv-${idleQueuedId}`,
+        accountContextId: 'ambient',
+        executable: '/bin/claude',
+        version: '1.0.0',
+        mode: 'default',
+        accountMode: 'native',
+        capabilities: baseCapabilities,
+      },
     ];
     setWorkbenchLiveSourcesForTests({
       runs: () => [],
@@ -330,6 +374,24 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
         ),
         'unlinked live native chat must appear in workbench.list',
       );
+      const submittingRow = listed.rows.find(
+        (r) =>
+          r.key ===
+          workbenchRowKey({
+            entity: 'native',
+            executionNodeId: 'local',
+            sessionId: submittingQueuedId,
+          }),
+      );
+      assert.equal(submittingRow?.attention.direct, undefined);
+      assert.equal(submittingRow?.current?.state, 'active');
+      const idleQueuedRow = listed.rows.find(
+        (r) =>
+          r.key ===
+          workbenchRowKey({ entity: 'native', executionNodeId: 'local', sessionId: idleQueuedId }),
+      );
+      assert.equal(idleQueuedRow?.attention.direct, undefined);
+      assert.equal(idleQueuedRow?.current?.state, 'active');
     }
     const needsYou = (await routeMethod(
       Methods.WORKBENCH_LIST,
@@ -338,14 +400,12 @@ test('authenticated routeMethod canary enforces admin-only access on workbench.*
     )) as WorkbenchListResult;
     assert.equal(needsYou.stale, false);
     if (!needsYou.stale) {
-      assert.ok(
-        needsYou.rows.some(
-          (r) =>
-            r.key ===
-            workbenchRowKey({ entity: 'native', executionNodeId: 'local', sessionId: waitingId }),
-        ),
-        'linked chat waiting for input must appear in Needs You',
+      assert.deepEqual(
+        needsYou.rows.map((r) => r.key),
+        [workbenchRowKey({ entity: 'native', executionNodeId: 'local', sessionId: waitingId })],
+        'only chats with a genuine pendingRequestSince must appear in Needs You',
       );
+      assert.equal(needsYou.counts['needs-you'], 1);
     }
 
     // An answer meets the same native-run guard as the method it is forwarded to.

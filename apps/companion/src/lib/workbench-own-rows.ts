@@ -7,12 +7,12 @@ import {
   isStandaloneNativeSessionWaiting,
   matchesWorkbenchQuery,
   type NativeSessionInfo,
+  nativeSessionWorkbenchExecutionState,
   parseWorkbenchSearchQuery,
   resolveNativeSessionRepos,
   type RunListRow,
   runSearchMetadata,
   taskTitleText,
-  type WorkbenchExecutionState,
   type WorkbenchRecord,
   workbenchRowKey,
   type WorkbenchSearchMetadata,
@@ -44,7 +44,12 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
     archetype: 'native-chat',
     title: session.name?.trim() || nativeSessionTitle(session),
     roles: {},
-    current: { transport: 'native', executionNodeId, sessionId: id, state: chatState(session) },
+    current: {
+      transport: 'native',
+      executionNodeId,
+      sessionId: id,
+      state: nativeSessionWorkbenchExecutionState(session),
+    },
     executionCount: 1,
     ...(hierarchy
       ? {
@@ -227,10 +232,4 @@ export function searchListedRuns(
     const fields = runSearchMetadata(run, Boolean(record.foreignRedacted));
     return answersOwnSearch(search, record, fields) ? [record] : [];
   });
-}
-
-function chatState({ state }: NativeSessionInfo): WorkbenchExecutionState {
-  if (state === 'running') return 'active';
-  if (state === 'starting' || state === 'failed' || state === 'closed') return state;
-  return state === 'closing' ? 'closed' : 'idle';
 }

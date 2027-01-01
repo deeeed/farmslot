@@ -1,6 +1,7 @@
 // The Active work rows of Home. Pure.
 import {
   type CopilotRuntimeSession,
+  nativeSessionHasPendingRequest,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type RunListRow,
@@ -47,7 +48,13 @@ export function activeWorkRows(input: {
     return [{ kind: 'work' as const, key: sessionRowKey(session), session, work }];
   });
   const shown = new Set(units.map(({ session }) => session));
-  const turns = chats.filter((session) => session.state === 'running' && !shown.has(session));
+  const turns = chats.filter(
+    (session) =>
+      !shown.has(session) &&
+      (session.state === 'running' ||
+        (session.state === 'waiting' && !nativeSessionHasPendingRequest(session)) ||
+        (session.state === 'idle' && (session.queuedCount ?? 0) > 0)),
+  );
   return [
     ...units.sort((a, b) => b.work.updatedAt - a.work.updatedAt),
     ...turns.map((session) => ({

@@ -151,6 +151,24 @@ test('compact Flat row renders single-line scannable layout without multi-line c
     { compact: true },
   );
   assert.doesNotMatch(foreignDescendantHtml, /sessions-compact-attention-/);
+
+  // Active row without direct attention (e.g. queued/submitting message) never shows Needs you.
+  const activeQueued: WorkbenchRecord = {
+    ...chat,
+    current: {
+      transport: 'native',
+      executionNodeId: 'local',
+      sessionId,
+      state: 'active',
+    },
+    attention: { descendantCount: 0 },
+  };
+  const standardActive = await markup(activeQueued);
+  assert.match(standardActive, /active/);
+  assert.doesNotMatch(standardActive, /Needs you/i);
+  const compactActive = await markup(activeQueued, { compact: true });
+  assert.match(compactActive, /active/);
+  assert.doesNotMatch(compactActive, /needs you|sessions-compact-attention-/i);
 });
 
 test('Tree parent row with children renders collapsible header bar with chevron, active/total count, and attention badge', async () => {

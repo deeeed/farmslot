@@ -20,7 +20,7 @@ import type { AppShellHost } from './types.js';
 
 type ActivitySession = Pick<
   NativeSessionInfo,
-  'id' | 'executionNodeId' | 'state' | 'workerManaged' | 'pendingRequestSince'
+  'id' | 'executionNodeId' | 'state' | 'workerManaged' | 'pendingRequestSince' | 'queuedCount'
 >;
 
 interface ActivityHost {

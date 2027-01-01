@@ -1,0 +1,1 @@
+- Stop marking native sessions in transient `waiting` without an unanswered `pendingRequestSince` as `pending-request` Needs You attention in the workbench projection, and project queued or submitting turns as `active`.

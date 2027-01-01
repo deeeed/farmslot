@@ -326,6 +326,30 @@ test("a refused principal's own chats become rows with their parent, links and w
       .direct,
     undefined,
   );
+  // Transient `waiting` during queued-message handoff or `idle` with queuedCount > 0 never triggers Needs you.
+  const submitting = ownChatRecord({
+    ...session,
+    state: 'waiting',
+    pendingRequestSince: undefined,
+    queuedCount: 1,
+    queuedInputSince: '2026-12-18T10:01:00.000Z',
+  });
+  assert.equal(submitting.attention.direct, undefined);
+  assert.equal(submitting.current?.state, 'active');
+  assert.equal(sessionRowView(submitting).attention, '');
+  assert.equal(sessionRowView(submitting).tone, 'running');
+
+  const idleQueued = ownChatRecord({
+    ...session,
+    state: 'idle',
+    pendingRequestSince: undefined,
+    queuedCount: 2,
+    queuedInputSince: '2026-12-18T10:02:00.000Z',
+  });
+  assert.equal(idleQueued.attention.direct, undefined);
+  assert.equal(idleQueued.current?.state, 'active');
+  assert.equal(sessionRowView(idleQueued).attention, '');
+  assert.equal(sessionRowView(idleQueued).tone, 'running');
 });
 
 const listed: RunListRow = {

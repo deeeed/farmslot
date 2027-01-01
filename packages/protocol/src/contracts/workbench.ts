@@ -2,6 +2,10 @@
 import type { NativeSessionCapabilities, NativeSessionEvent } from '../rpc/native-session.js';
 import { isNativeSessionId, type NativeSessionWorkLinks } from '../rpc/native-session-links.js';
 import type { NativeSessionObservableWork } from '../rpc/native-session-observable-work.js';
+import {
+  nativeSessionHasPendingRequest,
+  type NativeSessionPendingRequestSignal,
+} from '../rpc/native-session-supervision.js';
 import type { SessionTmuxLinkView } from '../rpc/native-session-tmux-links.js';
 import { viewChoiceField, type ViewStateField, viewTextField } from '../surfaces/view-state.js';
 
@@ -38,6 +42,30 @@ export type WorkbenchExecutionState =
   | 'closed'
   | 'failed'
   | 'unknown';
+
+/**
+ * Projects a native session's lifecycle state onto a workbench row execution state.
+ * Transient `waiting` without an unanswered request (ordinary send or queued-message handoff)
+ * and `idle` with actively queued input both project as `active`, while genuine unanswered
+ * requests stay `idle` beside their `pending-request` attention badge.
+ */
+export function nativeSessionWorkbenchExecutionState(
+  session: (NativeSessionPendingRequestSignal & { queuedCount?: number }) | undefined,
+  fallbackState?: string,
+): WorkbenchExecutionState {
+  const state = session?.state ?? fallbackState;
+  if (state === 'running' || state === 'active') return 'active';
+  if (state === 'starting') return 'starting';
+  if (state === 'waiting') {
+    return session && nativeSessionHasPendingRequest(session) ? 'idle' : 'active';
+  }
+  if (state === 'idle') {
+    return (session?.queuedCount ?? 0) > 0 ? 'active' : 'idle';
+  }
+  if (state === 'failed') return 'failed';
+  if (state === 'closed' || state === 'closing') return 'closed';
+  return 'unknown';
+}
 
 export interface WorkbenchExecutionRef {
   transport: 'native' | 'tmux';

@@ -25,7 +25,9 @@ test('activity counts split running vs waiting sessions, active vs gated runs, a
       { state: 'running' },
       { state: 'running', workerManaged: true },
       { state: 'idle' },
-      { state: 'waiting' },
+      { state: 'waiting', pendingRequestSince: '2026-12-18T11:55:00Z' },
+      { state: 'waiting', queuedCount: 1 },
+      { state: 'idle', queuedCount: 2 },
     ],
     waitingSessions: 1,
     activeRuns: [
@@ -38,7 +40,7 @@ test('activity counts split running vs waiting sessions, active vs gated runs, a
     needsYou: 4,
   });
   assert.deepEqual(counts, {
-    sessionsRunning: 2,
+    sessionsRunning: 4,
     sessionsWaiting: 1,
     runsActive: 4,
     runsGated: 2,

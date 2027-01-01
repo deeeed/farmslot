@@ -1,0 +1,1 @@
+- Stop showing Needs You or attention states for chats with queued or submitting messages in the Command Center sidebar, activity bar, split-view attention classifier, and Co-Pilot alert tracker; reserve attention for unanswered requests and open interactive decision cards.

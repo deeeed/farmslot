@@ -8,6 +8,7 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { appendSessionEvent } from './manager/events.js';
 import { type ManagerState, NativeCommandReceipts, type SessionRecord } from './manager/types.js';
+import { waitingSince } from './manager/waiting-since.js';
 import { NativeAttachmentStore } from './attachments.js';
 import { setup, until } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
@@ -119,6 +120,48 @@ test('approval.requested and question.requested transition session state to wait
     status: 'completed',
   });
   assert.equal(record.info.state, 'idle');
+});
+
+test('waitingSince never reports pendingRequestSince for queued input or transient waiting without unanswered requests', () => {
+  const record = makeRecord('session-queued');
+  record.info.state = 'waiting';
+  record.commands.set('cmd-queued', {
+    commandId: 'cmd-queued',
+    generation: record.info.generation,
+    text: 'follow-up',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    queuedAt: '2026-12-18T10:00:00.000Z',
+  });
+  assert.deepEqual(waitingSince(record), {
+    queuedInputSince: '2026-12-18T10:00:00.000Z',
+  });
+
+  // An open unanswered request sets pendingRequestSince + pendingRequestId.
+  record.pendingRequests.set('gen-1:req-1', {
+    sessionId: record.info.id,
+    generation: record.info.generation,
+    sequence: 1,
+    at: '2026-12-18T10:01:00.000Z',
+    type: 'approval.requested',
+    request: { id: 'gen-1:req-1', title: 'Approve?' },
+  });
+  assert.deepEqual(waitingSince(record), {
+    pendingRequestSince: '2026-12-18T10:01:00.000Z',
+    pendingRequestId: 'gen-1:req-1',
+    queuedInputSince: '2026-12-18T10:00:00.000Z',
+  });
+
+  // Once answered (responseState: 'unknown'), pendingRequestSince clears while queuedInputSince remains.
+  record.pendingRequests.set('gen-1:req-1', {
+    ...record.pendingRequests.get('gen-1:req-1')!,
+    responseState: 'unknown',
+  });
+  assert.deepEqual(waitingSince(record), {
+    queuedInputSince: '2026-12-18T10:00:00.000Z',
+  });
 });
 
 test('the native host projects an open standalone approval and drops it after progress', async (t) => {

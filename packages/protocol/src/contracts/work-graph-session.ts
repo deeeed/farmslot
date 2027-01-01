@@ -68,10 +68,12 @@ export function projectSessionNodeStatus(observation: WorkSessionObservation): W
     if (runStatus === 'cancelled') return 'skipped';
     return runStatus === 'done' && observation.runSucceeded !== false ? 'succeeded' : 'failed';
   }
-  if (observation.pendingRequest || sessionState === 'waiting') return 'gated';
+  if (observation.pendingRequest) return 'gated';
   if (runStatus && RUN_GATED.has(runStatus)) return 'gated';
   if (sessionState === 'failed') return 'failed';
-  if (sessionState === 'starting' || sessionState === 'running') return 'running';
+  if (sessionState === 'starting' || sessionState === 'running' || sessionState === 'waiting') {
+    return 'running';
+  }
   if (runStatus) return runStatus === 'created' ? 'queued' : 'running';
   if (sessionState === 'idle') return 'ready';
   if (sessionState === 'closing' || sessionState === 'closed') return 'succeeded';

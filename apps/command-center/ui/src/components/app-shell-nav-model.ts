@@ -11,6 +11,7 @@ import type {
 import {
   copilotDisplayName,
   countRunTabs,
+  nativeSessionHasPendingRequest,
   slotMachineMap,
   taskTitleText,
 } from '@farmslot/protocol';
@@ -320,6 +321,35 @@ export function indexNativeSessions(
   return index;
 }
 
+function pinnedNativeSessionStatusDisplay(
+  session: NativeSessionInfo | undefined,
+  isCopilot: boolean,
+  copilotStatus: CopilotRuntimeSession['status'] | undefined,
+): { statusLabel: string; statusColor: string; needsAttention: boolean } {
+  const hasPendingRequest = nativeSessionHasPendingRequest(session);
+  const hasQueuedInput = session?.state === 'idle' && (session.queuedCount ?? 0) > 0;
+  const displayState = session
+    ? hasPendingRequest
+      ? 'waiting'
+      : session.state === 'waiting'
+        ? 'running'
+        : hasQueuedInput
+          ? 'queued'
+          : session.state
+    : undefined;
+  const statusLabel = isCopilot
+    ? (displayState ?? copilotStatus ?? 'offline')
+    : (displayState ?? 'offline');
+  const statusColor = pinnedNativeSessionStatusColor(
+    statusLabel === 'queued' ? 'running' : statusLabel,
+  );
+  return {
+    statusLabel,
+    statusColor,
+    needsAttention: hasPendingRequest || statusLabel === 'failed',
+  };
+}
+
 export function resolvePinnedNativeSessionDisplay(
   pin: PinnedNativeSessionPreference,
   context: {
@@ -354,11 +384,11 @@ export function resolvePinnedNativeSessionDisplay(
       : session
         ? defaultNativeSessionPinLabel(session, false)
         : `Chat ${pin.nativeSessionId.slice(0, 8)}`);
-  const statusLabel = isCopilot
-    ? (session?.state ?? copilot!.status)
-    : (session?.state ?? 'offline');
-  const statusColor = pinnedNativeSessionStatusColor(statusLabel);
-  const needsAttention = statusLabel === 'waiting' || statusLabel === 'failed';
+  const { statusLabel, statusColor, needsAttention } = pinnedNativeSessionStatusDisplay(
+    session,
+    isCopilot,
+    copilot?.status,
+  );
   const href = isCopilot
     ? '#copilot'
     : `#native?sessionId=${encodeURIComponent(pin.nativeSessionId)}&executionNodeId=${encodeURIComponent(pin.executionNodeId)}`;

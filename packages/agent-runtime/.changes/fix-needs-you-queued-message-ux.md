@@ -1,0 +1,1 @@
+- Exclude already-answered pending requests (`responseState: 'unknown'`) when projecting `pendingRequestSince` and `pendingRequestId` on session list rows.

@@ -236,7 +236,7 @@ export function nativeQueuedBlockingReason(
     return `Session ${state}; it will not run`;
   const request = requests[0];
   if (request) return `Blocked on ${request.kind}: ${request.title}`;
-  if (state === 'waiting') return 'Session is waiting for input';
+  if (state === 'waiting') return 'Waits for the submitted turn to start';
   if (state === 'starting') return 'Waits for the session to start';
   const tool = tools.at(-1);
   if (state === 'running' && tool)
