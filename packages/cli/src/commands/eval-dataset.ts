@@ -21,14 +21,20 @@ import {
   isEvalDatasetCaseFields,
   isRecord,
   Methods,
+  type Run,
+  type RunGetParams,
+  type RunGetResult,
 } from '@farmslot/protocol';
 
 import { type CommandContext, resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 
+import { caseFromRun } from './eval-dataset-run-case.js';
+
 export interface AddCaseOptions {
   dataset: string;
   file?: string;
+  run?: string;
   caseId?: string;
   pr?: string;
   repo?: string;
@@ -109,15 +115,33 @@ function caseFromFlags(options: AddCaseOptions): unknown {
   };
 }
 
-/** The upsert a case file or the flags describe; the gateway checks it again. */
-export function addCaseParams(options: AddCaseOptions): EvalDatasetCaseUpsertParams {
+function caseFromRunFlags(
+  run: Run,
+  { label, split, ...flags }: Omit<AddCaseOptions, 'dataset' | 'file' | 'caseId' | 'tag'>,
+) {
+  delete flags.run;
+  if (Object.values(flags).some((value) => value !== undefined))
+    throw usage('--run takes the source and problem text from the run; drop the other case flags');
+  return {
+    ...caseFromRun(run),
+    ...(label ? { label } : {}),
+    ...(split ? { metadata: { split } } : {}),
+  };
+}
+
+/** The upsert a case file, a run or the flags describe; the gateway checks it again. */
+export function addCaseParams(options: AddCaseOptions, run?: Run): EvalDatasetCaseUpsertParams {
   const { dataset, file, caseId, tag, ...flags } = options;
   const mixed = Object.keys(flags).filter((key) => flags[key as keyof typeof flags] !== undefined);
   if (file && mixed.length) throw usage('--file holds the whole case; drop the other case flags');
   // Tagging a stored case, or listing it here, needs none of its fields.
   if (caseId && !file && !mixed.length)
     return { datasetId: dataset, case: { caseId }, ...(tag ? { tags: tag } : {}) };
-  const fields = file ? caseFromFile(file) : caseFromFlags(options);
+  const fields = file
+    ? caseFromFile(file)
+    : run
+      ? caseFromRunFlags(run, flags)
+      : caseFromFlags(options);
   if (isRecord(fields) && fields.taskProfile === 'review') {
     const problem = evalReviewRangeProblem(fields);
     if (problem)
@@ -191,6 +215,7 @@ function registerAddCase(dataset: Command): void {
     .description('Store a case and add it to a dataset. The same work is stored once')
     .requiredOption('--dataset <id>', 'Dataset to add it to')
     .option('--file <json>', 'Whole case: { source, taskProfile, problemStatement, ... }')
+    .option('--run <runId>', 'Run whose ticket, repository and commits make the case')
     .option('--pr <owner/repo#N>', 'Merged PR the case replays, instead of --file')
     .option('--repo <owner/repo>', 'Repository of a review case that has no PR, instead of --pr')
     .option('--base-commit <sha>', 'Full commit a review case starts from; needs --profile review')
@@ -211,11 +236,18 @@ function registerAddCase(dataset: Command): void {
     .action((options: AddCaseOptions, cmd: Command) =>
       report(
         cmd,
-        async (client) =>
-          client.call<EvalDatasetCaseUpsertResult>(
+        async (client) => {
+          const run =
+            options.run && !options.file
+              ? await client.call<RunGetResult>(Methods.RUN_GET, {
+                  runId: options.run,
+                } satisfies RunGetParams)
+              : undefined;
+          return client.call<EvalDatasetCaseUpsertResult>(
             Methods.EVAL_DATASET_CASE_UPSERT,
-            addCaseParams(options),
-          ),
+            addCaseParams(options, run?.run),
+          );
+        },
         ({ outcome, case: entry, dataset: { datasetId, items } }) =>
           `${outcome} ${entry.caseId} in ${datasetId} (${items.length} case(s))\n`,
       ),

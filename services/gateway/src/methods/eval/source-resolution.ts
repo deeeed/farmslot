@@ -26,12 +26,14 @@ import {
 import { fetchCommitFirstParent, fetchGitHubPR, fetchPRDiffFiles } from '../../external/github.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { github } from '../../integrations/github-client.js';
-import { getAllRuns, getRun } from '../../runs/store.js';
+import { getAllRuns, getRun, getRunWithArchived } from '../../runs/store.js';
 import {
   assertTicketRefMatchesProjectRepo,
   normalizeTicketRef,
   resolvePrRef,
 } from '../dispatch/ticket-ref.js';
+
+import { referenceFamily, refuseSkillOnlyPackage } from './reference-family.js';
 
 export interface ResolvedEvalSource {
   source: EvalPackageSource;
@@ -324,15 +326,9 @@ async function resolvePriorRunSource(
 ): Promise<ResolvedEvalSource> {
   const run = getRun(source.runId);
   if (!run) throw new Error(`Prior run not found: ${source.runId}`);
-  const familyRuns = getAllRuns().filter((candidate) => candidate.familyId === run.familyId);
-  const diff = await bestReferenceDiffForPriorRun(
-    project,
-    run,
-    familyRuns.length ? familyRuns : [run],
-  );
-  const packageArtifacts = await scanPriorRunFamilyArtifacts(
-    familyRuns.length ? familyRuns : [run],
-  );
+  const familyRuns = referenceFamily(run, getAllRuns());
+  const diff = await bestReferenceDiffForPriorRun(project, run, familyRuns);
+  const packageArtifacts = await scanPriorRunFamilyArtifacts(familyRuns);
   return {
     source: { kind: 'prior-run', runId: run.id, familyId: run.familyId, taskFile: run.taskFile },
     referenceLabel: `run ${run.id.slice(0, 8)}`,
@@ -357,6 +353,7 @@ async function resolvePackageSource(
   parsed = normalizeStoredResultPackageManifest(parsed);
   if (!isResultPackageManifest(parsed))
     throw new Error(`Invalid result package source: ${source.packagePath}`);
+  await refuseSkillOnlyPackage(parsed, getRunWithArchived);
   return {
     resolved: {
       source: {

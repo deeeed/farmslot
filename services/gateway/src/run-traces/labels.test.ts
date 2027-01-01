@@ -144,6 +144,7 @@ test('labels carry the task identity from existing run fields', () => {
     familyId: 'family-1',
     mode: 'autonomous',
     completionPolicy: 'default',
+    origin: null,
     templateId: 'dev/default',
     templateSha256: 'a'.repeat(64),
     note: 'Open the order book first.',

@@ -28,7 +28,11 @@ import {
 
 import { packFarmrunDirectory, writeBundleManifest } from './archive.js';
 import { selectRunsForExport } from './collect.js';
-import { copyDirectoryRecursive, registerDirectoryEntries } from './copy-tree.js';
+import {
+  copyDirectoryRecursive,
+  registerDirectoryEntries,
+  RESULT_PACKAGE_FILENAMES,
+} from './copy-tree.js';
 import { captureDecisionHistoryPrefix, decisionHistoryFile } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
 import { resolveRunsDir, sanitizeBundleRunId } from './paths.js';
@@ -40,12 +44,6 @@ import {
   resolveRunBundleEntry,
   type RunBundleStore,
 } from './retained.js';
-
-const PACKAGE_FILENAMES = [
-  'reference.result-package.json',
-  'candidate.result-package.json',
-  'experiment-manifest.json',
-];
 
 function inferProfile(
   runCount: number,
@@ -59,7 +57,7 @@ function inferProfile(
 
 function collectPackagePaths(taskDir: string): string[] {
   const found: string[] = [];
-  for (const name of PACKAGE_FILENAMES) {
+  for (const name of RESULT_PACKAGE_FILENAMES) {
     const direct = path.join(taskDir, 'artifacts', 'packages', name);
     if (existsSync(direct)) found.push(direct);
     const flat = path.join(taskDir, 'artifacts', name);
@@ -173,6 +171,40 @@ async function addAcceptedDebriefEvidence(
   };
 }
 
+/** Writes one run record with its decision history and returns the run's manifest entry. */
+function addRunRecord(
+  bundleDir: string,
+  runsDir: string,
+  run: Run,
+  profile: RunBundleProfile,
+  entries: Record<string, RunBundleEntryMeta>,
+): RunBundleRunEntry {
+  const sanitized = sanitizeRunForBundleExport(run, profile);
+  const runFile = `runs/${sanitizeBundleRunId(run.id)}.json`;
+  const record = path.join(runsDir, `${run.id}.json`);
+  const history = decisionHistoryFile(
+    existsSync(record) ? record : path.join(runsDir, 'archive', `${run.id}.json`),
+  );
+  if (run.decisionHistoryCount && !existsSync(history))
+    throw new Error(`Decision history missing for run ${run.id}`);
+  if (existsSync(history)) {
+    const prefix = captureDecisionHistoryPrefix(history);
+    addFileEntry(bundleDir, decisionHistoryFile(runFile), history, entries, prefix);
+    sanitized.decisionHistoryCount = prefix.toString('utf8').split('\n').length - 1;
+  }
+  const runJson = JSON.stringify(sanitized, null, 2);
+  writeFileSync(path.join(bundleDir, runFile), runJson, 'utf-8');
+  entries[runFile] = {
+    sha256: sha256Text(runJson),
+    bytes: Buffer.byteLength(runJson, 'utf-8'),
+    path: runFile,
+  };
+
+  const origin = run.importProvenance?.origin;
+  // `importProvenance` stays behind, so the origin travels on the entry.
+  return { originalRunId: run.id, runPath: runFile, ...(origin ? { origin } : {}) };
+}
+
 export async function exportRunsToBundle(
   request: RunBundleExportRequest & {
     outputPath: string;
@@ -198,34 +230,9 @@ export async function exportRunsToBundle(
     mkdirSync(path.join(bundleDir, 'tasks'), { recursive: true });
     mkdirSync(path.join(bundleDir, 'packages'), { recursive: true });
 
+    const runsDir = resolveRunsDir(request.farmslotRoot);
     for (const run of runs) {
-      const sanitized = sanitizeRunForBundleExport(run, profile);
-      const runFile = `runs/${sanitizeBundleRunId(run.id)}.json`;
-      const runsDir = resolveRunsDir(request.farmslotRoot);
-      const record = path.join(runsDir, `${run.id}.json`);
-      const history = decisionHistoryFile(
-        existsSync(record) ? record : path.join(runsDir, 'archive', `${run.id}.json`),
-      );
-      if (run.decisionHistoryCount && !existsSync(history))
-        throw new Error(`Decision history missing for run ${run.id}`);
-      if (existsSync(history)) {
-        const prefix = captureDecisionHistoryPrefix(history);
-        addFileEntry(bundleDir, decisionHistoryFile(runFile), history, entries, prefix);
-        sanitized.decisionHistoryCount = prefix.toString('utf8').split('\n').length - 1;
-      }
-      const runJson = JSON.stringify(sanitized, null, 2);
-      writeFileSync(path.join(bundleDir, runFile), runJson, 'utf-8');
-      entries[runFile] = {
-        sha256: sha256Text(runJson),
-        bytes: Buffer.byteLength(runJson, 'utf-8'),
-        path: runFile,
-      };
-
-      const entry: RunBundleRunEntry = {
-        originalRunId: run.id,
-        runPath: runFile,
-      };
-
+      const entry = addRunRecord(bundleDir, runsDir, run, profile, entries);
       const taskRelative = strictTaskRelativePathFromFarmslotRoot(
         request.farmslotRoot,
         run.taskFile,
@@ -233,7 +240,7 @@ export async function exportRunsToBundle(
       const ref = run.artifactBundle ?? run.output?.artifactBundle;
       if (ref) {
         const store = await openRunBundleStore({
-          runsDir: resolveRunsDir(request.farmslotRoot),
+          runsDir,
           home: farmslotHome(),
         });
         const retained = await readRetainedRunBundle(store, ref, run.id);
@@ -301,7 +308,7 @@ export async function exportRunsToBundle(
       }
 
       if (profile === 'full') {
-        const analyticsDir = path.join(resolveRunsDir(request.farmslotRoot), 'analytics');
+        const analyticsDir = path.join(runsDir, 'analytics');
         const analyticsFile = path.join(analyticsDir, `${run.id}.json`);
         if (existsSync(analyticsFile)) {
           const rel = `analytics/${sanitizeBundleRunId(run.id)}.json`;

@@ -1,0 +1,2 @@
+- Add `farmslot runs pack-task <task-dir>`, which packs a finished skill task that has no gateway run as a `.farmrun`.
+- Add `farmslot eval dataset add-case --run <runId>`, which makes a case from a run's ticket and commits.

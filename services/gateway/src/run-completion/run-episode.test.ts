@@ -309,6 +309,27 @@ test('the retry pass visits runs updated since its watermark and keeps it at a f
   assert.equal(advanced.since, now + 1);
 });
 
+test('the retry pass captures an old skill-only run that has no episode, once', async () => {
+  await rm(runEpisodeDir(), { recursive: true, force: true });
+  const origin = {
+    kind: 'skill-only' as const,
+    attemptId: 'a',
+    repo: 'owner/repo',
+    baseSha: null,
+    headSha: null,
+  };
+  const old = { updatedAt: '2026-10-01T00:00:00.000Z' };
+  const importProvenance = { importedFromRunId: 'x', importedAt: NOW, mode: 'seed' as const };
+  const runs = [
+    run({ ...old, id: 'run-skill-only', importProvenance: { ...importProvenance, origin } }),
+    run({ ...old, id: 'run-imported', importProvenance }),
+  ];
+  const now = Date.parse('2026-11-01T12:00:00.000Z');
+  assert.deepEqual(await captureMissingRunEpisodes(runs, now), { captured: 1, failed: 0 });
+  assert.deepEqual((await readRunEpisode('run-skill-only'))?.labels.task?.origin, origin);
+  assert.deepEqual(await captureMissingRunEpisodes(runs, now + 1), { captured: 0, failed: 0 });
+});
+
 test('an episode carries the installed build beside its start', () => {
   const prepareArtifact = {
     kind: 'runway' as const,

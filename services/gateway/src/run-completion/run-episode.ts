@@ -5,11 +5,12 @@
 // from side stores. It holds references, never copies: each file is its
 // task-relative path plus the sha256 that the output inventory or a retained
 // bundle manifest already recorded. Nothing here reads or hashes an artifact.
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
   type AgentContext,
+  isSkillOnlyRun,
   isTerminalRunStatus,
   PipelineSteps,
   type Run,
@@ -396,10 +397,22 @@ export async function captureRunEpisode(run: Run, now = new Date()): Promise<Run
   return episode;
 }
 
+/** Ids with an episode file; empty before the first capture creates the directory. */
+async function capturedEpisodeIds(): Promise<Set<string>> {
+  try {
+    const files = await readdir(runEpisodeDir());
+    return new Set(files.map((file) => path.basename(file, '.json')));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return new Set();
+    throw error;
+  }
+}
+
 /**
  * The hourly retry: capture every ended run updated since the last pass whose
  * episode is missing or describes an older revision. Only recently updated runs
- * are visited. A failure keeps the watermark at that run, so the next pass
+ * are visited, plus skill-only runs with no episode: an import without a gateway
+ * leaves one that ended before the watermark. A failure keeps the watermark at that run, so the next pass
  * retries it. `now` must be taken before `runs` was loaded, so an update in
  * between is seen by the next pass.
  */
@@ -413,17 +426,20 @@ export async function captureMissingRunEpisodes(
   let captured = 0;
   let failed = 0;
   let oldestFailure: number | undefined;
+  const withEpisode = runs.some(isSkillOnlyRun) ? await capturedEpisodeIds() : undefined;
   for (const run of runs) {
     if (!isTerminalRunStatus(run.status)) continue;
     const updated = Date.parse(run.updatedAt);
-    if (!(updated >= since)) continue;
+    const recent = updated >= since;
+    if (!recent && !(isSkillOnlyRun(run) && !withEpisode?.has(run.id))) continue;
     try {
       if ((await readRunEpisode(run.id))?.runUpdatedAt === run.updatedAt) continue;
       await captureRunEpisode(run);
       captured++;
     } catch (error) {
       failed++;
-      oldestFailure = Math.min(oldestFailure ?? updated, updated);
+      // The directory listing finds an old skill-only run again without moving the watermark back.
+      if (recent) oldestFailure = Math.min(oldestFailure ?? updated, updated);
       console.error(`[run-episode] capture failed for ${run.id}: ${(error as Error).message}`);
     }
   }
