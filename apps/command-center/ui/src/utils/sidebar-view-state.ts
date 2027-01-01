@@ -47,7 +47,7 @@ export function inheritSidebarViewState(
   return viewStateParams(params, (values) => {
     const chosen = viewToggleMapField('panels').read(params);
     if (!('sidebar' in chosen)) values.set(SIDEBAR_PANEL_FIELD, SIDEBAR_PANEL_FIELD.read(source));
-    if (!('farmNav' in chosen)) values.set(FARM_NAV_FIELD, FARM_NAV_FIELD.read(source));
+    if (!('farmNav' in chosen) && FARM_NAV_FIELD.read(source)) values.set(FARM_NAV_FIELD, true);
     const width = SIDEBAR_WIDTH_FIELD;
     if (!params.has(width.key)) values.set(width, clampSidebarWidth(width.read(source)));
     if (inheritGlobalFilters) {
