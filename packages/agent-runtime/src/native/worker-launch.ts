@@ -323,7 +323,25 @@ export function nativeWorkerLaunchDigest(launch: NativeWorkerLaunch): string {
   return keys ? `reviewer-v1:${digest}` : digest;
 }
 
-/** A legacy journal upgrades only after its original, complete launch still verifies. */
+/**
+ * The launch without one recipe provider, `<X>_PACKAGE_ROOT` and the `<X>_BIN` beside it, for each
+ * it sets. A project declares a single provider, so any other package root was already there.
+ */
+function launchesWithoutOneProvider(launch: NativeWorkerLaunch): NativeWorkerLaunch[] {
+  const { set, unset } = launch.environment;
+  return Object.keys(set)
+    .filter((name) => name.endsWith('_PACKAGE_ROOT'))
+    .map((root) => {
+      const provider = [root, root.replace(/_PACKAGE_ROOT$/, '_BIN')];
+      const kept = Object.entries(set).filter(([name]) => !provider.includes(name));
+      return { ...launch, environment: { set: Object.fromEntries(kept), unset } };
+    });
+}
+
+/**
+ * A legacy journal upgrades only after its original, complete launch still verifies. Static
+ * reviewers from that time got no recipe provider, so theirs may also verify without one.
+ */
 export function nativeWorkerLaunchMatchesDigest(
   expected: string,
   launch: NativeWorkerLaunch,
@@ -332,7 +350,11 @@ export function nativeWorkerLaunchMatchesDigest(
     expected === nativeWorkerLaunchDigest(launch) ||
     (launch.reviewerEnvironmentKeys !== undefined &&
       !expected.startsWith('reviewer-v1:') &&
-      expected === nativeWorkerLaunchDigest({ ...launch, reviewerEnvironmentKeys: undefined }))
+      [launch, ...launchesWithoutOneProvider(launch)].some(
+        (original) =>
+          expected ===
+          nativeWorkerLaunchDigest({ ...original, reviewerEnvironmentKeys: undefined }),
+      ))
   );
 }
 

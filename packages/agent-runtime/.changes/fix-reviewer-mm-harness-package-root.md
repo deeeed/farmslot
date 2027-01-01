@@ -1,0 +1,1 @@
+- Reviewer sessions saved before reviewer launch digests still resume now that static reviewers receive their recipe provider's root and binary.

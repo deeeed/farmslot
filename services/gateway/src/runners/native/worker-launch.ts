@@ -29,6 +29,7 @@ import {
 import { shellQuote } from '../../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { blindNativeLaunch, nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
+import { providerMachineEnvironment } from '../../host-services/provider-roots.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { retryPendingNodeSupport } from '../../run-engine/transient-step-retry.js';
 import { resolveRunnerEffort, taskRecipeTrustEnvironment } from '../launch-command.js';
@@ -140,6 +141,24 @@ function codexInstallLocation(input: NativeWorkerLaunchInput) {
   return { installRepo, runtimeDir };
 }
 
+/**
+ * Static reviewers need the selected home and pool for retained marker commands, and the recipe
+ * provider the project declares: a task's retained harness verifies itself against that root.
+ * Unrelated pool tool selections stay out.
+ */
+function staticReviewerMachineEnv(
+  machineEnv: Record<string, string> | undefined,
+  project: RawProjectJson,
+): Record<string, string> {
+  const selected = Object.entries(machineEnv ?? {}).filter(([name]) =>
+    ['FARMSLOT_HOME', 'FARMSLOT_POOL_DIR'].includes(name),
+  );
+  return {
+    ...Object.fromEntries(selected),
+    ...providerMachineEnvironment(project.recipe?.provider, machineEnv),
+  };
+}
+
 export async function prepareNativeWorkerLaunch(
   input: NativeWorkerLaunchInput,
 ): Promise<{ launch: NativeWorkerLaunch; accountLabel?: string }> {
@@ -161,19 +180,12 @@ export async function prepareNativeWorkerLaunch(
     taskLibraries: input.taskLibraries,
     selectedLibraries: input.selectedLibraries,
   });
-  // Static reviewers need the selected home and pool for retained marker commands.
-  // Unrelated pool tool selections must not change their launch identity.
-  const machineHome = vars.machineEnv?.FARMSLOT_HOME;
-  const machinePool = vars.machineEnv?.FARMSLOT_POOL_DIR;
   const machineEnv = machineShellEnv(
     input.role === 'review' && input.reviewValidationDepth === 'static-code'
       ? {
           machine: vars.machine,
           host: vars.host,
-          machineEnv: {
-            ...(machineHome === undefined ? {} : { FARMSLOT_HOME: machineHome }),
-            ...(machinePool === undefined ? {} : { FARMSLOT_POOL_DIR: machinePool }),
-          },
+          machineEnv: staticReviewerMachineEnv(vars.machineEnv, input.project),
         }
       : vars,
   );
