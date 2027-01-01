@@ -120,7 +120,9 @@ The checkout must be on the default branch, not a detached commit. The service n
 systemd unit also needs:
 
 - `Restart=always` or `Restart=on-failure`.
-- A `MemoryMax` that fits the build, which runs in the gateway's own cgroup.
+- A `MemoryMax` (and `MemorySwapMax` backed by swap on small hosts) that fits the build, which runs
+  in the gateway's own cgroup. Build steps default to a `3072` MB V8 old-space floor; set
+  `FARMSLOT_BUILD_MAX_OLD_SPACE_MB` on the service to override it.
 
 ## Bind address
 

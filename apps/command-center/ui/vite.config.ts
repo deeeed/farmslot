@@ -223,7 +223,11 @@ export default defineConfig({
     outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,
     manifest: true,
+    // Skip per-chunk gzip reporting and serialize Rollup file ops to reduce peak build memory
+    // so memory-constrained gateway hosts with swap and cgroup headroom can build in-place.
+    reportCompressedSize: false,
     rollupOptions: {
+      maxParallelFileOps: 1,
       treeshake: {
         // Internal pure-ESM workspace packages have no module-evaluation side effects;
         // marking them pure prevents Rollup from hoisting unused barrel re-exports

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { buildNodeOptions } from './lib/node-heap-options.mjs';
 import { shSingleQuote } from './lib/shell-quote.mjs';
 
 const exec = promisify(execFile);
@@ -34,8 +35,8 @@ async function step(root, command, args) {
       cwd: root,
       timeout: STEP_TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,
-      // Node sizes its heap to the host; on a small one that is too little for the gateway's tsc.
-      env: { ...process.env, CI: '1', NODE_OPTIONS: '--max-old-space-size=2048' },
+      // Node sizes its heap to the host; on a small one that is too little for tsc and Vite.
+      env: { ...process.env, CI: '1', NODE_OPTIONS: buildNodeOptions(process.env) },
     });
   } catch (error) {
     const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim();

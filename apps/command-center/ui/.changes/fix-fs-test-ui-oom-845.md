@@ -1,0 +1,1 @@
+- Lower Command Center UI Vite build peak memory (`reportCompressedSize: false`, `maxParallelFileOps: 1`) and raise the checkout/UI build V8 old-space floor to `3072` MB (configurable via `FARMSLOT_BUILD_MAX_OLD_SPACE_MB`) so one-click `gateway.update` builds cleanly on memory-constrained hosts with adequate cgroup and swap headroom.
