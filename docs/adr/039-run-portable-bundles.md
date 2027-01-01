@@ -1047,21 +1047,21 @@ output path and renames it last, so a refusal leaves no output file.
 
 The packer builds the `Run` field by field. It never copies an unknown input field into it.
 
-| Source                                                                       | `Run` or bundle field                                                                                                                      |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `handoff.attemptId`                                                          | `id`: a UUID derived from `sha256("skill-only:" + attemptId)`. `familyId` is the same value.                                               |
-| `handoff.project`, `flow`, `startedAt`                                       | `project`, `flowType`, `createdAt` and `startedAt`. A flow outside `FLOW_TYPES` is refused.                                                |
-| `handoff.task`                                                               | `ticketOrPr` (`ticket`, else `title`), `summary` (`title`), and `ticketData` with `source: "manual"`, `title` and `acceptanceCriteria`     |
-| `TASK.md`                                                                    | `ticketData.description`, from its `## Description` section                                                                                |
-| `SIGNAL.json` status                                                         | `status`: `complete` and `done` become `done`; `failed` and `blocked` become `failed`, with `error` from `reason`                          |
-| `SIGNAL.json` other fields                                                   | `metrics.outcome`, `metrics.disposition` (`blocked` for a blocked task), `metrics.terminalEvidence`, `metrics.checklistTiming`, `prNumber` |
-| `SIGNAL.json` timestamp                                                      | `updatedAt`, `completedAt` and `output.capturedAt`                                                                                         |
-| `artifacts/acceptance-status.json`                                           | `completionAcceptance`                                                                                                                     |
-| `artifacts/live-cost.json`                                                   | `metrics.runner`, `metrics.model`, `metrics.costEstimate` and the `metrics.session*` token counts, when present                            |
-| `artifacts/pr-description.md`                                                | `output.reportPath`, unless `SIGNAL.json` names another existing report in `evidence.reportPath`                                           |
-| `artifacts/recipe-runs/`, `review.html`, `learnings.md` and other task files | Task files only, listed in `output.artifactManifest`                                                                                       |
-| Git branch, base and head                                                    | `branch`, `startRef.resolvedSha` and `finalHead`                                                                                           |
-| Fixed values                                                                 | `lane: "production"`, `slotId: null`, `taskFile: null`, `steps: []`, `decisions: []`, `metrics.nudgeCount: 0`                              |
+| Source                                                                       | `Run` or bundle field                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handoff.attemptId`                                                          | `id`: a UUID derived from `sha256("skill-only:" + attemptId)`. `familyId` is the same value.                                                                                                                                  |
+| `handoff.project`, `flow`, `startedAt`                                       | `project`, `flowType`, `createdAt` and `startedAt`. A flow outside `FLOW_TYPES` is refused.                                                                                                                                   |
+| `handoff.task`                                                               | `ticketOrPr` (`ticket`, else `title`), `summary` (`title`), and `ticketData`: `source: "manual"`, `title`, `acceptanceCriteria` (empty when absent), and empty `affectedArea`, `stepsToReproduce`, `screenshots` and `labels` |
+| `TASK.md`                                                                    | `ticketData.description`, from its `## Description` section, else an empty string                                                                                                                                             |
+| `SIGNAL.json` status                                                         | `status`: `complete` and `done` become `done`; `failed` and `blocked` become `failed`, with `error` from `reason`                                                                                                             |
+| `SIGNAL.json` other fields                                                   | `metrics.outcome`, `metrics.disposition` (`blocked` for a blocked task), `metrics.terminalEvidence`, `metrics.checklistTiming`, `prNumber`                                                                                    |
+| `SIGNAL.json` timestamp                                                      | `updatedAt`, `completedAt` and `output.capturedAt`                                                                                                                                                                            |
+| `artifacts/acceptance-status.json`                                           | `completionAcceptance`                                                                                                                                                                                                        |
+| `artifacts/live-cost.json`                                                   | `metrics.runner`, `metrics.model`, `metrics.costEstimate` and the `metrics.session*` token counts. Without the file, `runner` and `model` are `null`.                                                                         |
+| `artifacts/pr-description.md`                                                | `output.reportPath`, unless `SIGNAL.json` names another existing report in `evidence.reportPath`                                                                                                                              |
+| `artifacts/recipe-runs/`, `review.html`, `learnings.md` and other task files | `output.artifactManifest`, with `output.manifestDigest` computed over it by `outputManifestDigest` and `output.workerFinished: true`                                                                                          |
+| Git branch, base and head                                                    | `branch` (`null` when unknown), `startRef` with `requestedRef` and `resolvedSha` both set to the base (`null` without one), and `finalHead`                                                                                   |
+| Fixed values                                                                 | `lane: "production"`, `slotId: null`, `taskFile: null`, `steps: []`, `decisions: []`, `metrics.nudgeCount: 0`                                                                                                                 |
 
 Missing optional files go in the run entry's existing `missingData` list. Nothing is guessed.
 
@@ -1076,8 +1076,9 @@ local `refs/remotes/origin/HEAD`. It never fetches. Two checks stop it from reco
   `git-dirty` in `missingData`. The base is kept.
 
 **Paths.** The task tree goes under `tasks/<taskKey>/`, where `taskKey` is the run id. The
-entry leaves `taskRelativePath` unset, so import uses its existing
-`.sandbox/imported/tasks/<taskKey>/` location and cannot create a project directory.
+entry leaves `taskRelativePath` unset, so import cannot create a project directory. For this
+origin, import restores to `.sandbox/imported/tasks/<imported run id>/` instead of using `taskKey`.
+Otherwise a changed task would overwrite the files of its earlier import.
 `manifest.source.farmslotRoot` is a required string, so it holds the literal `skill-only` instead
 of a laptop path. The task's `mark` file and other root-level launchers are left out. Symbolic
 links are refused, because the current copy helper follows them out of the task directory.
@@ -1107,9 +1108,13 @@ could read. One helper, `isSkillOnlyRun(run)`, applies the rule in these places:
 
 - `trialComparisonEligibility` returns `status: "invalid"` with the reason
   `Skill-only run: produced outside a blind trial.` before it checks anything else;
-- `eval.experiment.create` refuses a `prior-run` source that names a skill-only run. Reference
-  packages count as eligible by default, so allowing it would bypass the first rule; and
-- benchmark record loading refuses a trial whose `runId` names a skill-only run.
+- `eval.experiment.create` refuses a `prior-run` source that names a skill-only run, and skips
+  skill-only siblings when it looks through a family for a reference diff or artifacts. Reference
+  packages count as eligible by default, so either path would bypass the first rule; and
+- `readEvalBench` looks up each trial's `runId` in the live and archived runs before it builds
+  rollups, and refuses a skill-only one. An id this gateway does not know loads as it does today,
+  because those records often name runs from another gateway. Packing never writes a
+  `bench-trial/1` record.
 
 An older gateway ignores `origin`. Its runs still have no blind trial record, which
 `blindTrialEligibility` already reports as `invalid`.
@@ -1123,11 +1128,15 @@ What an imported run can do:
   the existing `eval.dataset.case.upsert` method. The source is `git-ref` with `repository`,
   `baseSha`, `headSha`, and `ref` set to the head or else the base. `problemStatement` is the title,
   description and acceptance criteria. The command refuses a run without a repo or full base
-  commit, and accepts only `dev` and `fix-bug` runs. The case is an input. Trials started from it
-  follow the existing eligibility rules.
-- **Episodes.** A gateway import captures the run's episode at once, because the hourly pass
-  skips runs that ended before its watermark. After an import without `--gateway` or `--url`,
-  `farmslot runs episodes recapture --since <date>` does it. `labels.task` gains `origin`.
+  commit, and accepts only `dev` and `fix-bug` runs. The case is stored as a seed and cannot start a
+  trial yet: a blind trial needs a reference diff, and `git-ref` sources have none today. Once
+  the PR merges, `add-case --pr` makes a case that can start. Its trials follow the existing
+  eligibility rules.
+- **Episodes.** A gateway import captures the run's episode at once. An import without `--gateway`
+  or `--url` has no gateway to do that, and the hourly pass skips runs that ended before its
+  watermark. So the pass also lists the episode directory once and captures every loaded
+  skill-only run that has no file. After that, `farmslot runs episodes recapture` works as it does
+  for any run. `labels.task` gains `origin`.
 - **Traces.** `farmslot runs traces export` includes the run like any other. It has a transcript
   only when the engineer passed `--transcript`. A project with `traces.enabled: false` is skipped.
 
@@ -1135,18 +1144,24 @@ What an imported run can do:
 
 Scrubbing always runs, before the archive is written, and has no off switch:
 
-1. Replace the task directory with `<task>` and the checkout root with `<repo>` in text files and
+1. Refuse any JSON or JSONL input that repeats a key inside one object. Parsing keeps only the last
+   value, so a later check would miss the others.
+2. Replace the task directory with `<task>` and the checkout root with `<repo>` in text files and
    run fields.
-2. Apply the `credential-scrub.ts` rules to JSON and JSONL. The CLI cannot import gateway code, so
-   `scrubRecordText` moves to `@farmslot/trace-scrubber`, and both callers use it there.
-3. Apply `TraceScrubber` to every text file with this host's known secrets, usernames, home
+3. Apply the `credential-scrub.ts` rules: `scrubRecordText` for JSON and JSONL, and the
+   `redactCommandCredentials` function beneath it for all other text. The CLI cannot import gateway
+   code, so `scrubRecordText` moves to `@farmslot/trace-scrubber`, and both callers use it there.
+4. Apply `TraceScrubber` to every text file with this host's known secrets, usernames, home
    paths and machine names.
-4. Scan the result again with the redaction markers removed. Any remaining match of
-   `EVIDENCE_REFUSING_RULES`, or a repeated JSON key, refuses the pack. The error names the file
-   and the rule, never the value.
-5. Hash the scrubbed files into `manifest.entries` and `output.artifactManifest`.
+5. Scan the result again with both rule sets and the redaction markers removed. Any remaining match
+   of `redactCommandCredentials` or `EVIDENCE_REFUSING_RULES` refuses the pack.
+6. Hash the scrubbed files into `manifest.entries` and `output.artifactManifest`.
 
-The validated repo name and commit SHAs are written after step 3, so a username rule cannot
+File names get the same rules before they reach an archive path, `missingData` or an error. A
+name holding a credential refuses the pack, and so do two names that become equal after
+scrubbing. Errors name the rule and the scrubbed path, never the value.
+
+The validated repo name and commit SHAs are written after step 4, so a username rule cannot
 change them. Files the existing copy rules skip by name are listed in `missingData`. So are
 binary files that are not media. Images and video are copied without a scan, and the command
 prints how many. The engineer must look at them before sharing the file.
@@ -1177,33 +1192,35 @@ archive ref found in a run record. For a listed and hash-checked transcript, it 
 Today every import makes a random run id, so importing twice makes two runs. Skill-only bundles
 use fixed ids instead:
 
-- `bundleId` is a UUID derived from the SHA-256 of the sorted entry paths and hashes. Pack time
-  appears only in `exportedAt`, which is not hashed, so packing unchanged files again gives the
-  same `bundleId`;
-- the imported run id is derived from `bundleId` and the mode, in the two id shapes
-  `assertSafeRunId` already accepts; and
-- before it writes anything, import looks for both ids in the live and archived run records. If
-  either exists, it returns that run in `importedRunIds` and `existingRunIds` and changes nothing. To
-  switch modes, delete the run and import again.
+- `bundleId` is a UUID derived from the SHA-256 of the sorted entry paths and hashes plus the
+  canonical JSON of the run entry, `origin` included. Changing only `--repo` therefore changes it.
+  Pack time appears only in `exportedAt`, which is not hashed, so packing an unchanged task in an
+  unchanged checkout gives the same `bundleId`;
+- the imported run id is derived from `bundleId`, `originalRunId` and the mode, in the two id
+  shapes `assertSafeRunId` already accepts; and
+- import takes an exclusive lock named by `bundleId` and holds it until the run record is saved.
+  Under the lock, and before it writes anything, it looks for both ids in the live and archived run
+  records. If either exists, it returns that run in `importedRunIds` and `existingRunIds` and
+  changes nothing. To switch modes, delete the run and import again.
 
 A task that changed after the first pack has a new `bundleId` and imports as a separate run. Eval
 cases need no new rule: the dataset store already matches them on project, profile, source
 and objective.
 
-An old task keeps its original end date, so the next retention pass may archive its restored
-task directory. The evidence stays readable from the retained bundle. The `keep` tag holds both.
+The restored directory is outside the task roots that run retention archives, so it stays until
+an operator deletes it. Evidence is read from the retained bundle, under that store's existing rules.
 
 #### 6. MVP implementation
 
-| Step | Change                                                                                  | Files                                                                                                                    |
-| ---- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| 1    | `SkillOnlyOrigin`, entry `origin` and `transcripts`, `existingRunIds`, `isSkillOnlyRun` | `packages/protocol/src/contracts/run-bundles.ts`, `packages/protocol/src/runs/portable-bundle.ts`                        |
-| 2    | Move `scrubRecordText`; the gateway scrub keeps its behavior                            | `packages/trace-scrubber/src/`, `services/gateway/src/runs/credential-scrub.ts`                                          |
-| 3    | Task reader, field mapping, staging, scrub and refusal                                  | `packages/run-bundle/src/pack-task.ts`                                                                                   |
-| 4    | Origin stamp, fixed ids, dedupe, transcript restore; origin kept on export              | `packages/run-bundle/src/import.ts`, `packages/run-bundle/src/export.ts`                                                 |
-| 5    | `runs pack-task` and `eval dataset add-case --run`                                      | `packages/cli/src/commands/runs.ts`, `packages/cli/src/commands/eval-dataset.ts`                                         |
-| 6    | Eligibility rules, episode capture on import, `labels.task.origin`                      | `services/gateway/src/evals/`, `services/gateway/src/methods/run-bundle.ts`, `services/gateway/src/run-traces/labels.ts` |
-| 7    | `Skill-only` badge in run list and run detail                                           | `apps/command-center/ui/src/components/runs/`                                                                            |
+| Step | Change                                                                                  | Files                                                                                                                                                                                                                                    |
+| ---- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `SkillOnlyOrigin`, entry `origin` and `transcripts`, `existingRunIds`, `isSkillOnlyRun` | `packages/protocol/src/contracts/run-bundles.ts`, `packages/protocol/src/runs/portable-bundle.ts`                                                                                                                                        |
+| 2    | Move `scrubRecordText`; the gateway scrub keeps its behavior                            | `packages/trace-scrubber/src/`, `services/gateway/src/runs/credential-scrub.ts`                                                                                                                                                          |
+| 3    | Task reader, field mapping, staging, scrub and refusal                                  | `packages/run-bundle/src/pack-task.ts`                                                                                                                                                                                                   |
+| 4    | Origin stamp, fixed ids, dedupe, transcript restore; origin kept on export              | `packages/run-bundle/src/import.ts`, `packages/run-bundle/src/export.ts`                                                                                                                                                                 |
+| 5    | `runs pack-task` and `eval dataset add-case --run`                                      | `packages/cli/src/commands/runs.ts`, `packages/cli/src/commands/eval-dataset.ts`                                                                                                                                                         |
+| 6    | Eligibility rules, episode capture, `labels.task.origin`                                | `services/gateway/src/evals/`, `services/gateway/src/methods/eval/source-resolution.ts`, `services/gateway/src/methods/run-bundle.ts`, `services/gateway/src/run-completion/run-episode.ts`, `services/gateway/src/run-traces/labels.ts` |
+| 7    | `Skill-only` badge in run list and run detail                                           | `apps/command-center/ui/src/components/runs/`                                                                                                                                                                                            |
 
 The scrubber reaches `packages/run-bundle` as a function argument from the CLI, so the
 package gains no dependency. Steps 1 to 6 ship before step 7. The implementation PR also moves
@@ -1212,14 +1229,17 @@ field detail to `docs/reference/` and adds a changelog fragment per workspace.
 **Canary.** Use a real finished `temp/tasks/` directory and a sandbox gateway, with no mocks:
 
 1. Pack it twice and compare `bundleId`. Search the unpacked archive for the username and home path.
-2. Import it twice with `--url`. Expect one run, one episode and the same id both times.
+2. Import it twice with `--url`, then run a seed and a `--read-only` import of a second pack at the
+   same time. Expect one run and one episode per pack. Change the task, pack and import again, and
+   check that the first import's files did not change.
 3. Open the run in Command Center over CDP. Check the badge, the review page and one recipe run.
 4. Run `add-case --run` twice and expect one case. Create a `prior-run` experiment from the
    run and expect a refusal.
 5. Export the imported run, import that file into a second sandbox, and check that `origin` survived.
 6. Pack again with `--transcript`, import, and find the transcript in a `runs traces export`.
-7. Put a fake token in a copied task file and check that no token reaches the archive. Then
-   break `SIGNAL.json`, add a symbolic link and repeat a JSON key. Each must refuse and leave no file.
+7. Put fake tokens in a copied Markdown file and JSON file, and check that neither reaches the
+   archive. Then break `SIGNAL.json`, add a symbolic link, repeat a JSON key and put a token in a file
+   name, one at a time. Each must refuse and leave no file.
 
 **Non-goals.** No live sync or upload, no scan of `$HOME`, no batch packing, no packing of
 unfinished tasks, no generated diff, no image or video redaction, no Companion import or badge, and no way
