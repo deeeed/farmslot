@@ -134,6 +134,12 @@ inherited Git configuration cannot cross the boundary.
 | `NO_PROXY`                                 | Loaded from `boundary/egress-allowlist` (plus `no_proxy`): loopback and allowlisted model hosts.               |
 | `NODE_OPTIONS`                             | Assigned `--require <boundary>/node-egress-guard.cjs` while that file exists; ambient host values never enter. |
 
+`node-egress-guard.cjs` enforces the capsule allowlist at DNS lookup and native
+`TCP.prototype.connect` / `connect6`. Real outbound and passthrough connections
+to non-allowlisted hosts or IP literals stay blocked and logged, while
+in-process HTTP mock interceptors (`nock`, `@mswjs/interceptors`, `msw`) that
+replace lookup with loopback and stub `handle.connect` keep working.
+
 The runner registry's `blindModelEnvironment` capability adds the runner's
 model authentication, endpoint and provider configuration variables. Authentication
 entries are deliberate credential exceptions. Native runner keys stay visible to

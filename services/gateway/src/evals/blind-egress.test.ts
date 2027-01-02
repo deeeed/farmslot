@@ -382,3 +382,106 @@ test(
     );
   },
 );
+
+test('node egress guard allows in-process nock/msw mock sockets while blocking passthrough, IP literals, and custom-lookup bypasses', async (t) => {
+  const { capsule, root } = prepareCapsuleBoundary(t, { portableTmp: true });
+  const nodeDir = path.dirname(process.execPath);
+  const runNodeScript = (script: string) => {
+    const file = path.join(root, `probe-${Math.random().toString(36).slice(2)}.cjs`);
+    writeFileSync(file, script, 'utf8');
+    return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+      const wrapped = withBlindTrialBoundary(`"${process.execPath}" "${file}"`, {
+        capsule,
+        baseSha: 'a'.repeat(40),
+      });
+      execFile(
+        '/bin/sh',
+        ['-c', wrapped],
+        {
+          encoding: 'utf8',
+          env: { PATH: `${nodeDir}:/usr/bin:/bin`, HOME: os.homedir() },
+          timeout: 10_000,
+        },
+        (error, stdout, stderr) => {
+          const code =
+            error && typeof (error as { code?: unknown }).code === 'number'
+              ? (error as { code: number }).code
+              : error
+                ? 1
+                : 0;
+          resolve({ status: code, stdout, stderr });
+        },
+      );
+    });
+  };
+
+  // 1. Mock-socket interception (nock 15 / @mswjs/interceptors pattern): mockLookup -> loopback
+  // and handle.connect stubbed on TLSWrap/connectionAttempt succeeds with zero egress log entries.
+  const mockResult = await runNodeScript(`
+    const assert = require('node:assert/strict');
+    const net = require('node:net');
+    const tls = require('node:tls');
+    const realConnect = net.Socket.prototype.connect;
+    const mockLookup = (_h, opts, cb) => {
+      const fn = typeof opts === 'function' ? opts : cb;
+      const all = typeof opts === 'object' && opts && opts.all;
+      process.nextTick(() => fn(null, all ? [{ address: '127.0.0.1', family: 4 }] : '127.0.0.1', 4));
+    };
+    const stubHandle = (handle, onStub) => {
+      handle.connect = handle.connect6 = (req) => { onStub(req); return 0; };
+    };
+    const runMock = (socket, opts) => new Promise((resolve, reject) => {
+      socket.on('error', reject);
+      const onStub = () => { socket.destroy(); resolve('mocked'); };
+      if (socket._handle) stubHandle(socket._handle, onStub);
+      else socket.prependOnceListener('connectionAttempt', () => stubHandle(socket._handle, onStub));
+      realConnect.call(socket, { ...opts, lookup: mockLookup });
+    });
+    (async () => {
+      assert.equal(await runMock(new tls.TLSSocket(null), { host: 'kyc-api.dev-api.cx.metamask.io', port: 443 }), 'mocked');
+      assert.equal(await runMock(new net.Socket(), { host: 'kyc-api.dev-api.cx.metamask.io', port: 80 }), 'mocked');
+      assert.equal(await runMock(new net.Socket(), { host: '93.184.216.34', port: 80 }), 'mocked');
+      console.log('MOCK_OK');
+    })().catch((e) => { console.error(e); process.exit(1); });
+  `);
+  assert.equal(mockResult.status, 0, mockResult.stderr);
+  assert.match(mockResult.stdout, /MOCK_OK/u);
+  const logPath = path.join(capsule, 'boundary/egress-attempts.log');
+  assert.throws(() => readFileSync(logPath, 'utf8'), { code: 'ENOENT' });
+
+  // 2. Real IPv4/IPv6 literals, passthrough sockets, and custom-lookup bypasses stay blocked.
+  const denyResult = await runNodeScript(`
+    const assert = require('node:assert/strict');
+    const net = require('node:net');
+    const makeLookup = (addr) => (_h, opts, cb) => {
+      const fn = typeof opts === 'function' ? opts : cb;
+      const all = typeof opts === 'object' && opts && opts.all;
+      process.nextTick(() => fn(null, all ? [{ address: addr, family: 4 }] : addr, 4));
+    };
+    const expectBlocked = (fn, hostRe) => new Promise((resolve, reject) => {
+      const s = fn();
+      s.on('connect', () => { s.destroy(); reject(new Error('unexpected connect')); });
+      s.on('error', (err) => {
+        try {
+          assert.equal(err.code, 'EACCES');
+          assert.match(err.message, new RegExp('Outbound HTTP/HTTPS egress to ' + hostRe + ' is blocked'));
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    });
+    (async () => {
+      await expectBlocked(() => net.connect({ host: '93.184.216.34', port: 80 }), '93\\\\.184\\\\.216\\\\.34');
+      await expectBlocked(() => net.connect({ host: '2001:db8::1', port: 80 }), '2001:db8::1');
+      await expectBlocked(() => net.connect({ host: 'evil.test', port: 443, lookup: makeLookup('93.184.216.34') }), 'evil\\\\.test');
+      await expectBlocked(() => net.connect({ host: 'evil.test', port: 80, lookup: makeLookup('127.0.0.1') }), 'evil\\\\.test');
+      await expectBlocked(() => net.connect({ host: 'localhost', port: 443, lookup: makeLookup('93.184.216.34') }), '93\\\\.184\\\\.216\\\\.34');
+      console.log('DENY_OK');
+    })().catch((e) => { console.error(e); process.exit(1); });
+  `);
+  assert.equal(denyResult.status, 0, denyResult.stderr);
+  assert.match(denyResult.stdout, /DENY_OK/u);
+  const egressLog = readFileSync(logPath, 'utf8');
+  assert.match(egressLog, /^node denied_host 93\.184\.216\.34$/mu);
+  assert.match(egressLog, /^node denied_host 2001:db8::1$/mu);
+  assert.match(egressLog, /^node denied_host evil\.test$/mu);
+});

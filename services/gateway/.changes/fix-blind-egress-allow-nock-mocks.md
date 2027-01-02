@@ -1,0 +1,1 @@
+- Allow in-process HTTP mock interceptors (`nock` / `@mswjs/interceptors` / `msw`) in blind-eval Node tests by enforcing `node-egress-guard.cjs` at DNS lookup and native `TCP.prototype.connect` / `connect6` instead of rejecting mocked sockets upfront, while keeping real outbound and passthrough egress blocked and logged.
