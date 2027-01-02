@@ -71,7 +71,11 @@ m['prepare_boundary'](spec, pathlib.Path(spec['capsule']))
 
 test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl, Python, and Node while keeping localhost and allowlisted endpoints working', async (t) => {
   const { capsule } = prepareCapsuleBoundary(t, {
-    env: { LITELLM_URL: 'https://litellm.example.internal/v1' },
+    env: {
+      LITELLM_URL: 'https://litellm.example.internal/v1',
+      FARMSLOT_PI_OLLAMA_URL: 'http://ollama-primary.example.internal:11434',
+      OLLAMA_BASE_URL: 'http://ollama-fallback.example.internal:11434/v1',
+    },
     egressAllowlist: ['allowed.example.test'],
     portableTmp: true,
   });
@@ -176,6 +180,16 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
     blockedNodeLookalike.stderr,
     /Outbound HTTP\/HTTPS egress to 127\.evil\.com is blocked/u,
   );
+  // Malformed credential-bearing host strings never leak into error output or denial logs.
+  const blockedMalformedNode = await runInBoundary(
+    `"${process.execPath}" -e "require('node:net').connect({ host: 'https://user:node-secret@evil.test/x?k=1', port: 443 }).on('error', (e) => { console.error(e.message); process.exit(1); })"`,
+  );
+  assert.equal(blockedMalformedNode.status, 1);
+  assert.match(
+    blockedMalformedNode.stderr,
+    /Outbound HTTP\/HTTPS egress to <invalid-host> is blocked/u,
+  );
+  assert.doesNotMatch(blockedMalformedNode.stderr, /node-secret/u);
 
   // 6. Localhost endpoints work through curl, /usr/bin/curl, Python urllib, and Node fetch/http.get.
   for (const okCmd of [
@@ -191,16 +205,24 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
     assert.match(ok.stdout, /"ok":\s*true/u);
   }
 
-  // 7. Dynamic model endpoint & explicit allowlist reach NO_PROXY, boundary/egress-allowlist, and NODE_OPTIONS.
+  // 7. Dynamic model endpoints (including Ollama env vars) & explicit allowlist reach NO_PROXY, boundary/egress-allowlist, and NODE_OPTIONS.
   const allowlistText = readFileSync(path.join(capsule, 'boundary/egress-allowlist'), 'utf8');
   assert.match(allowlistText, /litellm\.example\.internal/u);
+  assert.match(allowlistText, /ollama-primary\.example\.internal/u);
+  assert.match(allowlistText, /ollama-fallback\.example\.internal/u);
   assert.match(allowlistText, /allowed\.example\.test/u);
   const envOut = await runInBoundary('env');
   assert.equal(envOut.status, 0, envOut.stderr);
   assert.match(envOut.stdout, /^HTTPS_PROXY=http:\/\/127\.0\.0\.1:9$/mu);
   assert.match(envOut.stdout, /^https_proxy=http:\/\/127\.0\.0\.1:9$/mu);
-  assert.match(envOut.stdout, /^NO_PROXY=.*litellm\.example\.internal.*allowed\.example\.test/mu);
-  assert.match(envOut.stdout, /^no_proxy=.*litellm\.example\.internal.*allowed\.example\.test/mu);
+  assert.match(
+    envOut.stdout,
+    /^NO_PROXY=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*ollama-fallback\.example\.internal.*allowed\.example\.test/mu,
+  );
+  assert.match(
+    envOut.stdout,
+    /^no_proxy=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*ollama-fallback\.example\.internal.*allowed\.example\.test/mu,
+  );
   assert.match(envOut.stdout, /^NODE_OPTIONS=--require .*node-egress-guard\.cjs/mu);
 
   // 8. Blocked GitHub requests record only tool, category, and normalized host (zero headers/cookies/passwords/queries).
@@ -212,10 +234,11 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
   const fullEgressLog = readFileSync(path.join(capsule, 'boundary/egress-attempts.log'), 'utf8');
   assert.equal(attempts.trim(), 'curl denied_host github.com');
   assert.match(fullEgressLog, /^curl denied_host github\.com$/mu);
+  assert.match(fullEgressLog, /^node denied_host <invalid-host>$/mu);
   for (const log of [attempts, fullEgressLog]) {
     assert.doesNotMatch(
       log,
-      /super-secret-header-token|super-secret-pass|super-secret-cookie|secret=body|url-secret|query-secret/u,
+      /super-secret-header-token|super-secret-pass|super-secret-cookie|secret=body|url-secret|query-secret|node-secret/u,
     );
   }
 });

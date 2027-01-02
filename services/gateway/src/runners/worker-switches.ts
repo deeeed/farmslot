@@ -13,13 +13,23 @@ const modelQuestionSwitches: Readonly<Partial<Record<string, ModelQuestionsSwitc
 
 const noSkillsArgs: Readonly<Partial<Record<string, readonly string[]>>> = noSkillsArgsByRunner;
 
-/** A worker's switches: no question tool; no skills or operator instructions in a blind review trial. */
+const BLIND_CLAUDE_DISALLOWED_TOOLS = ['WebSearch', 'WebFetch'] as const;
+
+/** A worker's switches: no question tool; no web tools in blind trials; no skills in blind review trials. */
 export function workerSwitchArgs(
   runner: string,
   opts: { modelQuestions?: 'off'; blindTrialBoundary?: BlindTrialWorkerBoundary },
 ): string {
   const args = opts.blindTrialBoundary?.noSkills ? (noSkillsArgs[runner] ?? []) : [];
   const skills = args.map((arg) => ` ${shellQuote(arg)}`).join('');
+  if (runner === 'claude' && opts.blindTrialBoundary) {
+    const base = opts.modelQuestions === 'off' ? (modelQuestionSwitches.claude?.args ?? []) : [];
+    // Combine into one --disallowedTools flag; `--settings` always follows on Claude launches.
+    const disallowed = base.length
+      ? [...base, ...BLIND_CLAUDE_DISALLOWED_TOOLS]
+      : ['--disallowedTools', ...BLIND_CLAUDE_DISALLOWED_TOOLS];
+    return ` ${disallowed.map(shellQuote).join(' ')}${skills}`;
+  }
   return `${modelQuestionsArgs(runner, opts.modelQuestions)}${skills}`;
 }
 

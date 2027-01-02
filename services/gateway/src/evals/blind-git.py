@@ -93,6 +93,8 @@ EGRESS_ENDPOINT_ENV_VARS = (
     'ANTHROPIC_BASE_URL',
     'OPENAI_BASE_URL',
     'XAI_BASE_URL',
+    'FARMSLOT_PI_OLLAMA_URL',
+    'OLLAMA_BASE_URL',
     'OLLAMA_HOST',
 )
 HTTP_CLIENT_WRAPPER = '''#!/usr/bin/env python3
@@ -408,15 +410,17 @@ if (!globalThis[GUARD_KEY]) {
     }
   }
 
+  const SAFE_HOST_LABEL = /^[a-z0-9._:-]+$/;
   const allowlist = loadAllowlist();
   const originalConnect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function blindGuardedConnect(...args) {
     const target = extractTarget(args);
     if (!target.local && target.host && !hostAllowed(target.host, allowlist)) {
       const normalized = target.host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-      recordDenied(normalized);
+      const safeHost = SAFE_HOST_LABEL.test(normalized) ? normalized : '<invalid-host>';
+      recordDenied(safeHost);
       const err = Object.assign(
-        new Error(`Outbound HTTP/HTTPS egress to ${normalized} is blocked in this blind eval trial.`),
+        new Error(`Outbound HTTP/HTTPS egress to ${safeHost} is blocked in this blind eval trial.`),
         { code: 'EACCES' },
       );
       process.nextTick(() => this.destroy(err));
