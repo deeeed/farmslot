@@ -4,6 +4,7 @@ import TinyAsr, {
   TINYASR_VAD_FILE,
   type TinyAsrModel,
   type TinyAsrModelFile,
+  type TinyAsrModelPack,
 } from '@siteed/tinyasr.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -11,7 +12,7 @@ import type { TinyVoiceAsrModel } from './voice-asr-models';
 import { runSerializedVoiceAsr } from './voice-asr-queue';
 
 interface TinyAsrFiles {
-  recognizer: TinyAsrModelFile;
+  recognizer: TinyAsrModelPack;
   vad: TinyAsrModelFile;
 }
 
@@ -35,10 +36,19 @@ function unpackedName(file: TinyAsrModelFile): string {
   return file.fileName.replace(/\.gz$/, '');
 }
 
-/** Checks that the native module is linked and its library loads. Throws when it does not. */
-export async function assertTinyAsrRuntime(): Promise<string> {
+/**
+ * Throws unless the native library loads and can read the model. An over-the-air update can bring a
+ * model that is too new for the installed app.
+ */
+export async function assertTinyAsrRuntime(model: TinyVoiceAsrModel): Promise<string> {
   if (!isTinyAsrAvailable()) throw new Error('the native module is not in this build');
   const { engineVersion } = await TinyAsr.getEngineInfo();
+  const { minEngineVersion } = getTinyAsrFiles(model).recognizer;
+  if (engineVersion < minEngineVersion) {
+    throw new Error(
+      `${model.name} needs engine ${minEngineVersion}, and this build has engine ${engineVersion}`,
+    );
+  }
   return `engine ${engineVersion}`;
 }
 
@@ -80,6 +90,7 @@ export async function installTinyAsrModel(
   { onProgress, onUnpacking }: TinyAsrInstallHandlers,
 ): Promise<void> {
   if ((await getMissingTinyAsrFiles(model)).length === 0) return;
+  await assertTinyAsrRuntime(model);
   const modelDir = getTinyAsrModelDir(model);
   const files = Object.values(getTinyAsrFiles(model));
   const totalBytes = files.reduce((total, file) => total + file.packedBytes, 0);

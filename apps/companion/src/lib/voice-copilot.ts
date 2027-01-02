@@ -142,11 +142,11 @@ export function getVoiceCopilotAvailability(): { available: boolean; message: st
 export async function getVoiceCopilotRuntimeState(
   modelId?: string | null,
 ): Promise<VoiceCopilotRuntimeState> {
-  const { engine } = getVoiceAsrModel(getPreferredVoiceAsrModelId(modelId));
-  const label = engine === 'tinyasr' ? 'TinyASR' : 'Sherpa';
+  const model = getVoiceAsrModel(getPreferredVoiceAsrModelId(modelId));
+  const label = model.engine === 'tinyasr' ? 'TinyASR' : 'Sherpa';
   try {
     const detail =
-      engine === 'tinyasr' ? await assertTinyAsrRuntime() : await assertSherpaRuntime();
+      model.engine === 'tinyasr' ? await assertTinyAsrRuntime(model) : await assertSherpaRuntime();
     return {
       available: true,
       message: detail

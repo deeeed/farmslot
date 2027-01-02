@@ -94,6 +94,9 @@ mock.method(
   },
 );
 
+let engineVersion = tinyAsr.TINYASR_ENGINE_VERSION;
+mock.method(tinyAsr.default, 'getEngineInfo', async () => ({ engineVersion }));
+
 const voice = import('./voice-copilot');
 
 beforeEach(() => {
@@ -102,6 +105,7 @@ beforeEach(() => {
   delete extra.sherpaAsrModelDir;
   downloadSize = (_uri, size) => size;
   downloadStatus = 200;
+  engineVersion = tinyAsr.TINYASR_ENGINE_VERSION;
   loadModel = () => undefined;
   transcribe = async () => ({ text: ' Please report current status. ' });
 });
@@ -264,4 +268,20 @@ test('a build without the TinyASR library is reported without touching Sherpa', 
   const state = await getVoiceCopilotRuntimeState('tinyasr-en');
   assert.equal(state.available, false);
   assert.match(state.message, /TinyASR native runtime is unavailable: library missing/);
+});
+
+test('an app with an older engine refuses the new model before downloading, and runs the earlier one', async () => {
+  const { downloadVoiceAsrModel, getVoiceCopilotRuntimeState } = await voice;
+  engineVersion = 10;
+  const state = await getVoiceCopilotRuntimeState('tinyasr-en');
+  assert.equal(state.available, false);
+  assert.match(state.message, /needs engine 11, and this build has engine 10/);
+  let downloads = 0;
+  downloadSize = (_uri, size) => {
+    downloads += 1;
+    return size;
+  };
+  await assert.rejects(downloadVoiceAsrModel('tinyasr-en'), /needs engine 11/);
+  assert.equal(downloads, 0);
+  assert.equal((await getVoiceCopilotRuntimeState('tinyasr-en-ru-uk')).available, true);
 });
