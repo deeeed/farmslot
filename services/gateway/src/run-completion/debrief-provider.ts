@@ -14,15 +14,13 @@ const USAGE_ROLE = 'task-debrief';
 const TIMEOUT_MS = 180_000;
 /** Reasoning tokens count against the cap: a reasoning model can spend thousands before its answer. */
 const API_MAX_TOKENS = 16_000;
-/** Room for the frozen prompt, which may hold 64 KiB, and the answer schema. */
-const QUESTION_TOKENS = 24_000;
 /** Below the usual three to four, because commands, paths and hashes split into more tokens. */
-const DIGEST_BYTES_PER_TOKEN = 2.5;
-/** A model too small for the budget still gets about what the former short excerpt held. */
-const MIN_DIGEST_BYTES = 8_000;
+const BYTES_PER_TOKEN = 2.5;
+/** Less than this cannot hold a few failed results with their calls, so the model is not asked. */
+const MIN_DIGEST_BYTES = 32_000;
 
 export type DebriefProvider =
-  | ({ kind: 'api'; contextWindow: number } & DebriefModelRoute)
+  | ({ kind: 'api'; contextWindow: number; maxTokens: number } & DebriefModelRoute)
   | { kind: 'claude-cli'; model: string };
 
 export class DebriefDeadlineError extends Error {
@@ -69,27 +67,35 @@ export async function resolveDebriefProvider(
   }
   const models = await piModels();
   const model = models.getModel(route.provider, route.model);
-  return model && (await resolveAuth(route.provider))
-    ? { kind: 'api', ...route, contextWindow: model.contextWindow }
-    : undefined;
+  if (!model || !(await resolveAuth(route.provider))) return undefined;
+  const { contextWindow } = model;
+  // The answer shares the window with the question: a small model keeps most of it for reading.
+  const maxTokens = Math.min(API_MAX_TOKENS, model.maxTokens, Math.floor(contextWindow / 4));
+  return { kind: 'api', ...route, contextWindow, maxTokens };
 }
 
-/** The digest size that leaves the model room for the question and its answer. */
-function digestMaxBytes(provider: DebriefProvider): number {
+/** The digest size that leaves the model room for the rest of the question and its answer. */
+function digestMaxBytes(provider: DebriefProvider, prompt: string): number {
   if (provider.kind === 'claude-cli') return TRANSCRIPT_DIGEST_MAX_BYTES;
-  const tokens = provider.contextWindow - API_MAX_TOKENS - QUESTION_TOKENS;
-  return Math.min(
-    TRANSCRIPT_DIGEST_MAX_BYTES,
-    Math.max(MIN_DIGEST_BYTES, Math.floor(tokens * DIGEST_BYTES_PER_TOKEN)),
-  );
+  const readable = (provider.contextWindow - provider.maxTokens) * BYTES_PER_TOKEN;
+  const room = Math.floor(readable - Buffer.byteLength(debriefQuestion(prompt, '')));
+  return Math.min(TRANSCRIPT_DIGEST_MAX_BYTES, room);
 }
 
 /**
  * The conversation a provider is sent: the digest of the whole transcript, with its tool calls and
- * their results, cut to fit the model. It marks what it shortens and keeps failed results.
+ * their results, cut to fit the model beside `prompt`. It marks what it shortens and keeps failed
+ * results. Undefined when the model's context window is too small for a useful one.
  */
-export function debriefConversation(provider: DebriefProvider, transcript: string): string {
-  return buildTranscriptDigest([transcript], digestMaxBytes(provider)).text;
+export function debriefConversation(
+  provider: DebriefProvider,
+  prompt: string,
+  transcript: string,
+): string | undefined {
+  const maxBytes = digestMaxBytes(provider, prompt);
+  return maxBytes < MIN_DIGEST_BYTES
+    ? undefined
+    : buildTranscriptDigest([transcript], maxBytes).text;
 }
 
 /** The whole question: the frozen prompt, the limits its answer is validated against, the evidence. */
@@ -139,13 +145,12 @@ export async function askDebriefProvider(
       });
       return unfenced(text);
     }
-    const model = (await piModels()).getModel(provider.provider, provider.model);
     const { text, stopReason } = await callLLM({
       provider: provider.provider,
       model: provider.model,
       userPrompt,
       usageRole: USAGE_ROLE,
-      maxTokens: Math.min(API_MAX_TOKENS, model?.maxTokens ?? API_MAX_TOKENS),
+      maxTokens: provider.maxTokens,
       allowCliFallback: false,
       signal: controller.signal,
     });

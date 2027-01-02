@@ -46,7 +46,7 @@ const { finalizeEvalResultPackageForRun, readResultPackageManifest } =
   await import('../evals/package-store.js');
 const { startRun } = await import('../run-engine/orchestrator.js');
 const { withRunSessionUsageContext } = await import('../runtime/run-session-usage-context.js');
-const { getRun, updateRun } = await import('../runs/store.js');
+const { archiveRun, deleteArchivedRun, getRun, updateRun } = await import('../runs/store.js');
 const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief } =
   await import('./post-freeze-debrief.js');
 const { routeRunMethod } = await import('../server/run-route.js');
@@ -418,6 +418,52 @@ test('eval.trial.debrief debriefs a finished trial that never asked, once, and c
     });
   await requestPostFreezeDebrief('unknown-run');
   assert.equal(calls, 1);
+});
+
+test('eval.trial.debrief refuses an archived trial, whose transcript is gone', async (t) => {
+  const { run } = await frozenTrial(t);
+  updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+  await finalizeEvalResultPackageForRun(getRun(run.id)!);
+  const { trialId } = experimentOf(run.id);
+  await archiveRun(run.id);
+  t.after(() => deleteArchivedRun(run.id));
+  for (const params of [{ runId: run.id }, { trialId }])
+    await assert.rejects(debriefRpc(params), { code: 'EVAL_TRIAL_DEBRIEF_INVALID' });
+});
+
+test('an operator request covers the end it was made for, not a replay that opted out', async (t) => {
+  const { run, interviews } = await frozenTrial(t);
+  updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+  await finalizeEvalResultPackageForRun(getRun(run.id)!);
+  const held = await endedTrial(t);
+  answer = async () => {
+    // The replay ends while the operator's request still waits behind this call.
+    const { engineState } = getRun(run.id)!;
+    updateRun(run.id, { engineState: { ...engineState, generation: 9 } });
+    return ANSWER;
+  };
+  const ahead = requestPostFreezeDebrief(held.run.id);
+  assert.equal(((await debriefRpc({ runId: run.id })) as { status: string }).status, 'queued');
+  await ahead;
+  await requestPostFreezeDebrief('unknown-run');
+  assert.equal((await held.interviews()).length, 1);
+  assert.deepEqual(await interviews(), []);
+});
+
+test('a slot row that vanishes during the call neither loses the answer nor pays twice', async (t) => {
+  slot = { current_run_id: null, handoff_run_id: null };
+  const { run, interviews } = await endedTrial(t, 'slot-1');
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    slot = null;
+    return ANSWER;
+  };
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
+  slot = { current_run_id: null, handoff_run_id: null };
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'skipped');
+  assert.equal(calls, 1);
+  assert.equal((await interviews()).length, 1);
 });
 
 test('eval.trial.debrief does not repeat a failed attempt and refuses what it cannot debrief', async (t) => {

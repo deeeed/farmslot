@@ -138,6 +138,20 @@ test('a digest over the cap marks the omission, keeps failed results and reports
   assert.match(capped.text, /ok 199/u);
 });
 
+test('failures that do not fit together are each cut to a share of the room left', () => {
+  const failure = (index: number) => `failure ${index} ${'e'.repeat(3_900)}`;
+  const records = Array.from({ length: 60 }, (_, i) => [
+    claudeCall(`t${i}`, `step ${i} ${'c'.repeat(900)}`),
+    claudeResult(`t${i}`, i >= 25 && i < 35 ? failure(i) : 'ok', i >= 25 && i < 35),
+  ]).flat();
+  const { text } = buildTranscriptDigest([jsonl(records)], 32_000);
+  assert.ok(Buffer.byteLength(text) <= 32_000, String(Buffer.byteLength(text)));
+  assert.match(text, /\[cut to fit\]/u);
+  const kept = text.match(/\nfailure \d+ /gu)?.length ?? 0;
+  assert.ok(kept >= 5, `${kept} of 10 failures kept`);
+  assert.match(text, new RegExp(`${kept} of their 10 failed results follow`, 'u'));
+});
+
 test('damaged lines are counted and a resumed session does not repeat records', () => {
   const record = { ...claudeCall('a', 'once'), uuid: 'same' };
   const digest = buildTranscriptDigest([`${JSON.stringify(record)}\n{"type":`, jsonl([record])]);

@@ -7,23 +7,22 @@ import {
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { startTrialDebrief } from '../../run-completion/post-freeze-debrief.js';
-import { getAllRunsWithArchived, getRunWithArchived } from '../../runs/store.js';
+import { getRun } from '../../runs/store.js';
+import { evalTrialRunIds } from '../../runs/store/eval-trial-index.js';
 
 function refuse(problem: string): never {
   throw new GatewayMethodError('EVAL_TRIAL_DEBRIEF_INVALID', `eval.trial.debrief: ${problem}`, {
-    userAction: 'Pass the runId or the trialId of one eval trial.',
+    userAction:
+      'Pass the runId or the trialId of one eval trial that is not archived: archiving a run deletes its worker transcript.',
   });
 }
 
-/** Trial ids are unique within an experiment only, so a shared one must be settled by run id. */
-async function runIdOfTrial(trialId: string): Promise<string> {
-  const ids = (await getAllRunsWithArchived())
-    .filter((run) => run.engineState?.evalExperiment?.trialId === trialId)
-    .map(({ id }) => id);
-  if (!ids.length) refuse(`no run of trial ${trialId}`);
-  if (ids.length > 1)
-    refuse(`trial ${trialId} names several runs; pass one runId: ${ids.join(', ')}`);
-  return ids[0]!;
+function runIdOfTrial(trialId: string): string {
+  const [id, ...others] = evalTrialRunIds(trialId);
+  if (!id) refuse(`no run of trial ${trialId}`);
+  if (others.length)
+    refuse(`trial ${trialId} names several runs; pass one runId: ${[id, ...others].join(', ')}`);
+  return id;
 }
 
 export async function evalTrialDebrief(
@@ -35,8 +34,8 @@ export async function evalTrialDebrief(
     refuse('expected either runId or trialId');
   const [key, value] = entry;
   if (typeof value !== 'string' || !value.trim()) refuse(`${key} must be a non-empty string`);
-  const runId = key === 'runId' ? value.trim() : await runIdOfTrial(value.trim());
-  const run = await getRunWithArchived(runId);
+  const runId = key === 'runId' ? value.trim() : runIdOfTrial(value.trim());
+  const run = getRun(runId);
   if (!run) refuse(`run not found: ${runId}`);
   if (!run.engineState?.evalExperiment) refuse(`run ${runId} is not linked to an eval experiment`);
   return startTrialDebrief(runId);

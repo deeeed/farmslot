@@ -119,7 +119,7 @@ mock.module('../llm/index.js', {
     piModels: async () => ({
       getModel: (provider: string, model: string) =>
         provider === 'openai' && model === 'gpt-5-codex'
-          ? { id: model, contextWindow: 400_000 }
+          ? { id: model, contextWindow: 400_000, maxTokens: 64_000 }
           : undefined,
     }),
     callLLM: async (params: { provider: string; model: string; userPrompt: string }) => {

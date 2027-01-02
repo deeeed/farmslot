@@ -393,15 +393,16 @@ async function awaitAnswer(
     conversation && ranOnHostLogin(run, context)
       ? await resolveDebriefProvider(run, context, conversation.route)
       : undefined;
-  const quoted =
+  const digest =
     conversation &&
     provider &&
-    scrubDebriefText(debriefConversation(provider, conversation.transcript), options);
+    debriefConversation(provider, request.prompt, conversation.transcript);
+  const quoted = digest && scrubDebriefText(digest, options);
   if (!provider || !quoted)
     return settleTaskDebrief(
       request,
       'unsupported',
-      'A matching conversation and an authorized provider for its model are required.',
+      'A matching conversation and an authorized provider whose model can hold it are required.',
     );
   await commitRunTaskDebrief(
     run.id,

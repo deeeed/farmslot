@@ -27,7 +27,7 @@ import { readResultPackageManifest } from '../evals/package-store.js';
 import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
 import { readArchivedTranscript, readBoundedFile } from '../runners/debrief-context.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
-import { getAllRuns, getRunWithArchived } from '../runs/store.js';
+import { getAllRuns, getRun } from '../runs/store.js';
 
 import { runEpisodeDir } from './run-episode.js';
 import { buildTranscriptDigest, clipBlock, type TranscriptDigest } from './transcript-digest.js';
@@ -79,16 +79,19 @@ async function slotReleased(slotId: string, runId: string): Promise<boolean> {
   return !!slot && !ownsRunSlotCleanup(slot, runId) && slot.handoff_run_id !== runId;
 }
 
-/** The trial once it may be debriefed, or what it still lacks. `onDemand` needs no opt-in. */
-async function debriefSubject(
-  runId: string,
-  onDemand: boolean,
-): Promise<DebriefSubject | Exclude<PostFreezeDebriefResult, { status: 'recorded' }>> {
-  const skipped = (reason: string) => ({ status: 'skipped' as const, reason });
-  const run = await getRunWithArchived(runId);
+type NotDue = Exclude<PostFreezeDebriefResult, { status: 'recorded' }>;
+
+const skipped = (reason: string) => ({ status: 'skipped' as const, reason });
+
+/** An operator's request for one end of a trial, by its identity; `any` takes the current end. */
+type Asked = { identity: string } | 'any' | undefined;
+
+/** The frozen end of a trial that wants a debrief, or what it still lacks. */
+async function trialEnd(runId: string, asked: Asked): Promise<DebriefSubject | NotDue> {
+  const notAsked = skipped('the trial did not ask for a debrief');
+  const run = getRun(runId);
   const experiment = run?.engineState?.evalExperiment;
-  if (!run || !experiment || !(onDemand || experiment.postFreezeDebrief))
-    return skipped('the trial did not ask for a debrief');
+  if (!run || !experiment || !(asked || experiment.postFreezeDebrief)) return notAsked;
   if (!isTerminalRunStatus(run.status)) return skipped(`the run is still ${run.status}`);
   const first = experiment.blind?.firstOutput;
   if (!first) return skipped('the trial has no frozen first output');
@@ -98,13 +101,21 @@ async function debriefSubject(
   // so it cannot change the package or a grade recorded later.
   const candidate = await readResultPackageManifest(experiment.packagePath);
   if (candidate.status !== 'final') return skipped('its package is not final');
-  if (run.slotId && !(await slotReleased(run.slotId, run.id)))
-    return { status: 'waiting', slotId: run.slotId };
   const generation = run.engineState?.generation ?? 0;
   const identity = createHash('sha256')
     .update([generation, first.diffSha256, candidate.packageHash].join(':'))
     .digest('hex');
-  return { run, candidate, identity };
+  // A request for an earlier end does not cover a replay that opted out.
+  const covered = asked === 'any' || asked?.identity === identity;
+  return covered || experiment.postFreezeDebrief ? { run, candidate, identity } : notAsked;
+}
+
+/** The trial once it may be debriefed, or what it still lacks. */
+async function debriefSubject(runId: string, asked: Asked): Promise<DebriefSubject | NotDue> {
+  const end = await trialEnd(runId, asked);
+  if ('status' in end) return end;
+  const { slotId } = end.run;
+  return !slotId || (await slotReleased(slotId, runId)) ? end : { status: 'waiting', slotId };
 }
 
 const attemptMarker = (runId: string, identity: string) =>
@@ -122,7 +133,7 @@ async function claimAttempt(marker: string): Promise<boolean> {
   }
 }
 
-const ATTEMPTED = { status: 'skipped' as const, reason: 'its debrief was already attempted' };
+const ATTEMPTED = skipped('its debrief was already attempted');
 
 /** What an earlier attempt left: its interview, or only that it was made. */
 async function attemptOutcome(
@@ -273,39 +284,38 @@ function scrub(text: string): string {
 /** Debriefs one trial, or says why it is not due. Throws when a due debrief fails. */
 export async function runPostFreezeDebrief(
   runId: string,
-  { ask = askClaude, onDemand = false }: { ask?: Ask; onDemand?: boolean } = {},
+  { ask = askClaude, asked }: { ask?: Ask; asked?: Asked } = {},
 ): Promise<PostFreezeDebriefResult> {
-  const subject = await debriefSubject(runId, onDemand);
+  const subject = await debriefSubject(runId, asked);
   if ('status' in subject) return subject;
   const { run, candidate, identity } = subject;
   const marker = attemptMarker(runId, identity);
   if (existsSync(marker)) return ATTEMPTED;
   const digest = buildTranscriptDigest(await workerTranscripts(run));
   if (!digest.text) throw new Error('The worker transcript has no readable conversation.');
-  const { diffText } = await readEvalReviewContribution(run);
+  // Verifying a supplied answer pins its bundle on the run it is given; the stored run stays as it is.
+  const { diffText } = await readEvalReviewContribution(structuredClone(run));
   const learnings = await readLearnings(run, candidate);
   const prompt = scrub(buildPrompt({ run, candidate, patch: diffText, learnings, digest }));
-  // A replay can take the trial back during any of these reads and the call itself.
-  const unchanged = async () => {
-    const latest = await debriefSubject(runId, onDemand);
-    return !('status' in latest) && latest.identity === identity;
-  };
-  // The trial is debriefed when it ends again; an end with the same output gets its attempt back.
-  const superseded = async () => {
-    await rm(marker, { force: true });
-    return { status: 'skipped' as const, reason: 'the trial was reopened' };
-  };
+  const sameEnd = (latest: DebriefSubject | NotDue) =>
+    !('status' in latest) && latest.identity === identity;
+  const reopened = skipped('the trial was reopened');
   const { runInterviewRecord } = await import('../methods/run/traces.js');
   if (!(await claimAttempt(marker))) return ATTEMPTED;
   try {
-    if (!(await unchanged())) return await superseded();
+    // A replay can take the trial back during the reads above. It gets its own attempt.
+    if (!sameEnd(await debriefSubject(runId, asked))) {
+      await rm(marker, { force: true });
+      return reopened;
+    }
   } catch (error) {
     // Nothing was asked yet, so a later request may still try.
     await rm(marker, { force: true });
     throw error;
   }
   const answer = await ask(prompt);
-  if (!(await unchanged())) return superseded();
+  // The call is made, so the marker stays. Only a replay voids the answer: storing it needs no slot.
+  if (!sameEnd(await trialEnd(runId, asked))) return reopened;
   const header = [
     '---',
     'schema: farmslot-post-freeze-debrief-v1',
@@ -328,10 +338,10 @@ export async function runPostFreezeDebrief(
   return { status: 'recorded', file };
 }
 
-/** Queued trials, and whether an operator asked for the debrief. */
-const requested = new Map<string, boolean>();
+/** Queued trials, each with the operator's request for it, if any. */
+const requested = new Map<string, Asked>();
 /** Trials due but for their slot, re-checked when the slot status is next written. */
-const waiting = new Map<string, { slotId: string; onDemand: boolean }>();
+const waiting = new Map<string, { slotId: string; asked: Asked }>();
 let watchingSlots = false;
 let queue: Promise<void> = Promise.resolve();
 /**
@@ -342,10 +352,10 @@ const detached = new AsyncResource('PostFreezeDebrief');
 
 /** Never rejects: a trial whose slot cannot be read keeps waiting for the next status write. */
 async function requestReleased(): Promise<void> {
-  for (const [runId, { slotId, onDemand }] of waiting) {
+  for (const [runId, { slotId, asked }] of waiting) {
     try {
       if (!(await slotReleased(slotId, runId)) || !waiting.delete(runId)) continue;
-      void requestPostFreezeDebrief(runId, onDemand);
+      void requestPostFreezeDebrief(runId, asked);
     } catch (error) {
       console.error(
         `[post-freeze-debrief] ${runId} slot check failed: ${(error as Error).message}`,
@@ -354,8 +364,8 @@ async function requestReleased(): Promise<void> {
   }
 }
 
-function waitForRelease(runId: string, slotId: string, onDemand: boolean): void {
-  waiting.set(runId, { slotId, onDemand });
+function waitForRelease(runId: string, slotId: string, asked: Asked): void {
+  waiting.set(runId, { slotId, asked });
   if (watchingSlots) return;
   watchingSlots = true;
   onStatusCommit(() => {
@@ -370,12 +380,12 @@ function describe(result: PostFreezeDebriefResult): string {
 }
 
 async function settle(runId: string): Promise<void> {
-  const onDemand = requested.get(runId) === true;
+  const asked = requested.get(runId);
   // From here a new request is for a later end of the trial and must queue its own pass.
   requested.delete(runId);
   try {
-    const result = await runPostFreezeDebrief(runId, { onDemand });
-    if (result.status === 'waiting') waitForRelease(runId, result.slotId, onDemand);
+    const result = await runPostFreezeDebrief(runId, { asked });
+    if (result.status === 'waiting') waitForRelease(runId, result.slotId, asked);
     console.log(`[post-freeze-debrief] ${runId}: ${describe(result)}`);
   } catch (error) {
     // The trial's grade and slot are already settled and stay as they are.
@@ -386,11 +396,11 @@ async function settle(runId: string): Promise<void> {
 }
 
 /** Queues a debrief behind the caller, one at a time; its failure is logged and changes nothing. */
-export function requestPostFreezeDebrief(runId: string, onDemand = false): Promise<void> {
-  const queued = requested.get(runId);
-  // An operator's request upgrades a queued automatic one, which could otherwise be skipped.
-  requested.set(runId, onDemand || queued === true);
-  if (queued !== undefined) return queue;
+export function requestPostFreezeDebrief(runId: string, asked?: Asked): Promise<void> {
+  const queued = requested.has(runId);
+  // An operator's request joins a queued automatic one, which could otherwise be skipped.
+  requested.set(runId, asked ?? requested.get(runId));
+  if (queued) return queue;
   return detached.runInAsyncScope(() => {
     queue = queue.then(() => settle(runId));
     return queue;
@@ -402,12 +412,12 @@ export function requestPostFreezeDebrief(runId: string, onDemand = false): Promi
  * first, so a trial that can no longer be debriefed is refused here and not only in the log.
  */
 export async function startTrialDebrief(runId: string): Promise<EvalTrialDebriefResult> {
-  const subject = await debriefSubject(runId, true);
+  const subject = await debriefSubject(runId, 'any');
   if ('status' in subject) return { runId, ...subject };
   const outcome = await attemptOutcome(attemptMarker(runId, subject.identity));
   if (outcome) return { runId, ...outcome };
   await workerTranscripts(subject.run);
-  void requestPostFreezeDebrief(runId, true);
+  void requestPostFreezeDebrief(runId, { identity: subject.identity });
   return { runId, status: 'queued' };
 }
 
