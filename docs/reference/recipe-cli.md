@@ -898,6 +898,7 @@ Options:
   --step <number>
   --from <path>
   --detach
+  --timeout <seconds>
   --var <key=value>              Subtask template variable (default: [])
 ```
 
