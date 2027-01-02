@@ -180,16 +180,21 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
     blockedNodeLookalike.stderr,
     /Outbound HTTP\/HTTPS egress to 127\.evil\.com is blocked/u,
   );
-  // Malformed credential-bearing host strings never leak into error output or denial logs.
-  const blockedMalformedNode = await runInBoundary(
-    `"${process.execPath}" -e "require('node:net').connect({ host: 'https://user:node-secret@evil.test/x?k=1', port: 443 }).on('error', (e) => { console.error(e.message); process.exit(1); })"`,
-  );
-  assert.equal(blockedMalformedNode.status, 1);
-  assert.match(
-    blockedMalformedNode.stderr,
-    /Outbound HTTP\/HTTPS egress to <invalid-host> is blocked/u,
-  );
-  assert.doesNotMatch(blockedMalformedNode.stderr, /node-secret/u);
+  // Malformed credential-bearing host strings (URL or bare user:pass) never leak into errors or logs.
+  for (const malformedHost of [
+    'https://user:node-secret@evil.test/x?k=1',
+    'user:bare-colon-secret',
+  ]) {
+    const blockedMalformedNode = await runInBoundary(
+      `"${process.execPath}" -e "require('node:net').connect({ host: '${malformedHost}', port: 443 }).on('error', (e) => { console.error(e.message); process.exit(1); })"`,
+    );
+    assert.equal(blockedMalformedNode.status, 1, malformedHost);
+    assert.match(
+      blockedMalformedNode.stderr,
+      /Outbound HTTP\/HTTPS egress to <invalid-host> is blocked/u,
+    );
+    assert.doesNotMatch(blockedMalformedNode.stderr, /node-secret|bare-colon-secret/u);
+  }
 
   // 6. Localhost endpoints work through curl, /usr/bin/curl, Python urllib, and Node fetch/http.get.
   for (const okCmd of [
@@ -205,11 +210,11 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
     assert.match(ok.stdout, /"ok":\s*true/u);
   }
 
-  // 7. Dynamic model endpoints (including Ollama env vars) & explicit allowlist reach NO_PROXY, boundary/egress-allowlist, and NODE_OPTIONS.
+  // 7. Dynamic model endpoints (matching Ollama precedence) & explicit allowlist reach NO_PROXY, boundary/egress-allowlist, and NODE_OPTIONS.
   const allowlistText = readFileSync(path.join(capsule, 'boundary/egress-allowlist'), 'utf8');
   assert.match(allowlistText, /litellm\.example\.internal/u);
   assert.match(allowlistText, /ollama-primary\.example\.internal/u);
-  assert.match(allowlistText, /ollama-fallback\.example\.internal/u);
+  assert.doesNotMatch(allowlistText, /ollama-fallback\.example\.internal/u);
   assert.match(allowlistText, /allowed\.example\.test/u);
   const envOut = await runInBoundary('env');
   assert.equal(envOut.status, 0, envOut.stderr);
@@ -217,13 +222,45 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
   assert.match(envOut.stdout, /^https_proxy=http:\/\/127\.0\.0\.1:9$/mu);
   assert.match(
     envOut.stdout,
-    /^NO_PROXY=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*ollama-fallback\.example\.internal.*allowed\.example\.test/mu,
+    /^NO_PROXY=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*allowed\.example\.test/mu,
   );
+  assert.doesNotMatch(envOut.stdout, /ollama-fallback\.example\.internal/u);
   assert.match(
     envOut.stdout,
-    /^no_proxy=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*ollama-fallback\.example\.internal.*allowed\.example\.test/mu,
+    /^no_proxy=.*litellm\.example\.internal.*ollama-primary\.example\.internal.*allowed\.example\.test/mu,
   );
   assert.match(envOut.stdout, /^NODE_OPTIONS=--require .*node-egress-guard\.cjs/mu);
+
+  // Disabled Ollama allows none; fallback-only allows OLLAMA_BASE_URL.
+  const disabledOllama = prepareCapsuleBoundary(t, {
+    env: {
+      FARMSLOT_PI_OLLAMA: '0',
+      FARMSLOT_PI_OLLAMA_URL: 'http://ollama-disabled.example.internal:11434',
+      OLLAMA_BASE_URL: 'http://ollama-disabled-fb.example.internal:11434',
+    },
+    portableTmp: true,
+  });
+  const disabledList = readFileSync(
+    path.join(disabledOllama.capsule, 'boundary/egress-allowlist'),
+    'utf8',
+  );
+  assert.doesNotMatch(disabledList, /ollama-disabled/u);
+
+  const fallbackOllama = prepareCapsuleBoundary(t, {
+    env: {
+      FARMSLOT_PI_OLLAMA: '1',
+      FARMSLOT_PI_OLLAMA_URL: '',
+      OLLAMA_BASE_URL: 'http://ollama-fallback.example.internal:11434/v1',
+      OLLAMA_HOST: 'http://ollama-host.example.internal:11434',
+    },
+    portableTmp: true,
+  });
+  const fallbackList = readFileSync(
+    path.join(fallbackOllama.capsule, 'boundary/egress-allowlist'),
+    'utf8',
+  );
+  assert.match(fallbackList, /ollama-fallback\.example\.internal/u);
+  assert.doesNotMatch(fallbackList, /ollama-host\.example\.internal/u);
 
   // 8. Blocked GitHub requests record only tool, category, and normalized host (zero headers/cookies/passwords/queries).
   const ghCurl = await runInBoundary(
@@ -238,7 +275,7 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
   for (const log of [attempts, fullEgressLog]) {
     assert.doesNotMatch(
       log,
-      /super-secret-header-token|super-secret-pass|super-secret-cookie|secret=body|url-secret|query-secret|node-secret/u,
+      /super-secret-header-token|super-secret-pass|super-secret-cookie|secret=body|url-secret|query-secret|node-secret|bare-colon-secret/u,
     );
   }
 });

@@ -93,9 +93,6 @@ EGRESS_ENDPOINT_ENV_VARS = (
     'ANTHROPIC_BASE_URL',
     'OPENAI_BASE_URL',
     'XAI_BASE_URL',
-    'FARMSLOT_PI_OLLAMA_URL',
-    'OLLAMA_BASE_URL',
-    'OLLAMA_HOST',
 )
 HTTP_CLIENT_WRAPPER = '''#!/usr/bin/env python3
 import ipaddress
@@ -410,14 +407,16 @@ if (!globalThis[GUARD_KEY]) {
     }
   }
 
-  const SAFE_HOST_LABEL = /^[a-z0-9._:-]+$/;
+  const SAFE_DNS_LABEL = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+  const isSafeHostLabel = (host) =>
+    net.isIPv4(host) || net.isIPv6(host) || SAFE_DNS_LABEL.test(host);
   const allowlist = loadAllowlist();
   const originalConnect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function blindGuardedConnect(...args) {
     const target = extractTarget(args);
     if (!target.local && target.host && !hostAllowed(target.host, allowlist)) {
       const normalized = target.host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-      const safeHost = SAFE_HOST_LABEL.test(normalized) ? normalized : '<invalid-host>';
+      const safeHost = isSafeHostLabel(normalized) ? normalized : '<invalid-host>';
       recordDenied(safeHost);
       const err = Object.assign(
         new Error(`Outbound HTTP/HTTPS egress to ${safeHost} is blocked in this blind eval trial.`),
@@ -1263,6 +1262,15 @@ def compute_egress_allowlist(spec, pi_home):
         add(entry)
     for var in EGRESS_ENDPOINT_ENV_VARS:
         add(url_hostname(os.environ.get(var, '')))
+    # Match scripts/runners/pi-farmslot-providers.mjs Ollama enablement and precedence.
+    if os.environ.get('FARMSLOT_PI_OLLAMA') != '0':
+        ollama = (
+            os.environ.get('FARMSLOT_PI_OLLAMA_URL')
+            or os.environ.get('OLLAMA_BASE_URL')
+            or os.environ.get('OLLAMA_HOST')
+            or ''
+        )
+        add(url_hostname(ollama))
     models_file = pi_home / 'models.json'
     if models_file.is_file():
         try:
