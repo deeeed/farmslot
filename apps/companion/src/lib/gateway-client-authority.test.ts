@@ -843,10 +843,10 @@ test('a slow visual judgment remains pending until its response or disconnection
 test(
   'a background pause is flagged before its disconnect and cleared before the reconnect',
   { timeout: 4000 },
-  async () => {
+  async (t) => {
     const original = globalThis.WebSocket;
     Object.assign(globalThis, { WebSocket: Socket });
-    const { GatewayClient } = await import('./gateway-client');
+    const { COMPANION_BACKGROUND_GRACE_MS, GatewayClient } = await import('./gateway-client');
     const client = new GatewayClient('ws://localhost:19778', { token: 'admin' });
     const seen: Array<{ state: string; paused: boolean }> = [];
     try {
@@ -855,13 +855,309 @@ test(
       socket.open();
       socket.response(socket.sent[0].id, auth('admin', 'farm'));
       await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
       client.onConnectionChange((state) => seen.push({ state, paused: client.backgroundPaused }));
       appStateListeners.forEach((listener) => listener('background'));
+      t.mock.timers.tick(COMPANION_BACKGROUND_GRACE_MS);
       appStateListeners.forEach((listener) => listener('active'));
       assert.deepEqual(seen.slice(0, 2), [
         { state: 'disconnected', paused: true },
         { state: 'connecting', paused: false },
       ]);
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'brief background switches keep a healthy socket warm and probe it on return without reconnecting',
+  { timeout: 4000 },
+  async (t) => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { COMPANION_BACKGROUND_GRACE_MS, GatewayClient } = await import('./gateway-client');
+    const client = new GatewayClient('ws://localhost:19784', { token: 'admin' });
+    const states: string[] = [];
+    try {
+      client.connect();
+      const socket = Socket.sockets.at(-1)!;
+      socket.open();
+      socket.response(socket.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      const opened = Socket.sockets.length;
+      client.onConnectionChange((state) => states.push(state));
+      const read = client.request('test.read', {}, 60_000);
+      appStateListeners.forEach((listener) => listener('background'));
+      t.mock.timers.tick(COMPANION_BACKGROUND_GRACE_MS - 1_000);
+      assert.equal(client.backgroundPaused, false);
+      assert.equal(socket.readyState, Socket.OPEN);
+      appStateListeners.forEach((listener) => listener('active'));
+      await settle();
+      assert.equal(Socket.sockets.length, opened, 'brief switch keeps the open socket');
+      assert.deepEqual(states, [], 'connection state never dropped');
+      const ping = socket.sent.at(-1)!;
+      assert.equal(ping.method, Methods.GATEWAY_PING, 'return probes liveness');
+      socket.response(ping.id, { ok: true, serverTimeMs: Date.now() });
+      const pending = socket.sent.find(({ method }) => method === 'test.read')!;
+      socket.response(pending.id, { kept: true });
+      assert.deepEqual(await read, { kept: true });
+      // Grace timer must be cancelled so staying active past the window never pauses the socket.
+      t.mock.timers.tick(COMPANION_BACKGROUND_GRACE_MS);
+      assert.equal(client.backgroundPaused, false);
+      assert.equal(socket.readyState, Socket.OPEN);
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'an OS socket close during the brief background grace window pauses without background retries',
+  { timeout: 4000 },
+  async (t) => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const client = new GatewayClient('ws://localhost:19785', { token: 'admin' });
+    try {
+      client.connect();
+      const first = Socket.sockets.at(-1)!;
+      first.open();
+      first.response(first.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      const opened = Socket.sockets.length;
+      appStateListeners.forEach((listener) => listener('background'));
+      first.close(1006);
+      assert.equal(client.backgroundPaused, true);
+      assert.equal(client.connectionState, 'disconnected');
+      t.mock.timers.tick(60_000);
+      assert.equal(Socket.sockets.length, opened, 'no retry loop runs while backgrounded');
+      appStateListeners.forEach((listener) => listener('active'));
+      assert.equal(client.backgroundPaused, false);
+      assert.equal(Socket.sockets.length, opened + 1);
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'person-session auth prep starts while openGatewaySocket() is still connecting',
+  { timeout: 4000 },
+  async () => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const grant = personGrant();
+    let loadedBeforeOpen = false;
+    const client = new GatewayClient('ws://localhost:19786', {
+      sessionStorage: {
+        load: async () => {
+          const current = Socket.sockets.at(-1);
+          if (current && current.readyState === Socket.CONNECTING) loadedBeforeOpen = true;
+          return { session: grant.session, refreshToken: grant.refreshToken };
+        },
+        save: async () => {},
+      },
+      personSessionRequired: true,
+    });
+    try {
+      client.connect();
+      const socket = Socket.sockets.at(-1)!;
+      await settle();
+      assert.equal(loadedBeforeOpen, true, 'session restore started before socket.open()');
+      assert.equal(socket.sent.length, 0, 'no WS frame is sent before socket.open()');
+      socket.open();
+      await settle();
+      assert.equal(socket.sent[0].method, Methods.AUTH_SESSION_REFRESH);
+      socket.response(socket.sent[0].id, grant);
+      await settle();
+      assert.equal(socket.sent.at(-1)!.method, Methods.AUTH_CONNECT);
+      socket.response(socket.sent.at(-1)!.id, auth('person-owner', 'farm', 'person'));
+      await settle();
+      assert.equal(client.connectionState, 'connected');
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'switching profiles while profile A binding read is pending never sends profile A refresh token to profile B',
+  { timeout: 4000 },
+  async () => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const baseA = personGrant();
+    const baseB = personGrant();
+    const grantA = {
+      ...baseA,
+      session: { ...baseA.session, id: '1'.repeat(32) },
+      refreshToken: `fsr_${'1'.repeat(32)}_${'a'.repeat(43)}`,
+    };
+    const grantB = {
+      ...baseB,
+      session: { ...baseB.session, id: '2'.repeat(32) },
+      refreshToken: `fsr_${'2'.repeat(32)}_${'b'.repeat(43)}`,
+    };
+    let releaseSecondLoadA!: () => void;
+    let enteredSecondLoadA!: () => void;
+    const secondLoadEntered = new Promise<void>((resolve) => {
+      enteredSecondLoadA = resolve;
+    });
+    let loadCallsA = 0;
+    const client = new GatewayClient('ws://localhost:19787', {
+      sessionStorage: {
+        load: async () => {
+          loadCallsA++;
+          if (loadCallsA === 2) {
+            enteredSecondLoadA();
+            await new Promise<void>((resolve) => {
+              releaseSecondLoadA = resolve;
+            });
+          }
+          return { session: grantA.session, refreshToken: grantA.refreshToken };
+        },
+        save: async () => {},
+      },
+      personSessionRequired: true,
+    });
+    try {
+      client.connect();
+      await secondLoadEntered;
+      await client.setConnection(
+        'ws://localhost:19788',
+        {
+          sessionStorage: {
+            load: async () => ({ session: grantB.session, refreshToken: grantB.refreshToken }),
+            save: async () => {},
+          },
+          personSessionRequired: true,
+        },
+        true,
+      );
+      const socketB = Socket.sockets.at(-1)!;
+      releaseSecondLoadA();
+      await settle();
+      socketB.open();
+      await settle();
+      const refreshes = socketB.sent.filter((f) => f.method === Methods.AUTH_SESSION_REFRESH);
+      assert.equal(refreshes.length, 1);
+      assert.deepEqual(refreshes[0].params, { refreshToken: grantB.refreshToken });
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'reconnecting during a delayed grant save sends only one auth.connect on the replacement socket',
+  { timeout: 4000 },
+  async () => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const grant = personGrant();
+    let releaseSave!: () => void;
+    const client = new GatewayClient('ws://localhost:19789', {
+      sessionStorage: {
+        load: async () => ({ session: grant.session, refreshToken: grant.refreshToken }),
+        save: () =>
+          new Promise<void>((resolve) => {
+            releaseSave = resolve;
+          }),
+      },
+      personSessionRequired: true,
+    });
+    try {
+      client.connect();
+      const first = Socket.sockets.at(-1)!;
+      first.open();
+      await settle();
+      first.response(first.sent[0].id, grant);
+      await settle();
+      client.reconnect();
+      const second = Socket.sockets.at(-1)!;
+      second.open();
+      await settle();
+      releaseSave();
+      await settle();
+      await settle();
+      const authConnects = second.sent.filter((f) => f.method === Methods.AUTH_CONNECT);
+      assert.equal(authConnects.length, 1, 'stale attempt must not send a duplicate auth.connect');
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'policy revocation (1008) during the brief background grace window still clears authority and HTTP headers',
+  { timeout: 4000 },
+  async (t) => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const client = new GatewayClient('ws://localhost:19790', { token: 'admin' });
+    try {
+      client.connect();
+      const socket = Socket.sockets.at(-1)!;
+      socket.open();
+      socket.response(socket.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      appStateListeners.forEach((listener) => listener('background'));
+      socket.close(1008);
+      assert.equal(client.backgroundPaused, true);
+      assert.equal(client.authenticatedPrincipal, null);
+      assert.equal(client.workspaceAccess, 'none');
+      assert.deepEqual(client.httpAuthHeaders, {});
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  'backgrounding during an unanswered wake ping pauses on retirement instead of opening a socket in the background',
+  { timeout: 4000 },
+  async (t) => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const { GATEWAY_WAKE_PING_DEADLINE_MS } = await import('@farmslot/protocol');
+    const client = new GatewayClient('ws://localhost:19791', { token: 'admin' });
+    try {
+      client.connect();
+      const socket = Socket.sockets.at(-1)!;
+      socket.open();
+      socket.response(socket.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+      const opened = Socket.sockets.length;
+      client.wake();
+      assert.equal(socket.sent.at(-1)!.method, Methods.GATEWAY_PING);
+      appStateListeners.forEach((listener) => listener('background'));
+      t.mock.timers.tick(GATEWAY_WAKE_PING_DEADLINE_MS + 1_000);
+      await settle();
+      assert.equal(client.backgroundPaused, true);
+      assert.equal(client.connectionState, 'disconnected');
+      assert.equal(
+        Socket.sockets.length,
+        opened,
+        'must not open a replacement socket while backgrounded',
+      );
     } finally {
       client.disconnect();
       Object.assign(globalThis, { WebSocket: original });
@@ -907,12 +1203,12 @@ test(
 );
 
 test(
-  "'background' closes the socket, even after 'inactive', and 'active' opens exactly one",
+  "real 'background' past the grace window closes the socket, even after 'inactive', and 'active' opens exactly one",
   { timeout: 4000 },
-  async () => {
+  async (t) => {
     const original = globalThis.WebSocket;
     Object.assign(globalThis, { WebSocket: Socket });
-    const { GatewayClient } = await import('./gateway-client');
+    const { COMPANION_BACKGROUND_GRACE_MS, GatewayClient } = await import('./gateway-client');
     const client = new GatewayClient('ws://localhost:19783', { token: 'admin' });
     try {
       client.connect();
@@ -920,9 +1216,12 @@ test(
       first.open();
       first.response(first.sent[0].id, auth('admin', 'farm'));
       await settle();
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
       const opened = Socket.sockets.length;
       for (const state of ['inactive', 'background'] as const)
         appStateListeners.forEach((listener) => listener(state));
+      assert.equal(first.readyState, Socket.OPEN, 'still within the brief grace window');
+      t.mock.timers.tick(COMPANION_BACKGROUND_GRACE_MS);
       assert.equal(first.readyState, 3);
       assert.equal(client.backgroundPaused, true);
       assert.equal(client.connectionState, 'disconnected');
