@@ -519,15 +519,25 @@ test('postFreezeDebrief is stored on the trial without changing its candidate id
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const start = (trialId: string, extra: Partial<EvalTrialStartParams> = {}) =>
     evalTrialStart({ ...trialParams(experimentManifestPath), trialId, ...extra }, () => {});
-  const plain = await start('plain');
-  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, undefined);
-  await start('off', { postFreezeDebrief: false });
-  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, undefined);
-  await assert.rejects(start('plain', { postFreezeDebrief: true }), /conflicts with retained/u);
-  const debriefed = await start('debriefed', { postFreezeDebrief: true });
-  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, true);
-  assert.equal(debriefed.candidateStrategyFingerprint, plain.candidateStrategyFingerprint);
-  assert.equal((await start('debriefed', { postFreezeDebrief: true })).deduped, true);
+  const fingerprints = new Set<string>();
+  // The store fixture holds one run, so each trial is retried before the next one starts.
+  for (const [trialId, requested, debriefed] of [
+    ['default', undefined, true],
+    ['on', true, true],
+    ['off', false, false],
+  ] as const) {
+    const started = await start(trialId, { postFreezeDebrief: requested });
+    fingerprints.add(started.candidateStrategyFingerprint);
+    const stored = requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief;
+    assert.equal(stored, debriefed || undefined, trialId);
+    assert.equal((await start(trialId)).deduped, true, 'an unset option keeps what was started');
+    assert.equal((await start(trialId, { postFreezeDebrief: debriefed })).deduped, true);
+    await assert.rejects(
+      start(trialId, { postFreezeDebrief: !debriefed }),
+      /conflicts with retained trial/u,
+    );
+  }
+  assert.equal(fingerprints.size, 1);
   const invalid = { ...trialParams(experimentManifestPath) };
   Object.assign(invalid, { postFreezeDebrief: 'yes' });
   await assert.rejects(

@@ -17,7 +17,8 @@ const { invalidateLLMConfig } = await import('../llm/config.js');
 const { piModels } = await import('../llm/index.js');
 const { piDebriefRoute } = await import('../runners/debrief-context.js');
 const { makeRun } = await import('../run-engine/test-fixtures.js');
-const { askDebriefProvider, resolveDebriefProvider } = await import('./debrief-provider.js');
+const { askDebriefProvider, debriefConversation, debriefQuestion, resolveDebriefProvider } =
+  await import('./debrief-provider.js');
 
 const KEY_ENV = 'DEBRIEF_TEST_LOCAL_KEY';
 const MODEL = 'local-coder';
@@ -96,9 +97,70 @@ test('a custom pi provider answers with the key models.json gives it', async (t)
     const model = (await piModels()).getModel(provider, MODEL);
     assert.equal(model?.api, 'openai-completions');
     assert.equal(model?.baseUrl, 'http://127.0.0.1:9/v1');
-    assert.deepEqual(await resolve(provider), { kind: 'api', provider, model: MODEL });
+    assert.deepEqual(await resolve(provider), {
+      kind: 'api',
+      provider,
+      model: MODEL,
+      contextWindow: 128_000,
+      maxTokens: 16_000,
+    });
   }
   assert.equal(await resolve('sparkslit', 'undeclared-model'), undefined);
+});
+
+test('an API provider is sent the digest of a Pi transcript, cut to its context window', () => {
+  const message = (body: object) => JSON.stringify({ type: 'message', message: body });
+  const transcript = Array.from({ length: 300 }, (_, index) => [
+    message({
+      role: 'assistant',
+      content: [
+        {
+          type: 'toolCall',
+          id: `c${index}`,
+          name: 'bash',
+          arguments: { command: `step ${index} ${'x'.repeat(1_000)}` },
+        },
+      ],
+    }),
+    message({
+      role: 'toolResult',
+      toolCallId: `c${index}`,
+      toolName: 'bash',
+      isError: index === 150,
+      content: [{ type: 'text', text: index === 150 ? 'EPERM: the middle failure' : 'ok' }],
+    }),
+  ])
+    .flat()
+    .join('\n');
+  const sent = (contextWindow: number, prompt = 'PROMPT') => {
+    const maxTokens = Math.min(16_000, contextWindow / 4);
+    return debriefConversation(
+      { kind: 'api', provider: 'p', model: MODEL, contextWindow, maxTokens },
+      prompt,
+      transcript,
+    );
+  };
+  const whole = sent(1_048_576);
+  assert.ok(whole);
+  assert.equal(whole.match(/ CALL bash /gu)?.length, 300);
+  assert.match(whole, /\[RESULT bash FAILED L302\]\nEPERM: the middle failure/u);
+  const cli = debriefConversation({ kind: 'claude-cli', model: 'opus' }, 'PROMPT', transcript);
+  assert.equal(whole, cli);
+  assert.match(debriefQuestion('PROMPT', whole), /\(transcript digest\):\n\[T1 CALL bash L1\]/u);
+  for (const [contextWindow, prompt] of [
+    [128_000, 'PROMPT'],
+    [128_000, 'p'.repeat(64 * 1024)],
+    [32_768, 'PROMPT'],
+  ] as const) {
+    const cut = sent(contextWindow, prompt);
+    assert.ok(cut);
+    const readable = (contextWindow - Math.min(16_000, contextWindow / 4)) * 2.5;
+    assert.ok(Buffer.byteLength(debriefQuestion(prompt, cut)) <= readable);
+    assert.match(cut, /DIGEST TRUNCATED/u);
+    assert.match(cut, /EPERM: the middle failure/u);
+  }
+  assert.equal(sent(8_192), undefined, 'a window that cannot hold the evidence is not asked');
+  assert.equal(sent(32_768, 'p'.repeat(64 * 1024)), undefined);
 });
 
 test('models.json edits apply to the next lookup', async (t) => {
@@ -267,6 +329,7 @@ test('a debrief is asked over the custom provider endpoint and its key is not lo
       models: [
         { id: MODEL, reasoning: true, compat: { supportsStore: false } },
         { id: 'small', maxTokens: 4096 },
+        { id: 'narrow', contextWindow: 32_768 },
       ],
     }),
   });
@@ -294,6 +357,10 @@ test('a debrief is asked over the custom provider endpoint and its key is not lo
   assert.ok(small);
   await askDebriefProvider(small, 'What happened?');
   assert.equal(requests[1]?.body.max_tokens, 4096);
+  const narrow = await resolve('sparkslive', 'narrow');
+  assert.ok(narrow);
+  await askDebriefProvider(narrow, 'What happened?');
+  assert.equal(requests[2]?.body.max_tokens, 8192, 'the answer leaves room for the question');
 });
 
 test('an API answer is unfenced, and a cut or ambiguous one is refused', async (t) => {

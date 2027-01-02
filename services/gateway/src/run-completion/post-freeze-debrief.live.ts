@@ -59,11 +59,11 @@ test('real Claude started without the isolation flags is refused', async (t) => 
 
 test('a real debrief waits for the grade, then is recorded', async (t) => {
   const { run, interviews } = await frozenTrial(t, { postFreezeDebrief: true });
-  assert.equal((await runPostFreezeDebrief(run.id, ask)).status, 'skipped');
+  assert.equal((await runPostFreezeDebrief(run.id, { ask })).status, 'skipped');
   updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
-  assert.equal((await runPostFreezeDebrief(run.id, ask)).status, 'skipped');
+  assert.equal((await runPostFreezeDebrief(run.id, { ask })).status, 'skipped');
   await finalizeEvalResultPackageForRun(getRun(run.id)!);
-  assert.deepEqual(await runPostFreezeDebrief(run.id, ask), {
+  assert.deepEqual(await runPostFreezeDebrief(run.id, { ask }), {
     status: 'recorded',
     file: '001-debrief.md',
   });

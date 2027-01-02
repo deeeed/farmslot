@@ -130,6 +130,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `eval.experiment.create`                | admin                |                                                                                    |
 | `eval.suite.cap.get`                    | admin                |                                                                                    |
 | `eval.suite.cap.update`                 | admin                |                                                                                    |
+| `eval.trial.debrief`                    | admin                |                                                                                    |
 | `eval.trial.result.get`                 | admin                |                                                                                    |
 | `eval.trial.start`                      | admin                |                                                                                    |
 | `family.observability.get`              | admin                | scans and reads task artifacts by pathname                                         |

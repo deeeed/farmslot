@@ -1,0 +1,2 @@
+- Add `eval.trial.debrief` with `EvalTrialDebriefParams` and `EvalTrialDebriefResult`.
+- `eval.trial.start` `postFreezeDebrief` now defaults to true; pass `false` to opt out.

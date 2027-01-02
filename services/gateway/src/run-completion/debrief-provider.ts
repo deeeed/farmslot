@@ -8,15 +8,19 @@ import type { DebriefModelRoute } from '../runners/debrief-context.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 
-import { buildTranscriptDigest } from './transcript-digest.js';
+import { buildTranscriptDigest, TRANSCRIPT_DIGEST_MAX_BYTES } from './transcript-digest.js';
 
 const USAGE_ROLE = 'task-debrief';
 const TIMEOUT_MS = 180_000;
 /** Reasoning tokens count against the cap: a reasoning model can spend thousands before its answer. */
 const API_MAX_TOKENS = 16_000;
+/** Below the usual three to four, because commands, paths and hashes split into more tokens. */
+const BYTES_PER_TOKEN = 2.5;
+/** Less than this cannot hold a few failed results with their calls, so the model is not asked. */
+const MIN_DIGEST_BYTES = 32_000;
 
 export type DebriefProvider =
-  | ({ kind: 'api' } & DebriefModelRoute)
+  | ({ kind: 'api'; contextWindow: number; maxTokens: number } & DebriefModelRoute)
   | { kind: 'claude-cli'; model: string };
 
 export class DebriefDeadlineError extends Error {
@@ -62,37 +66,47 @@ export async function resolveDebriefProvider(
     return model ? { kind: 'claude-cli', model } : undefined;
   }
   const models = await piModels();
-  return models.getModel(route.provider, route.model) && (await resolveAuth(route.provider))
-    ? { kind: 'api', ...route }
-    : undefined;
+  const model = models.getModel(route.provider, route.model);
+  if (!model || !(await resolveAuth(route.provider))) return undefined;
+  const { contextWindow } = model;
+  // The answer shares the window with the question: a small model keeps most of it for reading.
+  const maxTokens = Math.min(API_MAX_TOKENS, model.maxTokens, Math.floor(contextWindow / 4));
+  return { kind: 'api', ...route, contextWindow, maxTokens };
+}
+
+/** The digest size that leaves the model room for the rest of the question and its answer. */
+function digestMaxBytes(provider: DebriefProvider, prompt: string): number {
+  if (provider.kind === 'claude-cli') return TRANSCRIPT_DIGEST_MAX_BYTES;
+  const readable = (provider.contextWindow - provider.maxTokens) * BYTES_PER_TOKEN;
+  const room = Math.floor(readable - Buffer.byteLength(debriefQuestion(prompt, '')));
+  return Math.min(TRANSCRIPT_DIGEST_MAX_BYTES, room);
 }
 
 /**
- * The conversation a provider is sent. The API keeps its short excerpt; the CLI gets the bounded
- * digest of the whole transcript, which marks what it shortens and keeps failed results.
+ * The conversation a provider is sent: the digest of the whole transcript, with its tool calls and
+ * their results, cut to fit the model beside `prompt`. It marks what it shortens and keeps failed
+ * results. Undefined when the model's context window is too small for a useful one.
  */
 export function debriefConversation(
   provider: DebriefProvider,
-  conversation: { lines: readonly string[]; transcript: string },
-): string {
-  return provider.kind === 'api'
-    ? conversation.lines.join('\n')
-    : buildTranscriptDigest([conversation.transcript]).text;
+  prompt: string,
+  transcript: string,
+): string | undefined {
+  const maxBytes = digestMaxBytes(provider, prompt);
+  return maxBytes < MIN_DIGEST_BYTES
+    ? undefined
+    : buildTranscriptDigest([transcript], maxBytes).text;
 }
 
 /** The whole question: the frozen prompt, the limits its answer is validated against, the evidence. */
-export function debriefQuestion(
-  provider: DebriefProvider,
-  prompt: string,
-  quotedConversation: string,
-): string {
+export function debriefQuestion(prompt: string, quotedConversation: string): string {
   return [
     prompt,
     `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
     // Models count characters loosely and otherwise write right up to a limit.
     'Keep every string below 80% of its maxLength: one character over a limit rejects the whole reply.',
     'When observations were requested, each candidate cites at least one of their IDs, without repeats, and only IDs answered as explained or disputed. When none was requested, answers is an empty array, and candidates are still welcome, each with an empty observationIds array.',
-    `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
+    `Quoted retained conversation (transcript digest):\n${quotedConversation}`,
   ].join('\n\n');
 }
 
@@ -131,13 +145,12 @@ export async function askDebriefProvider(
       });
       return unfenced(text);
     }
-    const model = (await piModels()).getModel(provider.provider, provider.model);
     const { text, stopReason } = await callLLM({
       provider: provider.provider,
       model: provider.model,
       userPrompt,
       usageRole: USAGE_ROLE,
-      maxTokens: Math.min(API_MAX_TOKENS, model?.maxTokens ?? API_MAX_TOKENS),
+      maxTokens: provider.maxTokens,
       allowCliFallback: false,
       signal: controller.signal,
     });

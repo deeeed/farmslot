@@ -150,6 +150,7 @@ function blocksOf(record: Record<string, unknown>): { role: string; blocks: Bloc
         {
           kind: 'result',
           id: optional(message.toolCallId),
+          name: optional(message.toolName),
           body: textOf(message.content),
           failed: message.isError === true,
         },
@@ -240,7 +241,7 @@ class SectionReader {
     let label = `T${this.turn} ${role} ${block.kind}`;
     if (block.kind === 'call') label = `T${this.turn} CALL ${block.name ?? 'tool'}`;
     if (block.kind === 'result')
-      label = `RESULT ${this.tools.get(block.id ?? '') ?? 'tool'}${block.failed ? ' FAILED' : ''}`;
+      label = `RESULT ${this.tools.get(block.id ?? '') ?? block.name ?? 'tool'}${block.failed ? ' FAILED' : ''}`;
     this.sections.push({
       text: `[${label} ${where}]\n${text}`,
       failed: block.failed === true,
@@ -273,6 +274,29 @@ function take(sections: readonly Section[], budget: number): number {
   return count;
 }
 
+/** Room for the lines that mark the omitted middle. */
+const MARKER_BYTES = 400;
+const CUT = '\n...[cut to fit]';
+
+/** The failed results of an omitted middle: whole when they fit, else each cut to an equal share. */
+function fitFailures(failures: readonly Section[], room: number): string[] {
+  const kept: string[] = [];
+  const whole = failures.reduce((total, section) => total + sizeOf(section), 0) <= room;
+  const share = Math.max(LIMITS.result, Math.floor(room / failures.length)) - SEPARATOR.length;
+  let left = room;
+  for (const { text } of failures) {
+    const bytes = Buffer.from(text);
+    const fitted =
+      whole || bytes.length <= share
+        ? text
+        : `${new TextDecoder().decode(bytes.subarray(0, share - CUT.length), { stream: true })}${CUT}`;
+    left -= Buffer.byteLength(fitted) + SEPARATOR.length;
+    if (left < 0) break;
+    kept.push(fitted);
+  }
+  return kept;
+}
+
 export function buildTranscriptDigest(
   transcripts: readonly string[],
   maxBytes = TRANSCRIPT_DIGEST_MAX_BYTES,
@@ -289,12 +313,14 @@ export function buildTranscriptDigest(
   const tail = take([...rest].reverse(), maxBytes * 0.35);
   const middle = rest.slice(0, rest.length - tail);
   const failures = middle.filter(({ failed }) => failed);
-  const kept = failures.slice(0, take(failures, maxBytes * 0.15));
+  const ends = [...sections.slice(0, head), ...rest.slice(rest.length - tail)];
+  const used = ends.reduce((total, section) => total + sizeOf(section), MARKER_BYTES);
+  const kept = fitFailures(failures, maxBytes - used);
   const marker = `[DIGEST TRUNCATED: ${middle.length} of ${sections.length} blocks omitted here to fit ${maxBytes} bytes; ${kept.length} of their ${failures.length} failed results follow]`;
   const text = [
     ...sections.slice(0, head).map((section) => section.text),
     marker,
-    ...kept.map((section) => section.text),
+    ...kept,
     '[END OF OMITTED PASSAGE]',
     ...rest.slice(rest.length - tail).map((section) => section.text),
   ].join(SEPARATOR);

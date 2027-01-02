@@ -12,6 +12,7 @@ import {
   type EvalExperimentCreateParams,
   type EvalSuiteCapGetParams,
   type EvalSuiteCapUpdateParams,
+  type EvalTrialDebriefParams,
   type EvalTrialResultGetParams,
   type EvalTrialStartParams,
   type EventFrame,
@@ -80,6 +81,7 @@ import {
   evalTrialResultGet,
   evalTrialStart,
 } from '../methods/eval.js';
+import { evalTrialDebrief } from '../methods/eval/trial-debrief.js';
 import { evalArchivePurge } from '../methods/eval-archive.js';
 import {
   evalDatasetCaseUpsert,
@@ -198,6 +200,8 @@ async function routeEvalMethod(
       return handled(evalCoveragePreflight(p as EvalCoveragePreflightParams));
     case Methods.EVAL_BENCH_GET:
       return handled(readEvalBench());
+    case Methods.EVAL_TRIAL_DEBRIEF:
+      return handled(evalTrialDebrief(p as EvalTrialDebriefParams));
     case Methods.EVAL_TRIAL_RESULT_GET:
       return handled(evalTrialResultGet(p as EvalTrialResultGetParams));
     case Methods.EVAL_SUITE_CAP_GET:

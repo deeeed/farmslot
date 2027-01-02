@@ -11,25 +11,17 @@ import { createRun, deleteRun, getRun, updateRun } from '../runs/store.js';
 import {
   codexDebriefRoute,
   piDebriefRoute,
-  projectPiDebriefText,
   readRetainedDebriefConversation,
 } from './debrief-context.js';
 import { archiveRunnerSessionsForSlotRelease } from './session-archive.js';
-import { getRunnerSessionHistoryProvider } from './worker-session-history.js';
 
 test('a retained Pi model change supplies its exact provider and latest model', () => {
   const lines = [
     { type: 'model_change', provider: 'openai', modelId: 'earlier' },
     { type: 'model_change', provider: 'anthropic', modelId: 'current' },
     { type: 'message', message: { role: 'user', content: 'Why was proof rerun?' } },
-    { type: 'message', message: { role: 'toolResult', content: 'Excluded tool result.' } },
   ].map((row) => JSON.stringify(row));
   assert.deepEqual(piDebriefRoute(lines), { provider: 'anthropic', model: 'current' });
-  assert.deepEqual(
-    projectPiDebriefText(lines).map(({ text }) => text),
-    ['Why was proof rerun?'],
-  );
-  assert.equal(getRunnerSessionHistoryProvider('pi'), null);
   assert.equal(
     piDebriefRoute([...lines, '{"type":"model_change","modelId":"unknown"}']),
     undefined,

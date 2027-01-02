@@ -7,7 +7,7 @@ import {
 } from '@farmslot/protocol';
 
 import { piProviderEnvironment } from '../../../../../scripts/runners/pi-farmslot-providers.mjs';
-import { piDebriefRoute, projectPiDebriefText } from '../debrief-context.js';
+import { piDebriefRoute } from '../debrief-context.js';
 import { resolvePiBinary, resolvePiModel } from '../launch-command.js';
 import {
   parseAntigravityModelCatalog,
@@ -38,7 +38,6 @@ export const PI_RUNNER_DEFINITION: RunnerDefinition = {
     },
   },
   debriefModelRoute: piDebriefRoute,
-  debriefText: projectPiDebriefText,
   blindModelEnvironment: (model, environment) => {
     const selected = resolvePiModel(model);
     return [

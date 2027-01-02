@@ -393,15 +393,16 @@ async function awaitAnswer(
     conversation && ranOnHostLogin(run, context)
       ? await resolveDebriefProvider(run, context, conversation.route)
       : undefined;
-  const quoted =
+  const digest =
     conversation &&
     provider &&
-    scrubDebriefText(debriefConversation(provider, conversation), options);
+    debriefConversation(provider, request.prompt, conversation.transcript);
+  const quoted = digest && scrubDebriefText(digest, options);
   if (!provider || !quoted)
     return settleTaskDebrief(
       request,
       'unsupported',
-      'A matching conversation and an authorized provider for its model are required.',
+      'A matching conversation and an authorized provider whose model can hold it are required.',
     );
   await commitRunTaskDebrief(
     run.id,
@@ -417,10 +418,7 @@ async function awaitAnswer(
   if (dispatch?.taskDebrief?.status !== 'submitted')
     throw new Error('Task debrief dispatch intent was superseded.');
   try {
-    const text = await askDebriefProvider(
-      provider,
-      debriefQuestion(provider, request.prompt, quoted),
-    );
+    const text = await askDebriefProvider(provider, debriefQuestion(request.prompt, quoted));
     if (Buffer.byteLength(text) > 128 * 1024)
       return settleTaskDebrief(request, 'failed', 'The worker answer exceeded the response limit.');
     const value: unknown = JSON.parse(text);

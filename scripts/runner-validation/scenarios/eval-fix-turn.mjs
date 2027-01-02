@@ -70,6 +70,7 @@ export async function startOptedTrial(c, worker = {}) {
     model: 'gpt-6.2-sol',
     transport: 'tmux',
     reviewMaxRetries: 2,
+    postFreezeDebrief: false,
     slotId: c.slotId,
     allowedSlots: [c.slotId],
     trialId: 'one-fix',
