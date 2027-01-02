@@ -23,9 +23,10 @@ export interface RecipeInvocationDocument extends RecipeRunSource {
    * assertions and their sources do. Before 3, a ui.wait_for proved only after UI input; 3 also
    * accepts navigation and, for absence, a presence check. From 4, a claim that only app.status
    * backs is missing, a retry group keeps every assertion of its last call, and each claim states
-   * its evidence class.
+   * its evidence class. From 5, static parameter switches inside called recipes prune unreachable
+   * branches during proof planning.
    */
-  proofInferenceVersion?: 2 | 3 | typeof PROOF_INFERENCE_VERSION;
+  proofInferenceVersion?: 2 | 3 | 4 | typeof PROOF_INFERENCE_VERSION;
   recipeDigest: string;
   startedAt: string;
   params: Record<string, unknown>;

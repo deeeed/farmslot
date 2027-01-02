@@ -6,7 +6,12 @@ import {
   RECIPE_ASSERTION_ACTIONS,
 } from '@farmslot/protocol';
 
-import { reachableNodes } from '../core/graph.js';
+import {
+  projectParamsSchema,
+  reachableStaticNodes,
+  type StaticParamsSchema,
+  staticSwitchTargets,
+} from './static-switch.js';
 
 export interface ProofNode extends Record<string, unknown> {
   captureClaimBindings?: Record<string, string>;
@@ -31,16 +36,19 @@ export function captureClaimId(ac: string, bindings: ProofNode['captureClaimBind
 
 export interface ProofDocument {
   proofTargets?: { id: string; claim?: string }[];
+  paramsSchema?: StaticParamsSchema;
   workflow: { entry?: string; teardown?: string; nodes: Record<string, ProofNode> };
 }
 
 /** Typed projection of the protocol-validated documents retained by the runner. */
 export function proofDocument(value: unknown): ProofDocument {
   const workflow = isRecord(value) && isRecord(value.workflow) ? value.workflow : {};
+  const paramsSchema = projectParamsSchema(value);
   return {
     ...(isRecord(value) && Array.isArray(value.proofTargets)
       ? { proofTargets: value.proofTargets as NonNullable<ProofDocument['proofTargets']> }
       : {}),
+    ...(paramsSchema ? { paramsSchema } : {}),
     workflow: {
       ...(typeof workflow.entry === 'string' ? { entry: workflow.entry } : {}),
       ...(typeof workflow.teardown === 'string' ? { teardown: workflow.teardown } : {}),
@@ -91,10 +99,20 @@ export const PROOF_INPUT_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Recorded in each invocation; a package replays the eligibility rule it ran under. */
-export const PROOF_INFERENCE_VERSION = 4;
+export const PROOF_INFERENCE_VERSION = 5;
 
 /** Rules from 3 on count what ran before a ui.wait_for, not only UI input. */
-const ORDERED_PROOF_RULES: ReadonlySet<unknown> = new Set([3, PROOF_INFERENCE_VERSION]);
+const ORDERED_PROOF_RULES: ReadonlySet<unknown> = new Set([3, 4, PROOF_INFERENCE_VERSION]);
+
+/** Rules from 4 on classify claim evidence, refuse liveness-only runs, and keep all retry assertions. */
+export function requiresEvidenceClassRule(proofRule: unknown): boolean {
+  return typeof proofRule === 'number' && proofRule >= 4;
+}
+
+/** Rules from 5 on prune unreachable static switch branches inside called recipes. */
+function prunesStaticSwitches(proofRule: unknown): boolean {
+  return typeof proofRule === 'number' && proofRule >= 5;
+}
 
 /** The rule a saved package ran under; 0 when its invocation names none. */
 export function recordedProofRule(invocation: unknown): unknown {
@@ -207,6 +225,7 @@ export function collectProofNodes(
   documents: ReadonlyMap<string, ProofDocument>,
   proofRule: unknown = PROOF_INFERENCE_VERSION,
 ): Map<string, ProofNode> {
+  const pruneStaticSwitches = prunesStaticSwitches(proofRule);
   const nodes = new OrderedProofNodes();
   /** Returns the ends a passing run reaches: what follows the caller's node runs after them. */
   function collect(
@@ -214,9 +233,24 @@ export function collectProofNodes(
     prefix = '',
     stack = new Set<string>(),
     caller: readonly string[] = [],
+    callParams?: Readonly<Record<string, unknown>>,
   ): readonly string[] {
+    const { entry, teardown, nodes: local } = document.workflow;
+    const schemaProps = document.paramsSchema?.properties;
+    const effectiveParams = pruneStaticSwitches ? callParams : undefined;
+    const pruneLocal = Boolean(effectiveParams && (entry !== undefined || teardown !== undefined));
+    const active = new Set<string>();
+    if (entry !== undefined) {
+      for (const id of reachableStaticNodes(local, entry, effectiveParams, schemaProps))
+        active.add(id);
+    }
+    if (teardown !== undefined) {
+      for (const id of reachableStaticNodes(local, teardown, effectiveParams, schemaProps))
+        active.add(id);
+    }
     const lastOf = new Map<string, readonly string[]>();
-    for (const [id, node] of Object.entries(document.workflow.nodes)) {
+    for (const [id, node] of Object.entries(local)) {
+      if (pruneLocal && !active.has(id)) continue;
       nodes.set(prefix + id, { ...node });
       lastOf.set(id, [prefix + id]);
       if (node.action === 'call' && typeof node.ref === 'string') {
@@ -224,19 +258,24 @@ export function collectProofNodes(
         if (stack.has(ref)) throw new Error('Recursive recipe proof.');
         const nested = documents.get(ref);
         if (!nested) throw new Error(`Missing resolved recipe ${ref}.`);
-        lastOf.set(id, collect(nested, `${prefix}${id}/`, new Set(stack).add(ref), [prefix + id]));
+        const nestedParams = isRecord(node.params) ? node.params : {};
+        lastOf.set(
+          id,
+          collect(nested, `${prefix}${id}/`, new Set(stack).add(ref), [prefix + id], nestedParams),
+        );
       }
     }
-    const { entry, teardown, nodes: local } = document.workflow;
     const run = (start: string | undefined, previous: readonly string[]): readonly string[] => {
       if (start === undefined) return previous;
       nodes.link(prefix + start, previous);
       const ends: string[] = [];
-      for (const id of reachableNodes(local, start)) {
+      for (const id of reachableStaticNodes(local, start, effectiveParams, schemaProps)) {
         const node = local[id]!;
         if (node.action === 'end' && node.status !== 'fail' && node.status !== 'unknown')
           ends.push(prefix + id);
-        for (const target of [node.next, node.default, ...Object.values(node.cases ?? {})])
+        const chosen = staticSwitchTargets(node, effectiveParams, schemaProps);
+        const targets = chosen ?? [node.next, node.default, ...Object.values(node.cases ?? {})];
+        for (const target of targets)
           if (target !== undefined) nodes.link(prefix + target, lastOf.get(id)!);
       }
       return ends;

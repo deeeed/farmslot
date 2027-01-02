@@ -27,6 +27,7 @@ import {
   type ProofNode,
   type ProofTraceEntry,
   qualifyProofNodeRef,
+  requiresEvidenceClassRule,
 } from './assertions.js';
 import { deriveEvidenceClass } from './evidence-class.js';
 import { occurrenceRecordingCoverage } from './moments.js';
@@ -246,8 +247,9 @@ export function deriveRecipeClaims(
   return claims.map((claim) => aggregate(claim.id));
 }
 
-const usesCurrentRule = ({ proofRule = PROOF_INFERENCE_VERSION }: DeriveRecipeClaimsInput) =>
-  proofRule === PROOF_INFERENCE_VERSION;
+const enforcesEvidenceClassRule = ({
+  proofRule = PROOF_INFERENCE_VERSION,
+}: DeriveRecipeClaimsInput) => requiresEvidenceClassRule(proofRule);
 
 /** The claim's own verdict before a person's judgment and its children. */
 function engineVerdict(
@@ -262,7 +264,7 @@ function engineVerdict(
   if (proofMode === 'review') return input.codeReviewCertified ? 'proven' : 'awaiting-review';
   if (indices.some((index) => index !== null && input.trace[index]?.ok === false)) return 'failed';
   if (!claim.recipeNodes.length || indices.includes(null)) return 'missing';
-  if (usesCurrentRule(input) && claim.evidenceClass === 'unverified') return 'missing';
+  if (enforcesEvidenceClassRule(input) && claim.evidenceClass === 'unverified') return 'missing';
   if (proofMode === 'state') return 'proven';
   return claim.timing !== 'outside-recording' || screenshotReplacesVideo(input, claim.evidence)
     ? 'awaiting-review'
@@ -350,7 +352,7 @@ function requiredProofIndices(
       Math.max(-1, ...next) > Math.max(-1, ...best) ? next : best,
     );
     // Before rule 4 a retried call kept only its last assertion.
-    return usesCurrentRule(input) ? last : [Math.max(...last)];
+    return enforcesEvidenceClassRule(input) ? last : [Math.max(...last)];
   });
 }
 
