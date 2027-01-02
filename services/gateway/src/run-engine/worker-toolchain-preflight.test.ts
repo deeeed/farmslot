@@ -413,4 +413,18 @@ test('.nvmrc lts/* and named LTS aliases verify matching LTS Node builds and rej
   const wrongCodename = checkToolchainObservation(ltsObs('lts/jod', 'v20.18.0'), 'core-1');
   assert.equal(wrongCodename.status, 'mismatch');
   assert.match(wrongCodename.detail, /resolved v20\.18\.0; expected lts\/jod from \.nvmrc/);
+
+  // Pre-LTS Current builds (e.g. v22.0.0 before Jod entered LTS at v22.11.0) are rejected.
+  assert.equal(checkToolchainObservation(ltsObs('lts/*', 'v22.0.0'), 'core-1').status, 'mismatch');
+  assert.equal(
+    checkToolchainObservation(ltsObs('lts/jod', 'v22.0.0'), 'core-1').status,
+    'mismatch',
+  );
+  // Explicit release.lts metadata from the live Node probe is authoritative when present.
+  const explicitNonLts = ltsObs('lts/*', 'v22.15.0');
+  explicitNonLts.tools.node.lts = null;
+  assert.equal(checkToolchainObservation(explicitNonLts, 'core-1').status, 'mismatch');
+  const explicitLts = ltsObs('lts/jod', 'v22.15.0');
+  explicitLts.tools.node.lts = 'Jod';
+  assert.equal(checkToolchainObservation(explicitLts, 'core-1').status, 'verified');
 });

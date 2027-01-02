@@ -11,12 +11,14 @@ import {
 } from '@farmslot/protocol';
 
 import { resolveProjectRuntimeDirName, resolveProjectTaskDirName } from '../../core/config.js';
-import { type RawProjectJson, readSlotRow, type SlotVars } from '../../core/index.js';
+import { execOnSlot, type RawProjectJson, readSlotRow, type SlotVars } from '../../core/index.js';
+import { shellQuote } from '../../core/tmux.js';
 import {
   CHECKOUT_KINDS,
   listTempTaskDirs,
   scrubSlotTemp,
   TEMP_TASK_ROOT,
+  TEMP_TRASH_DIR,
   type TempScrubResult,
 } from '../../fleet/temp-scrub.js';
 import { retainedRunTaskDirectory } from '../../run-completion/retained-artifacts.js';
@@ -248,6 +250,38 @@ export async function scrubTempForRun(
   );
   const checkouts = result.removed.filter((entry) => isCheckoutKind(entry.kind));
   return { ...result, taskDirs, checkouts };
+}
+
+const VERIFY_TRASH_REAPED_PY = [
+  'import os, sys, time',
+  `trash = os.path.join(os.path.realpath(sys.argv[1]), "temp", ${JSON.stringify(TEMP_TRASH_DIR)})`,
+  'deadline = time.monotonic() + 30.0',
+  'while os.path.lexists(trash):',
+  '    if os.path.islink(trash) or not os.path.isdir(trash):',
+  '        sys.stderr.write("temp/.trash is not a plain directory\\n"); sys.exit(2)',
+  '    err = os.path.join(trash, ".reap-error")',
+  '    if os.path.isfile(err) and not os.path.islink(err):',
+  '        with open(err) as f: sys.stderr.write(f.read().strip() + "\\n")',
+  '        sys.exit(1)',
+  '    if time.monotonic() >= deadline:',
+  '        left = sorted(os.listdir(trash))[:10]',
+  '        sys.stderr.write("temp/.trash still holds: " + ", ".join(left) + "\\n"); sys.exit(1)',
+  '    time.sleep(0.1)',
+].join('\n');
+
+/**
+ * Confirm background trash reaping finished with zero errors before admitting a worker
+ * (especially held-out blind trials). Runs after git/deps/preflight/health so the reaper
+ * has already finished in parallel in the common case (<5ms check).
+ */
+export async function verifyTempTrashReaped(vars: SlotVars, signal?: AbortSignal): Promise<void> {
+  const command = `python3 -c ${shellQuote(VERIFY_TRASH_REAPED_PY)} ${shellQuote(vars.remoteRepo)}`;
+  const result = await execOnSlot(vars, command, { cwd: '/', timeout: 35_000, signal });
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `temp/.trash async reap did not complete cleanly on ${vars.slotId}: ${result.stderr.trim() || `exit ${result.exitCode}`}`,
+    );
+  }
 }
 
 /** A removed entry's kind names a nested Git checkout (`linked worktree (branch … kept)` too). */

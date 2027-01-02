@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { major, satisfies, valid, validRange } from 'semver';
+import { satisfies, valid, validRange } from 'semver';
 
 import { isRecord, type Run } from '@farmslot/protocol';
 
@@ -29,6 +29,8 @@ type PackageManager = 'npm' | 'yarn' | 'pnpm';
 export type LaunchTool = 'node' | 'packageManager' | 'packageManagerNode' | 'ruby';
 export interface ToolVersion {
   version?: string;
+  /** Node.js `process.release.lts` codename (or `null` when explicitly observed as non-LTS). */
+  lts?: string | null;
   missing?: boolean;
   unavailable?: string;
   exitCode?: number;
@@ -84,7 +86,7 @@ pins(process.argv[1],'selected pack toolchain pins');
 const beforeSetup=process.argv[2]==='before-setup';
 const corepackEnv=beforeSetup?{COREPACK_ENABLE_DOWNLOAD_PROMPT:'0'}:{COREPACK_ENABLE_NETWORK:'0'};
 const probe=(binary,args)=>{const r=cp.spawnSync(binary,args,{encoding:'utf8',env:{...process.env,...corepackEnv}});if(r.error?.code==='ENOENT')return {missing:true};if(r.error || r.status!==0)return {unavailable:r.error?.message || 'probe exited '+r.status,...(Number.isInteger(r.status)?{exitCode:r.status}:{})};return {version:r.stdout.trim()}};
-const tools={node:{version:process.version},packageManager:{},packageManagerNode:{},ruby:{}};
+const tools={node:{version:process.version,lts:process.release?.lts||null},packageManager:{},packageManagerNode:{},ruby:{}};
 if(packageManager==='npm'){
  const result=probe('npm',['version','--json']);
  if(result.version){const versions=JSON.parse(result.version);tools.packageManager={version:versions.npm};tools.packageManagerNode={version:versions.node}}
@@ -108,7 +110,11 @@ function toolVersion(value: unknown): ToolVersion | undefined {
   if (!isRecord(value)) return undefined;
   if (value.missing === true) return { missing: true };
   if (value.notProbed === true) return { notProbed: true };
-  if (typeof value.version === 'string') return { version: value.version };
+  if (typeof value.version === 'string')
+    return {
+      version: value.version,
+      ...(typeof value.lts === 'string' || value.lts === null ? { lts: value.lts } : {}),
+    };
   if (typeof value.unavailable === 'string')
     return {
       unavailable: value.unavailable,
@@ -164,35 +170,42 @@ export function parseToolchainObservation(raw: string): ToolchainObservation | u
     : undefined;
 }
 
-const NVMRC_LTS_MAJORS: Readonly<Record<string, number>> = {
-  argon: 4,
-  boron: 6,
-  carbon: 8,
-  dubnium: 10,
-  erbium: 12,
-  fermium: 14,
-  gallium: 16,
-  hydrogen: 18,
-  iron: 20,
-  jod: 22,
-  krypton: 24,
+/** Official Node.js LTS entry semver ranges (excluding pre-LTS Current releases such as v22.0.0). */
+const NVMRC_LTS_RANGES: Readonly<Record<string, string>> = {
+  argon: '>=4.2.0 <5.0.0',
+  boron: '>=6.9.0 <7.0.0',
+  carbon: '>=8.9.0 <9.0.0',
+  dubnium: '>=10.13.0 <11.0.0',
+  erbium: '>=12.13.0 <13.0.0',
+  fermium: '>=14.15.0 <15.0.0',
+  gallium: '>=16.13.0 <17.0.0',
+  hydrogen: '>=18.12.0 <19.0.0',
+  iron: '>=20.9.0 <21.0.0',
+  jod: '>=22.11.0 <23.0.0',
+  krypton: '>=24.11.0 <25.0.0',
 };
 
 /**
  * Evaluate nvm-style aliases in `.nvmrc` (`lts/*`, `lts/<codename>`, `node`) that `semver`
- * cannot parse as a version range. Returns undefined for ordinary semver ranges or unknown tags.
+ * cannot parse as a version range. Prefers observed `process.release.lts` metadata when present
+ * and falls back to official LTS entry semver ranges so pre-LTS builds (e.g. v22.0.0) are rejected.
  */
-function matchNvmrcAlias(actualVersion: string, requirement: ToolRequirement): boolean | undefined {
-  if (requirement.tool !== 'node' || requirement.source !== '.nvmrc') return undefined;
+function matchNvmrcAlias(actual: ToolVersion, requirement: ToolRequirement): boolean | undefined {
+  if (requirement.tool !== 'node' || requirement.source !== '.nvmrc' || !actual.version)
+    return undefined;
   const raw = requirement.range.replace(/#.*$/, '').trim().toLowerCase();
   if (raw === 'node') return true;
   if (raw === 'lts/*') {
-    const versionMajor = major(actualVersion);
-    return versionMajor >= 18 && versionMajor % 2 === 0;
+    if (actual.lts !== undefined) return typeof actual.lts === 'string' && actual.lts.length > 0;
+    return Object.values(NVMRC_LTS_RANGES).some((range) => satisfies(actual.version!, range));
   }
   if (raw.startsWith('lts/')) {
-    const expectedMajor = NVMRC_LTS_MAJORS[raw.slice('lts/'.length)];
-    if (expectedMajor !== undefined) return major(actualVersion) === expectedMajor;
+    const codename = raw.slice('lts/'.length);
+    if (actual.lts !== undefined) {
+      return typeof actual.lts === 'string' && actual.lts.toLowerCase() === codename;
+    }
+    const range = NVMRC_LTS_RANGES[codename];
+    if (range !== undefined) return satisfies(actual.version, range);
   }
   return undefined;
 }
@@ -215,7 +228,7 @@ function checkTool(
     return { unverified: `${name}: ${actual.unavailable ?? 'version unavailable'}` };
   if (!valid(actual.version))
     return { unverified: `${name}: unreadable version ${actual.version}` };
-  const aliasMatch = matchNvmrcAlias(actual.version, requirement);
+  const aliasMatch = matchNvmrcAlias(actual, requirement);
   if (aliasMatch !== undefined)
     return aliasMatch ? undefined : refuse(`resolved ${actual.version}`);
   const range = validRange(requirement.range);

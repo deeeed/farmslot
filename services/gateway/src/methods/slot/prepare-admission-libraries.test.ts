@@ -94,3 +94,44 @@ test('assertTrialLibrariesDeclaredForSlot fails fast when a required library is 
     /missing recipe library perps required by the trial's selection/,
   );
 });
+
+test('assertTrialLibrariesDeclaredForSlot catches bundled provider revision drift as well as library drift', () => {
+  const baseProject = (providerRevision: string): RawProjectJson => ({
+    name: 'example-mobile-farm',
+    default_domain: 'perps',
+    command_env: { set: { MM_HARNESS_LIBRARIES: 'core,perps' } },
+    recipe: {
+      provider: { module: '@example/mm-harness', revision: providerRevision },
+      libraries: [
+        {
+          name: 'perps',
+          source: 'example/perps-recipes',
+          owner: 'team/perps',
+          revision: 'rev-1',
+        },
+      ],
+    },
+  });
+  const atStart = baseProject('provider-v1');
+  const atPrepare = baseProject('provider-v2');
+  const resolved = declaredRecipeLibraries(atStart, 'perps');
+  const run = makeRun({
+    domain: 'perps',
+    engineState: {
+      generation: 0,
+      evalExperiment: {
+        ...evalExperimentWith(resolved),
+        recipeLibraries: {
+          requested: ['core', 'perps'],
+          resolved,
+          harnessLibraries: 'core,perps',
+        },
+      },
+    },
+  });
+
+  assert.throws(
+    () => assertTrialLibrariesDeclaredForSlot(run, { domain: 'perps' }, atPrepare),
+    /declares recipe library core differently from the trial's start/,
+  );
+});

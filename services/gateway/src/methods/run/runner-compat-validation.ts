@@ -1,5 +1,5 @@
-import type { RunCreateParams } from '@farmslot/protocol';
-import { assertReviewSelection } from '@farmslot/review-dispatch';
+import { type FlowType, type RunCreateParams } from '@farmslot/protocol';
+import { assertReviewSelection, resolveReviewDispatchDefaults } from '@farmslot/review-dispatch';
 
 import type { loadProjectConfig } from '../../fleet/state.js';
 import {
@@ -85,19 +85,28 @@ export function validateReviewSequenceCompatibility(
   }
 }
 
-/** Shift-left validation of the project's default review selection when a run will invoke it. */
+const REVIEWED_FLOWS: ReadonlySet<FlowType> = new Set([
+  'dev',
+  'fix-bug',
+  'review-pr',
+  'pr-complete',
+]);
+
+/** Shift-left validation of the project's effective review selection when a run will invoke it. */
 export function validateProjectReviewConfigSelection(
   projectConfig: ProjectConfig,
-  params: Pick<RunCreateParams, 'pipelineReview' | 'reviewSequence'>,
+  params: Pick<RunCreateParams, 'flowType' | 'pipelineReview' | 'reviewSequence'>,
 ): void {
   if (params.pipelineReview === 'none' || params.reviewSequence?.length) return;
-  const review = projectConfig?.review;
-  if (!review || !review.runner || review.runner === 'same') return;
+  if (!REVIEWED_FLOWS.has(params.flowType)) return;
+  if (!projectConfig?.review && !projectConfig?.defaults?.['review-pr']) return;
+  const effective = resolveReviewDispatchDefaults(projectConfig, 'review-pr');
+  if (!effective.runner || effective.runner === 'same') return;
   validateReviewSelection({
-    runner: review.runner,
-    model: review.model ?? null,
-    effort: review.effort ?? null,
-    mode: review.mode ?? 'cold',
+    runner: effective.runner,
+    model: effective.model ?? null,
+    effort: effective.effort ?? null,
+    mode: effective.mode ?? 'cold',
   });
 }
 

@@ -25,15 +25,31 @@ import { invokeNodeLinkAttempt } from './node-link-attempt.js';
 import { nodeLinkOffline } from './node-transport-errors.js';
 
 const EXISTING_FILES_PY = [
-  'import os, sys',
-  'root = sys.argv[1]',
-  'if os.path.isdir(root) and not os.path.islink(root):',
-  '    for parent, dirs, files in os.walk(root):',
-  '        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(parent, d))]',
-  '        for name in files:',
-  '            full = os.path.join(parent, name)',
-  '            if os.path.lexists(full):',
-  '                sys.stdout.write(os.path.relpath(full, root) + "\\0")',
+  'import os, stat, sys',
+  'base = os.path.realpath(sys.argv[1])',
+  'rel_target = sys.argv[2]',
+  'cur = base',
+  'for part in [p for p in rel_target.split(os.sep) if p and p != "."]:',
+  '    cur = os.path.join(cur, part)',
+  '    if os.path.islink(cur):',
+  '        sys.exit(0)',
+  '    if not os.path.exists(cur):',
+  '        sys.exit(0)',
+  'if not os.path.isdir(cur):',
+  '    sys.exit(0)',
+  'real_cur = os.path.realpath(cur)',
+  'if real_cur != base and not real_cur.startswith(base + os.sep):',
+  '    sys.exit(0)',
+  'for parent, dirs, files in os.walk(cur):',
+  '    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(parent, d))]',
+  '    for name in files:',
+  '        full = os.path.join(parent, name)',
+  '        try:',
+  '            st = os.lstat(full)',
+  '        except OSError:',
+  '            continue',
+  '        if stat.S_ISREG(st.st_mode):',
+  '            sys.stdout.write(os.path.relpath(full, cur) + "\\0")',
 ].join('\n');
 
 const EXISTING_FILES_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -93,7 +109,7 @@ async function walkTaskTree(opts: {
 async function listExistingRemoteFiles(
   call: (request: NodeLinkOperationRequest, readOnly?: boolean) => Promise<unknown>,
   root: string,
-  targetDir: string,
+  targetRelPath: string,
   prefix: string,
 ): Promise<Set<string> | undefined> {
   try {
@@ -101,7 +117,7 @@ async function listExistingRemoteFiles(
       {
         operation: 'process.run',
         input: {
-          argv: ['python3', '-c', EXISTING_FILES_PY, targetDir],
+          argv: ['python3', '-c', EXISTING_FILES_PY, root, targetRelPath],
           cwd: root,
           timeoutMs: EXISTING_FILES_TIMEOUT_MS,
           maxOutputBytes: EXISTING_FILES_MAX_OUTPUT_BYTES,
@@ -264,7 +280,7 @@ export async function createNodeLinkTaskStager(
   };
   const destination = (file: string) => path.join(relative, file);
   const listExistingFiles = (prefix: string) =>
-    listExistingRemoteFiles(call, root, path.join(root, destination(prefix)), prefix);
+    listExistingRemoteFiles(call, root, destination(prefix), prefix);
   const upload = async (source: string, file: string, createOnly: boolean) => {
     const info = await lstat(source);
     if (!info.isFile())

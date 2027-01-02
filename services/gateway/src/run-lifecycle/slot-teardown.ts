@@ -370,8 +370,8 @@ export async function slotTeardownBlocker(
       // conversation, but a live or unknown worker still blocks cleanup unless
       // it is provably this closed run's own worker, which closing ends (F315).
       const live = await probeRunnerDescendantPid(vars, panePid);
-      if (options.inspectReleaseFence && live.state !== 'absent')
-        return `Unrecorded pane ${paneId} is not quiescent; interrupted release stays fenced`;
+      if ((options.inspectReleaseFence || options.readOnly) && live.state !== 'absent')
+        return `Unrecorded pane ${paneId} is not quiescent; ${options.readOnly ? 'cleanup deferred' : 'interrupted release stays fenced'}`;
       const left =
         live.state === 'present'
           ? await exitClosedRunUnrecordedWorker(vars, run, { session, paneId, panePid })

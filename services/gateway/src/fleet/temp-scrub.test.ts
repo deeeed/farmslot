@@ -458,3 +458,43 @@ test('old task dirs are atomically moved into temp/.trash and reaped asynchronou
     'background reaper cleans up temp/.trash asynchronously',
   );
 });
+
+test('temp/.trash refuses symlinks, preexisting repos with external worktrees, and surfaces prior reap errors', async (t) => {
+  // 1. Symlinked temp/.trash is refused and never redirects renames outside the checkout.
+  const symCase = await slotWith(['temp/tasks/feat/t1/TASK.md', 'outside/keep.txt']);
+  t.after(() => rm(symCase.parent, { recursive: true, force: true }));
+  await symlink(path.join(symCase.repo, 'outside'), path.join(symCase.repo, 'temp/.trash'));
+  const symRes = await scrub(symCase.repo, []);
+  assert.ok(
+    symRes.refused.some((r) => r.path === 'temp/.trash' && /not a plain directory/.test(r.reason)),
+  );
+  assert.equal(existsSync(path.join(symCase.repo, 'outside/keep.txt')), true);
+
+  // 2. Preexisting git repo inside temp/.trash owning an external worktree is refused, not blindly deleted.
+  const wtCase = await slotWith(['temp/tasks/feat/t2/TASK.md']);
+  t.after(() => rm(wtCase.parent, { recursive: true, force: true }));
+  const rogueRepo = path.join(wtCase.repo, 'temp/.trash/rogue-repo');
+  await mkdir(path.dirname(rogueRepo), { recursive: true });
+  await git(wtCase.parent, 'init', '-q', '-b', 'main', rogueRepo);
+  await git(rogueRepo, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const externalWt = path.join(wtCase.parent, 'external-wt');
+  await git(rogueRepo, 'worktree', 'add', '-q', '-b', 'ext', externalWt);
+  const wtRes = await scrub(wtCase.repo, []);
+  assert.ok(
+    wtRes.refused.some(
+      (r) => r.path === 'temp/.trash/rogue-repo' && /outside temp\/ or kept/.test(r.reason),
+    ),
+  );
+  assert.equal(existsSync(path.join(externalWt, '.git')), true);
+
+  // 3. Prior background reap error sentinel is surfaced as refused on the next scrub.
+  const errCase = await slotWith(['temp/.trash/.reap-error']);
+  t.after(() => rm(errCase.parent, { recursive: true, force: true }));
+  await writeFile(path.join(errCase.repo, 'temp/.trash/.reap-error'), 'uuid1: EACCES');
+  const errRes = await scrub(errCase.repo, []);
+  assert.ok(
+    errRes.refused.some(
+      (r) => r.path === 'temp/.trash' && /prior background reap failed.*EACCES/.test(r.reason),
+    ),
+  );
+});

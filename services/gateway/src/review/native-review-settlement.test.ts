@@ -787,18 +787,29 @@ test('an unreleased run with output.artifactBundle skips redundant task copy whe
   markerPresent = true;
   provenancePresent = true;
   const run = await nativeRun(t);
+  const bundle = {
+    storeId: 'store',
+    bundleDigest: 'a'.repeat(64),
+    taskKey: run.id,
+    manifestDigest: 'b'.repeat(64),
+  };
+  // Normal capture sets BOTH artifactBundle and output.artifactBundle.
   updateRun(run.id, {
+    artifactBundle: bundle,
     output: {
       capturedAt: '2027-01-02T00:00:00Z',
       workerFinished: true,
-      artifactManifest: [],
+      artifactManifest: [
+        {
+          path: 'artifacts/harness-provenance.json',
+          purpose: 'provenance',
+          sizeBytes: 10,
+          sha256: 'a'.repeat(64),
+        },
+        { path: 'artifacts/report.md', purpose: 'report', sizeBytes: 10, sha256: 'b'.repeat(64) },
+      ],
       manifestDigest: 'b'.repeat(64),
-      artifactBundle: {
-        storeId: 'store',
-        bundleDigest: 'a'.repeat(64),
-        taskKey: run.id,
-        manifestDigest: 'b'.repeat(64),
-      },
+      artifactBundle: bundle,
     },
   });
   const beforeIntact = restoredTasks.length;
@@ -809,17 +820,20 @@ test('an unreleased run with output.artifactBundle skips redundant task copy whe
     'intact live slot artifacts must not trigger redundant copyTaskFilesToSlot',
   );
 
-  // If provenance is missing on the slot, copyTaskFilesToSlot still restores missing files.
+  // If any expected manifest artifact is missing on the slot, copyTaskFilesToSlot restores it.
   provenancePresent = false;
   t.after(() => {
     provenancePresent = true;
   });
   const runMissing = await nativeRun(t);
   updateRun(runMissing.id, {
+    artifactBundle: { ...bundle, taskKey: runMissing.id },
     output: {
       capturedAt: '2027-01-02T00:00:00Z',
       workerFinished: true,
-      artifactManifest: [],
+      artifactManifest: [
+        { path: 'artifacts/report.md', purpose: 'report', sizeBytes: 10, sha256: 'c'.repeat(64) },
+      ],
       manifestDigest: 'd'.repeat(64),
       artifactBundle: {
         storeId: 'store',

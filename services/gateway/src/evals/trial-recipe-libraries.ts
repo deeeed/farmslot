@@ -208,10 +208,10 @@ export function assertTrialLibrariesDeclaredForSlot(
     throw new Error(
       `The node's project is missing recipe ${missing.length === 1 ? 'library' : 'libraries'} ${missing.join(', ')} required by the trial's selection (${selection.requested.join(', ')}) for domain ${domain ?? 'none'}.`,
     );
-  const changed = selection.resolved.find(
-    ({ name, kind, declarationSha256 }) =>
-      kind === 'library' && declaredByName.get(name)?.declarationSha256 !== declarationSha256,
-  );
+  const changed = selection.resolved.find(({ name, kind, declarationSha256 }) => {
+    const current = declaredByName.get(name);
+    return !current || current.kind !== kind || current.declarationSha256 !== declarationSha256;
+  });
   if (changed)
     throw new Error(
       `The node's project declares recipe library ${changed.name} differently from the trial's start; update its project configuration or start a new trial.`,

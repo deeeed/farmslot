@@ -202,6 +202,7 @@ import {
   tempScrubLines,
   tempScrubReceipt,
   tempScrubSummary,
+  verifyTempTrashReaped,
 } from './temp-scrub.js';
 import { assertPublishedPrepareBranchContained } from './unmerged-work.js';
 
@@ -2229,15 +2230,12 @@ async function slotPrepareInner(
 
   await persistReadiness();
 
-  // Keep cached slot.branch and last_prepared_base_sha truthful (state-on-write):
-  // prepare just put HEAD on `branch` / base SHA, preserving warm-cache affinity.
-  const preparedBaseSha = resolvedStartRef?.resolvedSha ?? resolvedStackBase?.resolvedSha;
-  if (branch || preparedBaseSha) {
-    await updateSlotStatus(params.slotId, {
-      ...(branch ? { branch } : {}),
-      ...(preparedBaseSha ? { last_prepared_base_sha: preparedBaseSha } : {}),
-    });
-  }
+  if (tempScrub) await verifyTempTrashReaped(vars, signal);
+  const preparedBaseSha = resolvedStartRef?.resolvedSha ?? resolvedStackBase?.resolvedSha ?? null;
+  await updateSlotStatus(params.slotId, {
+    ...(branch ? { branch } : {}),
+    last_prepared_base_sha: preparedBaseSha,
+  });
 
   return {
     prepared: true,

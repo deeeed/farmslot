@@ -45,9 +45,11 @@ mock.module('./slot-teardown.js', {
 });
 
 const {
+  DEMAND_RECHECK_MIN_MS,
   OCCUPIED_HOLD_BACKOFF_MAX_MS,
   OCCUPIED_HOLD_BACKOFF_MIN_MS,
   reconcileOccupiedHold,
+  requestOccupiedHoldRecheck,
   resetOccupiedHoldBackoff,
 } = await import('./stale-hold-reclaim.js');
 const { processInSlotRepoReason } = await import('./cleanup-hold.js');
@@ -127,5 +129,32 @@ test('reconcileOccupiedHold resets backoff immediately when heldReason changes o
   resetOccupiedHoldBackoff(SLOT_ID);
   retryResult = true;
   assert.equal(await reconcileOccupiedHold(SLOT_ID, now), true);
+  assert.equal(retryCalls, 3);
+});
+
+test('requestOccupiedHoldRecheck bypasses 5m background backoff with a 10s demand throttle', async () => {
+  let clock = 3_000_000;
+  const now = () => clock;
+
+  // Initial background attempt fails and sets 5m backoff.
+  assert.equal(await reconcileOccupiedHold(SLOT_ID, now), false);
+  assert.equal(retryCalls, 1);
+
+  // 15s later, background reconcile is still backed off, but a pinned waiter's demand recheck runs.
+  clock += 15_000;
+  assert.equal(await reconcileOccupiedHold(SLOT_ID, now), false);
+  assert.equal(retryCalls, 1);
+  assert.equal(await requestOccupiedHoldRecheck(SLOT_ID, now), false);
+  assert.equal(retryCalls, 2);
+
+  // Immediate repeat demand recheck within 10s is throttled.
+  clock += DEMAND_RECHECK_MIN_MS - 1;
+  assert.equal(await requestOccupiedHoldRecheck(SLOT_ID, now), false);
+  assert.equal(retryCalls, 2);
+
+  // At 10s, once the PID exits, the demand recheck releases the slot immediately.
+  clock += 1;
+  retryResult = true;
+  assert.equal(await requestOccupiedHoldRecheck(SLOT_ID, now), true);
   assert.equal(retryCalls, 3);
 });

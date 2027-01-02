@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
@@ -1148,6 +1158,18 @@ test('artifactsOnly copy skips already-present remote files with zero redundant 
     'restored-only',
   );
   assert.equal(await readFile(path.join(workerTask, 'artifacts/report.md'), 'utf8'), 'slot-owned');
+
+  // A dangling symlink on the remote destination is never treated as an existing regular file
+  // (it must not bypass node checkPath by skipping the upload).
+  await writeFile(path.join(task, 'artifacts/dangling.md'), 'real-content');
+  await symlink(
+    path.join(root, 'nonexistent-target'),
+    path.join(workerTask, 'artifacts/dangling.md'),
+  );
+  await assert.rejects(
+    copyTaskThroughNodeLink(run, vars, task, workerTask, true),
+    (err: unknown) => err instanceof Error,
+  );
 });
 
 test(
