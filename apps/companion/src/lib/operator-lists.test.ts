@@ -102,7 +102,7 @@ for (const access of ['farm', 'native'])
     disk.clear();
     saved = [pin('a')];
     workspaceAccess = access;
-    const { GatewayClient } = await import('./gateway-client');
+    const { COMPANION_BACKGROUND_GRACE_MS, GatewayClient } = await import('./gateway-client');
     const { startOperatorLists } = await import('./operator-lists');
     const { useWatchlistStore } = await import('../store/watchlist');
     const { useQuickAsksStore } = await import('../store/quick-asks');
@@ -132,7 +132,11 @@ for (const access of ['farm', 'native'])
     announce();
     assert.deepEqual(shown(), ['slot:a', 'slot:b'], 'live');
 
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     for (const listener of appState) listener('background');
+    t.mock.timers.tick(COMPANION_BACKGROUND_GRACE_MS);
+    t.mock.timers.reset();
+    assert.equal(connected.backgroundPaused, true);
     await settled();
     saved = [pin('a'), pin('b'), pin('c')];
     for (const listener of appState) listener('active');
