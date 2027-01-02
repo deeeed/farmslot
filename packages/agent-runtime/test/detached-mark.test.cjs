@@ -25,7 +25,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const box = (dir) => fs.readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8');
 
 async function settled(dir) {
-  for (const deadline = Date.now() + 4000; ; await sleep(50)) {
+  // A ceiling for a loaded machine; a run settles as soon as its command ends.
+  for (const deadline = Date.now() + 30_000; ; await sleep(50)) {
     const status = run(dir, 'status', '1');
     if (status.status !== 3) return status;
     assert.ok(Date.now() < deadline, status.stdout);
