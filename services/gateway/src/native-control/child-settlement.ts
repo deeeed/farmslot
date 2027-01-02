@@ -1,7 +1,8 @@
-// Tells a parent session when a child's turn ended and the child did not report itself. The turn
-// being followed, the turn already settled and the unsent messages are kept in the child's links
-// record, so a gateway restart neither loses a message nor sends one twice. Turns that queued input
-// runs back to back count as one: the parent hears once the child stops.
+// Tells a parent session when a child's turn ended and the child did not report itself, unless its
+// work simply goes on (child-rollup.ts); such a child is told about once it stalls. The turn being
+// followed, the turn already settled and the unsent messages are kept in the child's links record,
+// so a gateway restart neither loses a message nor sends one twice. Turns that queued input runs
+// back to back count as one: the parent hears once the child stops.
 import { createHash } from 'node:crypto';
 
 import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
@@ -12,6 +13,7 @@ import type {
   NativeSessionSummary,
 } from '@farmslot/protocol';
 
+import { CHILD_STALL_MS, QUIET_READS_MS, turnRollup } from './child-rollup.js';
 import { type ChildSession, childSessionMessage } from './child-session-message.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 import { visibleSessionPrs } from './session-prs.js';
@@ -26,6 +28,12 @@ export interface ChildSettlement {
   reports?: ChildReport[];
   /** Input on its way to the child, and the turn known before it, until a later turn is seen. */
   input?: { at: string; after?: string };
+  /** Part of that input is the parent's own message: the end of its turn is the answer. */
+  asked?: true;
+  /** The block or finished work the parent last heard about. */
+  told?: string;
+  /** The child is idle and its parent was not told: since when, by this gateway's clock. */
+  quiet?: { since: string; reads: number };
   /** Written before they are sent, oldest first, each removed once the parent's host has it. */
   wakes?: SettlementWake[];
 }
@@ -47,6 +55,11 @@ interface SettlementWake {
 }
 
 type ChildOutcome = 'idle' | 'failed' | 'closed';
+type ChildNews = ChildOutcome | 'stalled';
+type SeenTurn = Pick<ChildSettlement, 'openTurn' | 'input' | 'asked' | 'reports' | 'quiet'> & {
+  settledTurn: string;
+  wakes: SettlementWake[];
+};
 type SettledChild = ChildSession &
   Pick<NativeSessionSummary, 'state' | 'error'> & {
     lastTurnText?: string;
@@ -65,6 +78,8 @@ export interface SettlementPorts {
     node: string,
     sessionId: string,
   ) => Promise<Pick<NativeSessionReadResult, 'session'>>;
+  /** Whether a gateway watch will wake this session. */
+  hasActiveWatch?: (ref: SessionRef, owner: string) => boolean;
   sendToSession: (
     owner: string,
     params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
@@ -85,7 +100,10 @@ const WAKES_MAX = 20;
 /** Input its host has taken starts a turn, or shows as queued, well within this. */
 const INPUT_TTL_MS = 2 * 60_000;
 
-const NOTHING_OPEN = { openTurn: undefined, input: undefined, reports: undefined };
+const NOTHING_OPEN = {
+  ...{ openTurn: undefined, input: undefined, asked: undefined },
+  ...{ reports: undefined, quiet: undefined },
+};
 
 const groupKey = (node: string, owner: string) => `${node}\u0000${owner}`;
 
@@ -112,15 +130,16 @@ function workProgress(work: NativeSessionObservableWork | undefined): string | u
   return `Work: ${count}${work.state}${step}`;
 }
 
-const VERDICT: Readonly<Record<ChildOutcome, string>> = {
+const VERDICT: Readonly<Record<ChildNews, string>> = {
   idle: 'finished its turn without reporting to you',
   failed: 'failed during its turn',
   closed: 'was closed during its turn',
+  stalled: `has been idle for ${CHILD_STALL_MS / 60_000} minutes with its work still running, and no watch will wake it`,
 };
 
 export function formatSettlementMessage(
   child: SettledChild,
-  outcome: ChildOutcome,
+  outcome: ChildNews,
   prUrls: readonly string[] = [],
   notes: readonly string[] = [],
 ): string {
@@ -142,9 +161,9 @@ function hasOpenTurn(record: SessionLinksRecord | undefined): boolean {
   return Boolean(openTurn || input || reports?.some(({ text }) => text));
 }
 
-/** Whether there is a turn to follow or a message to send. */
+/** Whether there is a turn to follow, a silent child to keep an eye on or a message to send. */
 const isOpen = (record: SessionLinksRecord | undefined): boolean =>
-  hasOpenTurn(record) || Boolean(record?.settlement?.wakes?.length);
+  hasOpenTurn(record) || Boolean(record?.settlement?.quiet || record?.settlement?.wakes?.length);
 
 /** Whether the gateway speaks to this session's parent when its turn ends. */
 export function notifiesParent(record: SessionLinksRecord | undefined): boolean {
@@ -176,8 +195,12 @@ export class ChildSettlementTracker {
    * gateway is down. The turn before it is settled first, or it would pass for one with the next.
    * `launched` is the host's answer to a launch: what it names, or nothing for a new child, is the
    * turn before the one to tell. Of any other child not seen before, a read finds that turn.
+   * `asked`: the input is the parent's own message.
    */
-  async noteInput(ref: SessionRef, launched?: SessionTurns): Promise<void> {
+  async noteInput(
+    ref: SessionRef,
+    { launched, asked }: { launched?: SessionTurns; asked?: boolean } = {},
+  ): Promise<void> {
     const record = this.ports.getRecord(ref);
     if (!record || !notifiesParent(record)) return;
     const unseen = record.settlement?.settledTurn === undefined;
@@ -193,7 +216,10 @@ export class ChildSettlementTracker {
     const { openTurn, settledTurn } = this.ports.getRecord(ref)?.settlement ?? {};
     const after = openTurn ?? settledTurn;
     const at = new Date(this.now()).toISOString();
-    this.save(ref, { input: { at, ...(after === undefined ? {} : { after }) } });
+    this.save(ref, {
+      input: { at, ...(after === undefined ? {} : { after }) },
+      ...(asked ? { asked } : {}),
+    });
     this.follow(record);
   }
 
@@ -229,12 +255,13 @@ export class ChildSettlementTracker {
       if (!record || record.ownerPrincipalId !== owner || !notifiesParent(record)) continue;
       this.follow(record);
       if (record.settlement?.openTurn !== turnStartedAt)
-        this.save(record, { openTurn: turnStartedAt, input: undefined });
+        this.save(record, { openTurn: turnStartedAt, input: undefined, quiet: undefined });
     }
     for (const sessionId of [...(this.followed.get(groupKey(node, owner)) ?? [])]) {
       if (!current()) return;
       const ref = { executionNodeId: node, sessionId };
-      if (waits && !running.has(sessionId) && hasOpenTurn(this.ports.getRecord(ref)))
+      const record = this.ports.getRecord(ref);
+      if (waits && !running.has(sessionId) && (hasOpenTurn(record) || this.quietDue(record)))
         await this.observeEnd(ref, owner, current);
       if (current()) await this.deliver(ref, owner, current);
       if (!isOpen(this.ports.getRecord(ref)))
@@ -271,33 +298,107 @@ export class ChildSettlementTracker {
     const record = this.ports.getRecord(ref);
     if (!current() || !record) return;
     if (!outcome) {
-      if (child.turnStartedAt) this.save(ref, { openTurn: child.turnStartedAt, input: undefined });
+      if (child.turnStartedAt)
+        this.save(ref, { openTurn: child.turnStartedAt, input: undefined, quiet: undefined });
       return;
     }
-    const { openTurn, input, settledTurn, reports = [] } = record.settlement ?? {};
+    const { openTurn, input, asked, settledTurn } = record.settlement ?? {};
     const turn = child.lastTurnStartedAt ?? openTurn ?? settledTurn;
     // The input has not started a turn yet: its host may still be taking it.
     const early = input?.after === turn && this.now() - Date.parse(input?.at ?? '') < INPUT_TTL_MS;
-    const wakes = this.unsent(ref);
     const seen = {
       ...NOTHING_OPEN,
-      input: early ? input : undefined,
+      ...(early ? { input, asked } : {}),
       settledTurn: turn ?? '',
-      wakes,
+      wakes: this.unsent(ref),
     };
-    const reported = reports.some((report) => [turn, UNREAD_TURN].includes(report.turn));
-    // A run speaks for its worker, unless a lead drives it.
-    const silent = child.workerManaged && !record.leadDriven;
+    if (turn && turn === settledTurn) return this.observeIdle(record, child, outcome, seen, early);
     // A turn from before this gateway followed the child is not news.
     const known = openTurn !== undefined || settledTurn !== undefined;
-    if (!turn || !known || turn === settledTurn || reported || silent) return this.save(ref, seen);
+    // A run speaks for its worker, unless a lead drives it.
+    const silent = child.workerManaged && !record.leadDriven;
+    if (!turn || !known || silent) return this.save(ref, seen);
+    this.settleTurn(record, child, outcome, turn, seen);
+  }
+
+  /** A turn ended that the parent may have to hear about. */
+  private settleTurn(
+    record: SessionLinksRecord,
+    child: NativeSessionReadResult['session'],
+    outcome: ChildOutcome,
+    turn: string,
+    seen: SeenTurn,
+  ): void {
+    const { asked, reports = [], told } = record.settlement ?? {};
+    const rollup = turnRollup({
+      outcome,
+      work: child.observableWork,
+      reported: reports.some((report) => [turn, UNREAD_TURN].includes(report.turn)),
+      asked: asked === true,
+      leadDriven: record.leadDriven !== undefined,
+      told,
+    });
+    this.save(record, {
+      ...seen,
+      told: rollup.told,
+      ...(rollup.parent === 'quiet'
+        ? { quiet: { since: new Date(this.now()).toISOString(), reads: 0 } }
+        : {}),
+      ...(rollup.parent === 'wake' ? this.withWake(record, child, outcome, turn, seen) : {}),
+    });
+  }
+
+  /** No turn since the last one settled: a silent child may have late news, or have stalled. */
+  private observeIdle(
+    record: SessionLinksRecord,
+    child: NativeSessionReadResult['session'],
+    outcome: ChildOutcome,
+    seen: SeenTurn,
+    early: boolean,
+  ): void {
+    const { quiet, told } = record.settlement ?? {};
+    // Input on its way is about to end the wait.
+    if (!quiet || early || !this.quietDue(record)) return this.save(record, { ...seen, quiet });
+    // Somebody closed it between turns.
+    if (outcome === 'closed') return this.save(record, seen);
+    const work = child.observableWork;
+    const settled = { reported: false, asked: false, leadDriven: false };
+    const rollup = turnRollup({ ...settled, outcome, work, told });
+    const last = quiet.reads === QUIET_READS_MS.length - 1;
+    const stalled = last && work?.state === 'running' ? 'stalled' : undefined;
+    const news = rollup.parent === 'wake' ? outcome : stalled;
+    this.save(record, {
+      ...seen,
+      told: rollup.told,
+      ...(news
+        ? this.withWake(record, child, news, seen.settledTurn, seen)
+        : { quiet: last ? undefined : { ...quiet, reads: quiet.reads + 1 } }),
+    });
+  }
+
+  private withWake(
+    record: SessionLinksRecord,
+    child: NativeSessionReadResult['session'],
+    news: ChildNews,
+    turn: string,
+    { wakes }: SeenTurn,
+  ): Pick<ChildSettlement, 'wakes'> {
     const urls = visibleSessionPrs(record).map(({ url }) => url);
     const wake = {
-      commandId: settlementCommandId(ref, turn),
-      text: formatSettlementMessage(child, outcome, urls, this.ports.notes?.(record)),
+      commandId: settlementCommandId(record, news === 'stalled' ? `${turn} stalled` : turn),
+      text: formatSettlementMessage(child, news, urls, this.ports.notes?.(record)),
       at: new Date(this.now()).toISOString(),
     };
-    this.save(ref, { ...seen, wakes: [...wakes, wake].slice(-WAKES_MAX) });
+    return { wakes: [...wakes, wake].slice(-WAKES_MAX) };
+  }
+
+  /** Whether to read a silent child again. One that a watch will wake has not stalled. */
+  private quietDue(record: SessionLinksRecord | undefined): boolean {
+    const quiet = record?.settlement?.quiet;
+    const wait = quiet && QUIET_READS_MS[quiet.reads];
+    if (!record || !quiet || wait === undefined) return false;
+    if (this.now() - Date.parse(quiet.since) < wait) return false;
+    return wait < CHILD_STALL_MS || !this.ports.hasActiveWatch?.(record, record.ownerPrincipalId);
   }
 
   /** The saved messages, and each report nobody confirmed, to go out again as the same command. */

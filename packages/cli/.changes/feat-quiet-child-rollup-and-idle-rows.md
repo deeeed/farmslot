@@ -1,0 +1,1 @@
+- Add `farmslot chat children [target] [--json]`: the open sessions below a session with step, count, state, idle time, work state and active watches.

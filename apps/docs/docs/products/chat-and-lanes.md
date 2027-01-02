@@ -35,6 +35,12 @@ A lane can also ask the gateway to wake it when something happens, instead of ch
 farmslot chat watch --pr owner/repo#412 --on ci-settled
 ```
 
+A lane started from another session stays quiet while its `farmslot work` goes on. The lead hears from it when the work finishes or is blocked, when a turn fails, when the lane answers the lead's own message, or when it has been idle for 30 minutes with nothing set to wake it. To look at the quiet ones, open Live Plan in the lead's chat or run this in the lead's session:
+
+```bash
+farmslot chat children
+```
+
 ## Co-Pilot
 
 Co-Pilot is the session you talk to about all the others. Ask it what is running, what is blocked, or which account has quota left.

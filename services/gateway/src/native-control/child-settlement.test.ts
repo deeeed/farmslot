@@ -158,7 +158,7 @@ test('a child first seen at work is followed, and a launch names the turn before
 
   const fast = followed();
   fast.child.lastTurnStartedAt = 'first';
-  await fast.tracker.noteInput(fast.ref, {});
+  await fast.tracker.noteInput(fast.ref, { launched: {} });
   await fast.sweep();
   assert.equal(fast.sent.length, 1, 'its first turn ended before the first look');
 });

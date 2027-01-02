@@ -7,6 +7,7 @@ import type { ConversationArtifactItem } from '../native-session-models/artifact
 import type { NativeSessionSummary } from '../rpc/native-session.js';
 import type { RunListRow } from '../runs/list-row.js';
 
+import type { ChildLaneSession } from './child-lanes.js';
 import { addGraphRows } from './live-plan-graph-rows.js';
 import {
   type LivePlanMonitor,
@@ -31,20 +32,8 @@ export type { LivePlanMonitor };
  * WorkGraph, its ADR-079 child sessions and their runs into four sections. Command Center and
  * Companion render the same rows so the cockpit cannot drift between apps.
  */
-export type LivePlanSession = Pick<NativeSessionSummary, 'id' | 'executionNodeId' | 'state'> &
-  Partial<
-    Pick<
-      NativeSessionSummary,
-      | 'name'
-      | 'hierarchy'
-      | 'workLinks'
-      | 'pendingRequestSince'
-      | 'queuedCount'
-      | 'project'
-      | 'observableWork'
-      | 'closedAt'
-    >
-  >;
+export type LivePlanSession = ChildLaneSession &
+  Partial<Pick<NativeSessionSummary, 'workLinks' | 'project' | 'closedAt'>>;
 
 export interface LivePlanRun extends Partial<
   Pick<
@@ -128,28 +117,10 @@ export interface LivePlanInput {
   graphCards?: readonly WorkGraphCard[];
   /** Local day boundary used for "Shipped Today" (ms since epoch). */
   startOfDayMs: number;
+  /** For how long a lane has been idle (ms since epoch). */
+  nowMs: number;
   /** Max rows per section; extra rows stay reachable through `#plan`. */
   limit?: number;
-}
-
-/** Sessions in the tree rooted at `rootSessionId` (root included), following `hierarchy`. */
-export function livePlanSessionTree<T extends LivePlanSession>(
-  sessions: readonly T[],
-  rootSessionId: string,
-): T[] {
-  const included = new Set([rootSessionId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const session of sessions) {
-      const parent = session.hierarchy?.parentSessionId;
-      if (!included.has(session.id) && parent && included.has(parent)) {
-        included.add(session.id);
-        grew = true;
-      }
-    }
-  }
-  return sessions.filter((session) => included.has(session.id));
 }
 
 /** Goal envelope summary for a graph, or `undefined` when it has no AFK goal. */
@@ -241,12 +212,13 @@ export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
     facts: livePlanPrFacts(input.monitors ?? [], input.sessions),
     runsById: new Map(input.runs.map((run) => [run.id, run])),
     sessionByRun,
+    nowMs: input.nowMs,
   };
   const runs = input.runs.filter(
     (run) => (graph && run.workGraphId === graph.graph.id) || sessionByRun.has(run.id),
   );
   const monitors = scopedMonitors(input.sessions, runs, scope.facts);
-  const buckets: LivePlanBuckets = { needsYourCall: [], inFlight: [], upNext: [] };
+  const buckets: LivePlanBuckets = { needsYourCall: [], inFlight: [], idle: [], upNext: [] };
   addGraphCardRows(buckets, input);
   addSessionRows(buckets, input.sessions, scope);
   addRunRows(buckets, runs, scope);
@@ -256,11 +228,12 @@ export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
   const over = (rows: readonly LivePlanRow[]) => Math.max(0, rows.length - limit);
   return {
     needsYourCall: buckets.needsYourCall.slice(0, limit).map(({ group: _group, ...row }) => row),
-    inFlight: groupedByRepo(buckets.inFlight).slice(0, limit),
+    // Idle lanes never push out a row that moves.
+    inFlight: groupedByRepo([...groupedByRepo(buckets.inFlight), ...buckets.idle].slice(0, limit)),
     upNext: buckets.upNext.slice(0, limit),
     hidden: {
       needsYourCall: over(buckets.needsYourCall),
-      inFlight: over(buckets.inFlight),
+      inFlight: over([...buckets.inFlight, ...buckets.idle]),
       upNext: over(buckets.upNext),
     },
     shippedToday: shippedRows(input, runs, monitors, scope),

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { livePlanSessionTree } from '../src/client-cache/child-lanes.js';
 import {
   buildLivePlanSections,
   livePlanGraphForSession,
   type LivePlanSession,
-  livePlanSessionTree,
   livePlanTargetRoute,
   resolveActiveAfkGoalGraph,
 } from '../src/client-cache/live-plan-panel.js';
@@ -242,6 +242,7 @@ test('live plan sections project graph, sessions and runs into four sections', (
       },
     ],
     startOfDayMs: Date.parse('2026-12-18T00:00:00.000Z'),
+    nowMs: Date.parse('2026-12-18T12:00:00.000Z'),
   });
   assert.deepEqual(
     sections.needsYourCall.map((row) => row.key),

@@ -776,7 +776,10 @@
     "native.session.tmuxLinks.update": { "surface": "rpc-only", "note": "Edit linked panes." },
     "native.session.links.update": { "surface": "rpc-only", "note": "Edit owned session links." },
     "native.session.search": { "surface": "typed-command", "command": "farmslot chat search" },
-    "native.session.watch.list": { "surface": "typed-command", "command": "farmslot chat watches" },
+    "native.session.watch.list": {
+      "surface": "typed-command",
+      "command": "farmslot chat watches|children"
+    },
     "native.session.watch.create": { "surface": "typed-command", "command": "farmslot chat watch" },
     "native.session.watch.cancel": {
       "surface": "typed-command",

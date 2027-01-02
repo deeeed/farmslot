@@ -7,8 +7,10 @@
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-live-plan-panel.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   env,
@@ -18,6 +20,7 @@ import {
   reload,
   resize,
   runProof,
+  source,
   temporary,
   until,
 } from './lib/sessions-proof-stack.mjs';
@@ -190,6 +193,31 @@ async function prove({ call, create, page, drive, runs }) {
   await call('native.session.interrupt', target(asking));
   await call('workGraph.card.transition', { ...pinned, receiptStatus: 'dismissed' });
   await drive.reach((s) => s.calls.rows.length === 2, 'answered items leave the open drawer');
+  const step = ['--step', 'Read the docs', '--step', 'Write the page'];
+  execFileSync(
+    process.execPath,
+    [
+      ...['--import', fileURLToPath(import.meta.resolve('tsx'))],
+      path.join(source, 'packages/cli/bin/farmslot.mjs'),
+      ...['work', 'init', '--title', 'Docs page', ...step],
+    ],
+    {
+      cwd: fixture.cwd,
+      env: {
+        ...env,
+        OBSERVABLE_WORK_ROOT: path.join(
+          ...[env.XDG_STATE_HOME, 'observable-work', 'v1', 'sessions', asking.id],
+        ),
+      },
+    },
+  );
+  const quiet = await drive.reach(
+    (s) => /0\/2 Read the docs/.test(row(s.flight, key(asking))?.text),
+    'an idle lane without a PR keeps a row with its step and count',
+  );
+  assert.match(row(quiet.flight, key(asking)).text, /asking lane 0\/2 Read the docs idle <?\d+m/);
+  assert.equal(quiet.flight.rows.at(-1).key, key(asking), 'after the rows that move');
+  assert.equal(row(quiet.flight, key(lead)), undefined, 'the Lead is not its own lane');
   log('live', 'without a reload');
 
   const checked = [];
@@ -214,7 +242,7 @@ async function prove({ call, create, page, drive, runs }) {
       await resize(page, width, height, mobile);
       await theme(scheme);
       await open({ page }, `${chat}&livePlan=open`);
-      await drive.reach((s) => s.flight.rows.length === 3 && s.next.rows.length === 3, 'restored');
+      await drive.reach((s) => s.flight.rows.length === 4 && s.next.rows.length === 3, 'restored');
       await shot(`${width}-${scheme}-collapsed`);
       await drive.click("id('native-live-plan-shipped-toggle')");
       const { shipped } = await drive.reach((s) => s.shipped.rows.length === 3, 'expanded');
@@ -235,7 +263,7 @@ async function prove({ call, create, page, drive, runs }) {
   await theme('dark');
   const panel = async () => {
     await open({ page }, `${chat}&livePlan=open`);
-    return drive.reach((s) => s.flight.rows.length === 3, 'the open drawer');
+    return drive.reach((s) => s.flight.rows.length === 4, 'the open drawer');
   };
   const { flight, next } = await panel();
   assert.ok(

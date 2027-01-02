@@ -7,7 +7,7 @@ import {
   extractOpenPendingRequests,
   formatWaitingEscalationMessage,
 } from './child-session-message.js';
-import { ChildSettlementTracker, type SessionTurns } from './child-settlement.js';
+import { ChildSettlementTracker } from './child-settlement.js';
 import { setLeadMessenger } from './lead-driven-worker.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 import {
@@ -95,8 +95,8 @@ export class NativeWaitingEscalationMonitor {
     }
   }
 
-  async noteChildInput(ref: SessionRef, launched?: SessionTurns): Promise<void> {
-    if (this.active) await this.settlement?.noteInput(ref, launched);
+  async noteChildInput(...input: Parameters<ChildSettlementTracker['noteInput']>): Promise<void> {
+    if (this.active) await this.settlement?.noteInput(...input);
   }
 
   noteChildReport(ref: SessionRef): void {
@@ -441,10 +441,9 @@ export function notifyWaitingEscalationNode(node: string, owner?: string): void 
 
 /** Input goes to a session: if it is a linked child, its coming turn is followed to its end. */
 export async function noteChildSessionInput(
-  ref: SessionRef,
-  launched?: SessionTurns,
+  ...input: Parameters<ChildSettlementTracker['noteInput']>
 ): Promise<void> {
-  await activeMonitor?.noteChildInput(ref, launched);
+  await activeMonitor?.noteChildInput(...input);
 }
 
 /** A session's message to its parent may not have arrived. */

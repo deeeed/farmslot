@@ -1,0 +1,1 @@
+- Explain when a lane wakes its lead, and `farmslot chat children`.

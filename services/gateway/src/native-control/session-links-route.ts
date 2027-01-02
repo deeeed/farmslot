@@ -46,6 +46,7 @@ import {
   reportOutcomeOf,
   resolveParentSend,
   saveParentReport,
+  sentByParent,
 } from './session-parent-send.js';
 import { withSessionProjects } from './session-projects.js';
 import {
@@ -131,7 +132,7 @@ async function launchWithLinks(
         method === Methods.NATIVE_SESSION_CREATE && params.resumeSessionId === undefined;
       await noteChildSessionInput(
         { executionNodeId: session.executionNodeId, sessionId: session.id },
-        created ? {} : session,
+        { launched: created ? {} : session },
       );
       notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
     }
@@ -257,7 +258,7 @@ async function sendWithLinks(
       ref &&
       sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
     )
-      await noteChildSessionInput(ref);
+      await noteChildSessionInput(ref, { asked: sentByParent(ref, claim, actingPrincipal) });
     // After the turn before it is settled, whose message names that turn's own speaker.
     undoInput = noteWorkerInput(objectParams(addressed), actingPrincipal);
     result = await nativeSessionRoute(

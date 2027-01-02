@@ -1,0 +1,1 @@
+- Live Plan lists idle child lanes with their step, count and idle time, so a quiet lane stays visible.
