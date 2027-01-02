@@ -84,7 +84,13 @@ function lane(
 }
 
 const build = (input: Partial<LivePlanInput>) =>
-  buildLivePlanSections({ sessions: [], runs: [], startOfDayMs: START, ...input });
+  buildLivePlanSections({
+    sessions: [],
+    runs: [],
+    startOfDayMs: START,
+    nowMs: Date.parse(TODAY),
+    ...input,
+  });
 
 test('In Flight rows carry CI counts, review state, repo group and jumps', () => {
   const other = lane('docs', 'running', [], {
@@ -120,6 +126,51 @@ test('In Flight rows carry CI counts, review state, repo group and jumps', () =>
       ['acme/app', 'run:r1', 'app-farm · review round 2/5', ['Chat']],
       ['acme/docs', 'session:local/docs', 'Working', undefined],
     ],
+  );
+});
+
+test('an idle child lane keeps a row, after the rows that move, and the Lead gets none', () => {
+  const under = (id: string, prs: number[], work?: Partial<LivePlanSession['observableWork']>) =>
+    lane(id, 'idle', prs, {
+      hierarchy: { parentSessionId: 'lead' },
+      lastTurnEndedAt: '2026-12-25T08:18:00.000Z',
+      ...(work
+        ? {
+            observableWork: {
+              ...{ id: 'f'.repeat(32), title: 'Unit', state: 'running', verifiedPass: false },
+              ...{ updatedAt: 1, ...work },
+            },
+          }
+        : {}),
+    });
+  const steps = { done: 3, total: 7, currentStep: 'Fix tests' };
+  const input = {
+    sessions: [
+      lane('lead', 'idle', [], { hierarchy: { parentSessionId: 'elsewhere' } }),
+      under('plain', []),
+      under('finished', [], { state: 'done', done: 7, total: 7 }),
+      under('silent', [], steps),
+      under('opened', [8], steps),
+      { ...under('gone', []), state: 'closed' as const },
+      lane('busy', 'running', [], { hierarchy: { parentSessionId: 'lead' } }),
+    ],
+  };
+  const { inFlight } = build(input);
+  assert.deepEqual(
+    inFlight.map((row) => [row.key, row.detail, row.badge]),
+    [
+      ['pr:acme/app#8', 'from opened (chat idle 42m · 3/7 Fix tests)', 'linked'],
+      ['session:local/busy', 'Working', 'running'],
+      ['session:local/silent', '3/7 Fix tests', 'idle 42m'],
+      ['session:local/plain', undefined, 'idle 42m'],
+      ['session:local/finished', 'Done · 7/7 Unit', 'idle 42m'],
+    ],
+  );
+  const tight = build({ ...input, limit: 2 });
+  assert.deepEqual(
+    [tight.inFlight.map((row) => row.key), tight.hidden.inFlight],
+    [['pr:acme/app#8', 'session:local/busy'], 3],
+    'idle rows never push out work that moves, and are counted',
   );
 });
 
@@ -191,6 +242,13 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
           ask: { text: 'Which port?' },
         },
       }),
+      lane('asks-idle', 'idle', [], {
+        lastTurnEndedAt: '2026-12-25T08:55:00.000Z',
+        observableWork: {
+          ...{ id: 'e'.repeat(32), title: 'Unit', state: 'blocked', verifiedPass: false },
+          ...{ updatedAt: 1, done: 1, total: 3, currentStep: 'Write', ask: { text: 'Which?' } },
+        },
+      }),
       lane('submitting', 'waiting', [], { queuedCount: 1 }),
       lane('queued-idle', 'idle', [], { queuedCount: 2 }),
       lane('real-approval', 'waiting', [], { pendingRequestSince: TODAY }),
@@ -235,10 +293,13 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       ['card:c1', 'A or B'],
       ['plan-card:g/k1', 'Pinned to Plan'],
       ['session:local/asks', 'Which port?'],
+      ['session:local/asks-idle', 'Which? · 1/3 Write'],
       ['session:local/real-approval', 'Waiting on your answer'],
       ['repair:github.com/acme/app#5', 'Attempt limit reached'],
     ],
   );
+  const idle = needsYourCall.find(({ key }) => key === 'session:local/asks-idle');
+  assert.equal(idle?.badge, 'idle 5m');
   assert.deepEqual(
     inFlight.map((row) => [row.key, row.badge, row.detail]),
     [

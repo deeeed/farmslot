@@ -46,11 +46,14 @@ import {
   reportOutcomeOf,
   resolveParentSend,
   saveParentReport,
+  sentByParent,
 } from './session-parent-send.js';
 import { withSessionProjects } from './session-projects.js';
 import {
+  noteChildSessionClosed,
   noteChildSessionInput,
   noteChildSessionReport,
+  noteChildSessionSteered,
   notifyWaitingEscalationNode,
 } from './waiting-escalation.js';
 
@@ -131,7 +134,7 @@ async function launchWithLinks(
         method === Methods.NATIVE_SESSION_CREATE && params.resumeSessionId === undefined;
       await noteChildSessionInput(
         { executionNodeId: session.executionNodeId, sessionId: session.id },
-        created ? {} : session,
+        { launched: created ? {} : session },
       );
       notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
     }
@@ -212,6 +215,7 @@ function noteWorkerInput(params: Record<string, unknown>, principal: Principal):
 
 function noteConfirmedSteer(ref: SessionRef, result: unknown): void {
   if (!result || typeof result !== 'object' || !('steered' in result) || !result.steered) return;
+  noteChildSessionSteered(ref);
   if ('commandId' in result && typeof result.commandId === 'string')
     noteLeadDrivenSteer(ref, result.commandId);
 }
@@ -251,13 +255,16 @@ async function sendWithLinks(
   };
   const reported = claim && (await saveParentReport(claim, objectParams(forwarded)));
   let undoInput = () => {};
+  let undoAsked = () => {};
   let result: unknown;
   try {
     if (
       ref &&
       sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
     )
-      await noteChildSessionInput(ref);
+      undoAsked = await noteChildSessionInput(ref, {
+        asked: sentByParent(ref, claim, actingPrincipal),
+      });
     // After the turn before it is settled, whose message names that turn's own speaker.
     undoInput = noteWorkerInput(objectParams(addressed), actingPrincipal);
     result = await nativeSessionRoute(
@@ -268,12 +275,15 @@ async function sendWithLinks(
     );
   } catch (error) {
     undoInput();
+    if (failedReportOutcome(error) === 'refused') undoAsked();
     reported?.(failedReportOutcome(error));
     if (claim) noteChildSessionReport(claim);
     throw error;
   }
-  if (reportOutcomeOf(result) === 'refused') undoInput();
-  else if (ref) noteConfirmedSteer(ref, result);
+  if (reportOutcomeOf(result) === 'refused') {
+    undoInput();
+    undoAsked();
+  } else if (ref) noteConfirmedSteer(ref, result);
   reported?.(reportOutcomeOf(result));
   // The send succeeded under this owner, so only that owner's record takes the snippet.
   if (ref) noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
@@ -302,8 +312,10 @@ export async function nativeSessionLinksRoute(
   return withSessionProjects(decorated, actingPrincipal);
 }
 
-/** A confirmed standalone chat close, from any route that closes one, records its spend. */
+/** A confirmed standalone chat close, from any route that closes one, records its spend and its parent's moot notices. */
 export function noteClosedChatSession(result: unknown): void {
   const closed = (result as { session?: NativeSessionInfo } | undefined)?.session;
-  if (closed) noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
+  if (!closed) return;
+  noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
+  noteChildSessionClosed({ executionNodeId: closed.executionNodeId, sessionId: closed.id });
 }

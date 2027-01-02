@@ -7,6 +7,7 @@ import {
   nativeSessionGitHubPrLink,
   type NativeSessionInfo,
   type NativeSessionReadResult,
+  type NativeSessionWatch,
   type NativeSessionWatchCancelResult,
   type NativeSessionWatchCreateResult,
   type NativeSessionWatchListResult,
@@ -34,6 +35,8 @@ import {
   onSessionLinksSaved,
   sessionLinks,
 } from './session-links.js';
+import type { SessionRef } from './session-links-store.js';
+import { isBelowSession } from './session-parent-send.js';
 import {
   type OwnerEventSender,
   quotaSampleCovers,
@@ -42,7 +45,11 @@ import {
 import type { SessionWatchPorts } from './session-watch-ports.js';
 import { createMonitoredWatch, readWatchedPr } from './session-watch-pr-source.js';
 import { SessionWatchEngine } from './session-watches.js';
-import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
+import {
+  defaultSessionWatchesFile,
+  publicWatch,
+  SessionWatchStore,
+} from './session-watches-store.js';
 
 let engine: SessionWatchEngine | undefined;
 let stopSessionPruning: (() => void) | undefined;
@@ -123,6 +130,47 @@ export function stopNativeSessionWatches(): void {
   stopQuotaChecks = undefined;
   engine?.stop();
   engine = undefined;
+}
+
+/** Whether a watch will wake this session, one that fired and is still on its way included. */
+export function sessionHasActiveWatch(
+  { executionNodeId, sessionId }: SessionRef,
+  owner: string,
+): boolean {
+  const watches = engine?.store.forSession(executionNodeId, sessionId) ?? [];
+  return watches.some(
+    (watch) =>
+      watch.ownerPrincipalId === owner &&
+      (watch.state === 'active' || Boolean(watch.pendingWakes?.length)),
+  );
+}
+
+/** Nobody on a node that is away or takes no sessions: the other nodes still list theirs. */
+function readableOwner(principal: Principal, node: string): string | undefined {
+  try {
+    return nativeRouteOwner(principal, node);
+  } catch (error) {
+    if (error instanceof GatewayMethodError) return undefined;
+    throw error;
+  }
+}
+
+/** The caller's active watches on every session below this one, in one pass over all watches. */
+function watchesBelow(root: SessionRef, principal: Principal): NativeSessionWatch[] {
+  const owners = new Map<string, string | undefined>();
+  const ownerOn = (node: string): string | undefined => {
+    if (!owners.has(node)) owners.set(node, readableOwner(principal, node));
+    return owners.get(node);
+  };
+  return requireEngine()
+    .store.all()
+    .filter(
+      (watch) =>
+        watch.state === 'active' &&
+        isBelowSession(watch, root) &&
+        watch.ownerPrincipalId === ownerOn(watch.executionNodeId),
+    )
+    .map(publicWatch);
 }
 
 function requireEngine(): SessionWatchEngine {
@@ -270,7 +318,11 @@ export async function nativeSessionWatchRoute(
     const owner = nativeRouteOwner(principal, node);
     const watches = requireEngine().list(owner, node, sessionId, params.includeInactive === true);
     const stop = params.includeQuota === true ? await quotaStop(owner, node, sessionId) : {};
-    return { watches, ...stop } satisfies NativeSessionWatchListResult;
+    const below =
+      params.includeChildren === true
+        ? { childWatches: watchesBelow({ executionNodeId: node, sessionId }, principal) }
+        : {};
+    return { watches, ...below, ...stop } satisfies NativeSessionWatchListResult;
   }
   if (method === Methods.NATIVE_SESSION_WATCH_CANCEL) {
     if (typeof params.watchId !== 'string' || !params.watchId)

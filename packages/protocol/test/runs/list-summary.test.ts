@@ -380,6 +380,7 @@ test('finished work reads the same in the live plan from its summary row', () =>
       sessions: [{ sessionId: 'lead', executionNodeId: 'n', workLinks: { runIds: [run.id] } }],
       runs: [run],
       startOfDayMs: Date.parse('2026-12-09T00:00:00.000Z'),
+      nowMs: Date.parse('2026-12-09T12:00:00.000Z'),
     } as LivePlanInput);
 
   const awaiting = plan(done);

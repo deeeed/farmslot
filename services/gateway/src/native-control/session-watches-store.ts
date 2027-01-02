@@ -164,6 +164,8 @@ export interface WatchDecision<T> {
 export class SessionWatchStore {
   private readonly watches = new Map<string, StoredSessionWatch>();
   private writes: Promise<void> = Promise.resolve();
+  /** Built by the first look-up after a change. */
+  private bySession?: Map<string, StoredSessionWatch[]>;
 
   constructor(readonly file: string) {
     for (const watch of readWatchFile(file)) this.watches.set(watch.id, watch);
@@ -178,8 +180,18 @@ export class SessionWatchStore {
   }
 
   forSession(executionNodeId: string, sessionId: string): StoredSessionWatch[] {
-    const key = sessionKey({ executionNodeId, sessionId });
-    return this.all().filter((watch) => sessionKey(watch) === key);
+    this.bySession ??= this.groupBySession();
+    return [...(this.bySession.get(sessionKey({ executionNodeId, sessionId })) ?? [])];
+  }
+
+  private groupBySession(): Map<string, StoredSessionWatch[]> {
+    const groups = new Map<string, StoredSessionWatch[]>();
+    for (const watch of this.watches.values()) {
+      const group = groups.get(sessionKey(watch));
+      if (group) group.push(watch);
+      else groups.set(sessionKey(watch), [watch]);
+    }
+    return groups;
   }
 
   /**
@@ -195,11 +207,13 @@ export class SessionWatchStore {
       if (change.next) this.watches.set(change.id, change.next);
       else this.watches.delete(change.id);
       this.pruneEnded();
+      this.bySession = undefined;
       try {
         await writeAtomicJSON(this.file, { version: 1, watches: this.all() } satisfies WatchFile);
       } catch (error) {
         this.watches.clear();
         for (const [key, watch] of before) this.watches.set(key, watch);
+        this.bySession = undefined;
         throw error;
       }
       return result;

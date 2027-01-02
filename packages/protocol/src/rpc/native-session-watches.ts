@@ -80,11 +80,15 @@ export interface NativeSessionWatchListParams {
   includeInactive?: boolean;
   /** Also read whether the chat is stopped on a spent account. Asks the provider once. */
   includeQuota?: boolean;
+  /** Also return the active watches of every session below this one. */
+  includeChildren?: boolean;
 }
 export interface NativeSessionWatchListResult {
   watches: NativeSessionWatch[];
   /** With `includeQuota`: set while the last turn failed on a spent account. */
   quotaStop?: NativeSessionQuotaStop;
+  /** With `includeChildren`, each naming its session. Absent on older gateways. */
+  childWatches?: NativeSessionWatch[];
 }
 
 export type NativeSessionWatchSpecInput =

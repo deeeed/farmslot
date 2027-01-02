@@ -5,6 +5,7 @@
 // started with `--no-parent-notify` sends none, that a PR printed by `gh pr create` and an open PR of
 // the chat's branch are linked as created without a link call, that a removed one stays removed, and
 // that the Sessions page shows the pills newest first.
+// Each row of the quiet rollup table and the 30 minute stall check is in lib/child-rollup-proof.mjs.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-child-callbacks.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
@@ -15,6 +16,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { proveRollup } from './lib/child-rollup-proof.mjs';
 import {
   env,
   fixture,
@@ -42,7 +44,8 @@ const runner = path.join(fixture.cwd, 'codex');
 const DONE = "child.kill(); fs.appendFileSync('effects',text+'\\n');";
 const script = readFileSync(runner, 'utf8');
 const ENDS = '} else timer=setTimeout(()=>{complete();},600);';
-for (const part of [DONE, ENDS])
+const ASKS = "if(text==='approval')";
+for (const part of [DONE, ENDS, ASKS])
   assert.ok(script.includes(part), 'the fixture runner ends a turn where this proof expects it');
 writeFileSync(
   runner,
@@ -52,6 +55,11 @@ writeFileSync(
       `${DONE}
    const pr=/open-pr (\\S+)/.exec(text);
    if(pr) send({method:'item/completed',params:{threadId:thread,item:{id:'gh',type:'commandExecution',command:'gh pr create --fill',status:'completed',exitCode:0,aggregatedOutput:'Creating pull request\\n'+pr[1]+'\\n'}}});`,
+    )
+    .replace(
+      ASKS,
+      `if(text==='question') {send({id:9,method:'item/tool/requestUserInput',params:{threadId:thread,questions:[{id:'q',question:'Which one?'}]}});return;}
+  ${ASKS}`,
     )
     // A held turn ends once its `release` file exists: after a report, or while the gateway is down.
     .replace(
@@ -95,8 +103,24 @@ const linksOf = (id) => JSON.parse(readFileSync(linksFile(id), 'utf8'));
 const commandIdOf = (id, turn) =>
   `child-settled-${createHash('sha256').update(`local\0${id}\0${turn}`).digest('hex').slice(0, 24)}`;
 
+/** Each call is a process of its own: no more than these at once, however many cases run. */
+let free = 6;
+const queue = [];
+async function inTurn(work) {
+  if (free) free -= 1;
+  else await new Promise((resolve) => queue.push(resolve));
+  try {
+    return await work();
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else free += 1;
+  }
+}
+
 /** The CLI as an agent inside `session` runs it. */
-function cli(args, { session, input } = {}) {
+const cli = (args, scope) => inTurn(() => runCli(args, scope));
+function runCli(args, { session, input, workRoot } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
@@ -112,19 +136,23 @@ function cli(args, { session, input } = {}) {
               ...env,
               FARMSLOT_NATIVE_SESSION_ID: session,
               FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'local',
+              ...(workRoot ? { OBSERVABLE_WORK_ROOT: workRoot } : {}),
             }
           : env,
       },
       (error, stdout, stderr) =>
         error
           ? reject(Object.assign(new Error(`${error.message}\n${stdout}${stderr}`), { stdout }))
-          : resolve(JSON.parse(stdout).data),
+          : resolve(args[0] === 'rpc' ? JSON.parse(stdout) : JSON.parse(stdout).data),
     );
     child.stdin.end(input ?? '');
   });
 }
 
 async function proveWakes({ parent, child, results, seedPrList }) {
+  const table = proveRollup({ parent, child, cli, wakes, received, release, linksOf });
+  // Its failure is thrown where it is awaited, below.
+  table.catch(() => {});
   // 1. Silent and idle: one message, with the last words and a link.
   const silent = await child('silent');
   await cli(['chat', 'send', silent.id, '--message', 'do the work']);
@@ -177,6 +205,8 @@ async function proveWakes({ parent, child, results, seedPrList }) {
     await assert.rejects(cli(args, { session }), args.join(' '));
   log('reporting child', 'parent resolved by the gateway, no second message');
 
+  const rollup = await table;
+
   // 3. The turn ends while the gateway is down: told once after it is back.
   const across = await child('across');
   const unsent = await child('unsent');
@@ -190,8 +220,10 @@ async function proveWakes({ parent, child, results, seedPrList }) {
   // As if the gateway had died between sending a message and forgetting it, and before sending one.
   const { settledTurn } = linksOf(silent.id).settlement;
   const wake = (commandId, text) => ({ commandId, text, at: new Date().toISOString() });
-  const put = (id, settlement) =>
-    writeFileSync(linksFile(id), JSON.stringify({ ...linksOf(id), settlement }));
+  const edit = (id, change) =>
+    writeFileSync(linksFile(id), JSON.stringify({ ...linksOf(id), ...change(linksOf(id)) }));
+  const put = (id, settlement) => edit(id, () => ({ settlement }));
+  rollup.age(edit);
   put(silent.id, { settledTurn, wakes: [wake(commandIdOf(silent.id, settledTurn), first)] });
   put(unsent.id, {
     settledTurn: '',
@@ -213,6 +245,7 @@ async function proveWakes({ parent, child, results, seedPrList }) {
   );
   results.restart = { across: wakes('across'), silent: wakes('silent').length };
   log('gateway restart', 'one message each');
+  results.rollup = await rollup.proveStall();
 }
 
 let branchPrOpenedAt;

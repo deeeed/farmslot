@@ -13,6 +13,7 @@ import { routeNativeExecution } from '../runners/native/node.js';
 import { leadDrivenWaits, leadTurnNotes } from './lead-driven-worker.js';
 import { decorateNativeResult, sessionLinks } from './session-links.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
+import { sessionHasActiveWatch } from './session-watches-route.js';
 
 export interface WaitingEscalationPorts {
   getRecords: () => readonly SessionLinksRecord[];
@@ -29,10 +30,17 @@ export interface WaitingEscalationPorts {
     owner: string,
     params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
   ) => Promise<unknown>;
+  /** Removes a message that still waits in a session's queue. */
+  cancelQueued: (
+    owner: string,
+    params: { executionNodeId: string; sessionId: string; commandId: string },
+  ) => Promise<unknown>;
   /** Extra facts for the message about a child's turn. */
   notes?: (record: SessionLinksRecord) => string[];
   /** Stores a child's turn bookkeeping, which no projection or index reads. */
   putRecord?: (record: SessionLinksRecord) => void;
+  /** Whether a gateway watch will wake this session. */
+  hasActiveWatch?: (ref: SessionRef, owner: string) => boolean;
   subscribeChanges?: (nodeId: string, ownerId: string, changed: () => void) => () => void;
 }
 
@@ -56,6 +64,9 @@ export const WAITING_ESCALATION_PORTS: WaitingEscalationPorts = {
   },
   sendToSession: (owner, params) =>
     routeNativeExecution(owner, Methods.NATIVE_SESSION_SEND, params),
+  cancelQueued: (owner, params) =>
+    routeNativeExecution(owner, Methods.NATIVE_SESSION_CANCEL, params),
   putRecord: (record) => sessionLinks().store.put(record),
+  hasActiveWatch: sessionHasActiveWatch,
   subscribeChanges: onNativeSessionChange,
 };

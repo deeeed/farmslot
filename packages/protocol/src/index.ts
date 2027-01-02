@@ -2,6 +2,7 @@ export * from './agents/reviewer-context.js';
 export * from './agents/roles.js';
 export * from './artifact-tree.js';
 export * from './checklist-target.js';
+export * from './client-cache/child-lanes.js';
 export * from './client-cache/execution-plan.js';
 export * from './client-cache/execution-plan-view.js';
 export * from './client-cache/fleet-pr-worktrees.js';

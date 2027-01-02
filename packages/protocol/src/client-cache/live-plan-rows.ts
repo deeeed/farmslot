@@ -1,8 +1,10 @@
 import type { RunStatus } from '../contracts/runs/status.js';
 import { collectPinnedPlanCards } from '../contracts/work-graph-cards.js';
 import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
+import { nativeSessionObservableWorkView } from '../rpc/native-session-observable-work.js';
 import { nativeSessionHasPendingRequest } from '../rpc/native-session-supervision.js';
 
+import { laneIdleLabel, laneProgress, sessionLaneName } from './child-lanes.js';
 import type {
   LivePlanChatCard,
   LivePlanInput,
@@ -40,6 +42,8 @@ const CALL_RUN = new Set<RunStatus>(['human-gating', 'needs-decision', 'blocked'
 export interface LivePlanBuckets {
   needsYourCall: LivePlanRow[];
   inFlight: LivePlanRow[];
+  /** Child lanes between turns; shown last under In Flight. */
+  idle: LivePlanRow[];
   upNext: LivePlanRow[];
 }
 
@@ -47,15 +51,12 @@ export interface LivePlanScope {
   facts: LivePlanPrFacts;
   runsById: ReadonlyMap<string, LivePlanRun>;
   sessionByRun: ReadonlyMap<string, LivePlanSession>;
+  nowMs: number;
 }
 
 const IDLE_STATES = new Set<LivePlanSession['state']>(['idle', 'closing', 'closed']);
 const PRS_PER_SESSION = 3;
 const SHIPPED_LIMIT = 20;
-
-function sessionLabel(session: LivePlanSession): string {
-  return session.name?.trim() || session.hierarchy?.laneLabel || session.id.slice(0, 8);
-}
 
 function sessionTarget(session: LivePlanSession): LivePlanTarget {
   return {
@@ -67,7 +68,7 @@ function sessionTarget(session: LivePlanSession): LivePlanTarget {
 
 function sessionRow(
   session: LivePlanSession,
-  detail: string,
+  detail: string | undefined,
   tone: LivePlanRow['tone'],
   scope: LivePlanScope,
 ): LivePlanRow {
@@ -80,8 +81,8 @@ function sessionRow(
   );
   return {
     key: `session:${session.executionNodeId}/${session.id}`,
-    label: sessionLabel(session),
-    detail,
+    label: sessionLaneName(session),
+    ...(detail ? { detail } : {}),
     badge: session.state,
     tone,
     target: sessionTarget(session),
@@ -161,12 +162,16 @@ function shownByLinkedRun(
  */
 function idleSessionPrRows(session: LivePlanSession, scope: LivePlanScope): LivePlanRow[] {
   if (!IDLE_STATES.has(session.state)) return [];
+  const progress =
+    session.state === 'idle'
+      ? [laneIdleLabel(session, scope.nowMs), laneProgress(session.observableWork)]
+      : [session.state];
+  const from = `from ${sessionLaneName(session)} (chat ${progress.filter(Boolean).join(' · ')})`;
   return openPrs(session, scope)
     .filter((pr) => !shownByLinkedRun(session, pr, scope))
     .slice(0, PRS_PER_SESSION)
     .map((pr) => {
       const monitor = scope.facts.monitorFor(pr);
-      const from = `from ${sessionLabel(session)} (chat ${session.state})`;
       return {
         key: `pr:${pr.repo}#${pr.number}`,
         label: `PR #${pr.number}`,
@@ -180,16 +185,49 @@ function idleSessionPrRows(session: LivePlanSession, scope: LivePlanScope): Live
     });
 }
 
+/** A child lane between turns whose parent may not have been told: what it is at, and how long. */
+function idleLaneRow(session: LivePlanSession, scope: LivePlanScope): LivePlanRow {
+  const progress = laneProgress(session.observableWork) || undefined;
+  return {
+    ...sessionRow(session, progress, 'muted', scope),
+    badge: laneIdleLabel(session, scope.nowMs),
+  };
+}
+
+/** A lane that waits for an answer, with what it is at. */
+function waitingLaneRow(
+  session: LivePlanSession,
+  ask: string | undefined,
+  scope: LivePlanScope,
+): LivePlanRow {
+  const { observableWork: work } = session;
+  const view = work && nativeSessionObservableWorkView(work);
+  const progress = view?.counts && `${view.counts} ${view.label}`;
+  const detail = [ask ?? 'Waiting on your answer', progress];
+  return {
+    ...sessionRow(session, detail.filter(Boolean).join(' · '), 'attention', scope),
+    ...(session.state === 'idle' ? { badge: laneIdleLabel(session, scope.nowMs) } : {}),
+  };
+}
+
+const workGoesOn = ({ observableWork: work }: LivePlanSession): boolean =>
+  work !== undefined && ['queued', 'running', 'blocked'].includes(work.state);
+
 export function addSessionRows(
   buckets: LivePlanBuckets,
   sessions: readonly LivePlanSession[],
   scope: LivePlanScope,
 ): void {
   const listedPrs = new Set<string>();
+  const ids = new Set(sessions.map(({ id }) => id));
+  /** Idle lanes with nothing open come last. */
+  const resting: LivePlanRow[] = [];
   for (const session of sessions) {
+    let listed = false;
     for (const row of idleSessionPrRows(session, scope)) {
       if (listedPrs.has(row.key)) continue;
       listedPrs.add(row.key);
+      listed = true;
       buckets.inFlight.push(row);
     }
     const ask = session.state === 'closed' ? undefined : session.observableWork?.ask?.text;
@@ -198,9 +236,7 @@ export function addSessionRows(
     if (session.state === 'failed')
       buckets.needsYourCall.push(sessionRow(session, 'Session failed', 'attention', scope));
     else if (hasPendingRequest || ask)
-      buckets.needsYourCall.push(
-        sessionRow(session, ask ?? 'Waiting on your answer', 'attention', scope),
-      );
+      buckets.needsYourCall.push(waitingLaneRow(session, ask, scope));
     else if (
       session.state === 'running' ||
       session.state === 'starting' ||
@@ -219,8 +255,15 @@ export function addSessionRows(
             ? { ...row, badge: 'queued' }
             : row,
       );
-    }
+    } else if (
+      session.state === 'idle' &&
+      !listed &&
+      // The Lead's own chat is where this panel is open.
+      ids.has(session.hierarchy?.parentSessionId ?? '')
+    )
+      (workGoesOn(session) ? buckets.idle : resting).push(idleLaneRow(session, scope));
   }
+  buckets.idle.push(...resting);
 }
 
 export function addRunRows(

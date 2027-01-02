@@ -27,6 +27,9 @@ import { getState, subscribe } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+/** Idle times are shown in minutes. */
+const MINUTE_MS = 60_000;
+
 const PR_MONITORS_QUERY = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST, {});
 
 const DRAWER_STYLE = html`<style>
@@ -130,7 +133,8 @@ const DRAWER_STYLE = html`<style>
  * Live Plan drawer (MANUAL-000245): the Lead's WorkGraph, its ADR-079 session tree and their
  * runs in four sections. Every input is an existing WebSocket-fed client cache (app state for
  * graphs, runs and backlog; shared reads for sessions, PR monitors and pinned cards), so the view
- * re-renders on events and never polls. It only navigates: gates are answered where they live.
+ * re-renders on events, and each minute for idle times; it never polls. It only navigates: gates
+ * are answered where they live.
  */
 @customElement('native-live-plan-drawer')
 export class NativeLivePlanDrawer extends LitElement {
@@ -144,6 +148,7 @@ export class NativeLivePlanDrawer extends LitElement {
   @state() private sessions: readonly NativeSessionSummary[] = [];
   @state() private shippedOpen = false;
   private unsubscribe?: () => void;
+  private clock?: ReturnType<typeof setInterval>;
   private readonly sessionsQuery = new ResourceQueryController<NativeSessionListResult>(
     this,
     (queryState) => {
@@ -172,6 +177,7 @@ export class NativeLivePlanDrawer extends LitElement {
       if (appState.runs !== this.runs) this.runs = appState.runs;
       if (appState.backlogItems !== this.backlog) this.backlog = appState.backlogItems;
     });
+    this.clock = setInterval(() => this.requestUpdate(), MINUTE_MS);
     const owner = getResourceNativeOwnerId();
     this.sessionsQuery.setQuery(
       owner
@@ -185,6 +191,7 @@ export class NativeLivePlanDrawer extends LitElement {
     super.disconnectedCallback();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    clearInterval(this.clock);
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -206,7 +213,8 @@ export class NativeLivePlanDrawer extends LitElement {
     const { sessionId, graphs, sessions, runs, backlog } = this;
     const monitors = this.monitorsQuery.state.data?.monitors;
     const graphCards = this.cardsGraphId ? this.cardsQuery.state.data?.cards : undefined;
-    const startOfDayMs = livePlanStartOfDay(Date.now());
+    const nowMs = Date.now();
+    const startOfDayMs = livePlanStartOfDay(nowMs);
     const inputs = [
       sessionId,
       graphs,
@@ -215,7 +223,7 @@ export class NativeLivePlanDrawer extends LitElement {
       backlog,
       monitors,
       graphCards,
-      startOfDayMs,
+      Math.floor(nowMs / MINUTE_MS),
     ] as const;
     if (this.farm?.inputs.every((input, index) => input === inputs[index])) return this.farm;
     const graph = livePlanGraphForSession(graphs, sessionId);
@@ -227,6 +235,7 @@ export class NativeLivePlanDrawer extends LitElement {
       backlog,
       graphCards,
       startOfDayMs,
+      nowMs,
     });
     this.farm = { inputs, graph, plan };
     return this.farm;

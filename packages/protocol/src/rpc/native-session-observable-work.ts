@@ -12,6 +12,10 @@ export const NATIVE_SESSION_OBSERVABLE_WORK_STATES = [
 export type NativeSessionObservableWorkState =
   (typeof NATIVE_SESSION_OBSERVABLE_WORK_STATES)[number];
 
+/** Whether a unit in this state has ended. */
+export const isNativeSessionWorkOver = (state: NativeSessionObservableWorkState): boolean =>
+  state === 'done' || state === 'failed' || state === 'cancelled';
+
 export const NATIVE_SESSION_OBSERVABLE_WORK_STEP_STATUSES = [
   'pending',
   'in_progress',
@@ -42,6 +46,12 @@ export const NATIVE_SESSION_OBSERVABLE_WORK_CAPS = {
 export const NATIVE_SESSION_WORK_FRESHNESS = ['verified', 'stale', 'unverified'] as const;
 export type NativeSessionWorkFreshness = (typeof NATIVE_SESSION_WORK_FRESHNESS)[number];
 
+/** A finished unit that an open one has taken the place of. */
+export type NativeSessionEndedWork = Pick<
+  NativeSessionObservableWork,
+  'id' | 'title' | 'state' | 'updatedAt'
+>;
+
 export interface NativeSessionObservableWork {
   id: string;
   title: string;
@@ -54,6 +64,13 @@ export interface NativeSessionObservableWork {
   steps?: NativeSessionObservableWorkStep[];
   /** The unit's open question. Absent once it has a reply. */
   ask?: { text: string };
+  /**
+   * Names the question a blocked unit stopped for, also once it has a reply. Absent for a block
+   * without a question, and from a host that predates it.
+   */
+  question?: string;
+  /** The newest finished unit, while this one is open. Absent from a host that predates it. */
+  ended?: NativeSessionEndedWork;
   /** All three proof checks hold: bytes verified, target matches, run passed. */
   verifiedPass: boolean;
   /** Present when the unit has a proof. `stale`: HEAD is no longer the commit it was made for. */
@@ -82,6 +99,7 @@ export interface NativeSessionObservableWorkRequest {
 /** A unit's id: 32 lowercase hex characters. */
 export const NATIVE_SESSION_WORK_ID = /^[0-9a-f]{32}$/;
 const STEP_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const QUESTION_ID = /^q[1-9][0-9]{0,15}$/;
 const SHORT_SHA = /^[0-9a-f]{12}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
@@ -133,6 +151,36 @@ function openAsk(ask: unknown): NativeSessionObservableWork['ask'] {
   return boundedText(ask.text, NATIVE_SESSION_OBSERVABLE_WORK_CAPS.ask)
     ? { text: ask.text }
     : undefined;
+}
+
+function endedWork(value: unknown): NativeSessionEndedWork | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { id, title, state: reported, updatedAt }: Record<string, unknown> = { ...value };
+  const state = workState(reported);
+  if (typeof id !== 'string' || !NATIVE_SESSION_WORK_ID.test(id)) return undefined;
+  if (!state || !isNativeSessionWorkOver(state)) return undefined;
+  if (!boundedText(title, NATIVE_SESSION_OBSERVABLE_WORK_CAPS.title)) return undefined;
+  if (!wholeNumber(updatedAt, 0, Number.MAX_SAFE_INTEGER)) return undefined;
+  return { id, title, state, updatedAt };
+}
+
+/** What a parent is told once, or undefined when either field is malformed. */
+function workMarks(
+  { question, ended: reported }: Record<string, unknown>,
+  state: NativeSessionObservableWorkState,
+): Pick<NativeSessionObservableWork, 'question' | 'ended'> | undefined {
+  const marks: Pick<NativeSessionObservableWork, 'question' | 'ended'> = {};
+  if (question !== undefined) {
+    if (state !== 'blocked' || typeof question !== 'string' || !QUESTION_ID.test(question))
+      return undefined;
+    marks.question = question;
+  }
+  if (reported !== undefined) {
+    const ended = isNativeSessionWorkOver(state) ? undefined : endedWork(reported);
+    if (!ended) return undefined;
+    marks.ended = ended;
+  }
+  return marks;
 }
 
 /** The optional counters, or undefined when either is malformed. */
@@ -203,8 +251,9 @@ export function normalizeNativeSessionObservableWork(
   }
   const counters = unitCounters(input);
   const commit = proofCommit(input, verifiedPass);
-  if (!counters || !commit) return undefined;
-  Object.assign(work, counters, commit);
+  const marks = workMarks(input, state);
+  if (!counters || !commit || !marks) return undefined;
+  Object.assign(work, counters, commit, marks);
   if (ask !== undefined) {
     const open = state === 'blocked' && openAsk(ask);
     if (!open) return undefined;
@@ -273,7 +322,7 @@ export function nativeSessionObservableWorkView(
   const needsDecision = ask !== undefined;
   const verified = work.verifiedPass === true;
   const stale = work.freshness === 'stale';
-  const ended = state === 'done' || state === 'failed' || state === 'cancelled';
+  const ended = isNativeSessionWorkOver(state);
   const stateLabel = state[0]!.toUpperCase() + state.slice(1);
   const next = steps?.find(({ status }) => status === 'pending')?.title;
   const label = (!ended && (currentStep || (next && `Next: ${next}`))) || title;

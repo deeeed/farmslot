@@ -1,0 +1,1 @@
+- The session skill explains that a parent hears nothing while a child's work runs, and names `farmslot chat children`.

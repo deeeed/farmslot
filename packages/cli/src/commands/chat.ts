@@ -39,6 +39,7 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
+import { registerChatChildren } from './chat-children.js';
 import { registerChatContinue } from './chat-continue.js';
 import { collectEnvOption, parseChatEnvOptions } from './chat-env.js';
 import {
@@ -1167,6 +1168,7 @@ export function registerChatCommand(program: Command): void {
   registerChatContinue(chat);
   registerChatSearch(chat);
   registerChatWatch(chat);
+  registerChatChildren(chat);
 
   chat
     .command('rename')

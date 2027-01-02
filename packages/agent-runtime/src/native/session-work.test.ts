@@ -80,6 +80,30 @@ test('named steps are carried in order, scrubbed, and never written by the obser
   assert.equal(treeDigest(root), before);
 });
 
+test('between turns one row has all its last turn wrote, and a list does not wait', async (t) => {
+  const { root, observer, row, read } = worktree(t);
+  const first = start(root, { title: 'First' });
+  assert.equal((await read())?.title, 'First');
+  const options = { root, now: () => first.at + 1 };
+  putWorkUnit(first.id, first.seq, { state: 'done' }, options);
+  const ask = { text: 'Which port?', choices: { a: 'One', b: 'Two' } };
+  const next = { producer: 'org.example.agent', title: 'Next', state: 'blocked', ask };
+  const { id } = createWorkUnit(next, { root, now: () => first.at + 2 });
+  const idle = { ...row, state: 'idle' as const, lastTurnEndedAt: new Date().toISOString() };
+  const [listed] = await observer.list([idle], 'me');
+  assert.equal(listed?.observableWork?.title, 'First');
+  const { observableWork } = await observer.row(idle, 'me');
+  assert.deepEqual([observableWork?.title, observableWork?.question], ['Next', 'q1']);
+  assert.deepEqual(observableWork?.ended, {
+    ...{ id: first.id, title: 'First', state: 'done', updatedAt: first.at + 1 },
+  });
+  // A reply closes the question for display, and names no other one.
+  replyToWorkUnit(id, 1, 'a', options);
+  await settled();
+  const { observableWork: replied } = await observer.row(idle, 'me');
+  assert.deepEqual([replied?.ask, replied?.question], [undefined, 'q1']);
+});
+
 test('the newest open unit wins over a newer finished one, and older leftovers are skipped', async (t) => {
   const { root, read } = worktree(t);
   let at = 1_000;

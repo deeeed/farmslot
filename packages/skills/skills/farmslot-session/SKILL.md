@@ -13,4 +13,6 @@ Use `farmslot://view/#...` for other shareable app views. Keep `FARMSLOT_SESSION
 
 To message another Farmslot session, including one on another host, run `farmslot chat send <session-id> --queue --message-file -` with the text on stdin, and check that it exits 0.
 To report to the session that started you, use `--parent` in place of the id: `farmslot chat send --parent --queue --message-file -`.
+Your parent hears nothing while your `farmslot work` unit is `running`, so report what it must know now, and keep the unit's state true.
+To see the sessions you started, with their step, idle time and watches, run `farmslot chat children --json`.
 Never use a runner-local tool such as `SendMessage`, or end with plain text only: neither reaches the other session.

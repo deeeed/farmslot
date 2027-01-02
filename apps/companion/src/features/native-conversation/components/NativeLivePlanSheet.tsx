@@ -28,6 +28,7 @@ import {
   BottomSheetScrollView,
 } from '../../../components/BottomSheet';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
+import { useSharedClock } from '../../../hooks/useSharedClock';
 import { getResourceNativeOwnerId } from '../../../lib/resource-cache';
 import { createStandaloneNativeListQuery } from '../../../lib/sessions-screen';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -187,6 +188,7 @@ function useLivePlanSections(
     [cardsGraphId],
   );
   const graphCards = useResourceQuery(cardsQuery).data?.cards;
+  const nowMs = useSharedClock(60_000, true);
   const sections = useMemo(() => {
     const listed = inventory?.find(
       (item) => item.id === session.id && item.executionNodeId === session.executionNodeId,
@@ -218,7 +220,8 @@ function useLivePlanSections(
       monitors,
       backlog,
       graphCards,
-      startOfDayMs: livePlanStartOfDay(Date.now()),
+      startOfDayMs: livePlanStartOfDay(nowMs),
+      nowMs,
     });
   }, [
     graph,
@@ -230,6 +233,7 @@ function useLivePlanSections(
     monitors,
     backlog,
     graphCards,
+    nowMs,
   ]);
   const withCards = useMemo(
     () => withLivePlanChatCards(sections, chatCards),

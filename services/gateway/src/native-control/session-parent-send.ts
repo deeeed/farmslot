@@ -13,15 +13,43 @@ import { routeNativeExecution } from '../runners/native/node.js';
 
 import { type ChildReport, notifiesParent, UNREAD_TURN } from './child-settlement.js';
 import { sessionLinks, takeClaim, verifySessionClaim } from './session-links.js';
-import type { SessionLinksRecord } from './session-links-store.js';
+import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 
 const TO_PARENT_KEYS = new Set(['toParent', 'commandId', 'text', 'nativeSession']);
 
-const parentOf = ({ hierarchy }: SessionLinksRecord) =>
+export const parentOf = ({ hierarchy }: SessionLinksRecord): SessionRef | undefined =>
   hierarchy && {
     sessionId: hierarchy.parentSessionId,
     executionNodeId: hierarchy.parentExecutionNodeId ?? 'local',
   };
+
+const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
+  a?.sessionId === b.sessionId && a.executionNodeId === b.executionNodeId;
+
+/** Whether the verified sender of a message to this session is its parent. */
+export function sentByParent(
+  ref: SessionRef,
+  claim: NativeSessionAttributionClaim | undefined,
+  principal: Principal,
+): boolean {
+  const record = sessionLinks().store.get(ref);
+  if (!claim || !record || !sameSession(parentOf(record), claim)) return false;
+  return verifySessionClaim(principal, claim).verified;
+}
+
+/** Whether this session is somewhere below `root` in the session tree. */
+export function isBelowSession(ref: SessionRef, root: SessionRef): boolean {
+  const { store } = sessionLinks();
+  const seen = new Set<SessionLinksRecord>();
+  for (let record = store.get(ref); record && !seen.has(record); ) {
+    seen.add(record);
+    const parent = parentOf(record);
+    if (!parent) return false;
+    if (sameSession(parent, root)) return true;
+    record = store.get(parent);
+  }
+  return false;
+}
 
 /** Replaces `toParent` with the recorded parent of the verified sender. */
 export function resolveParentSend(

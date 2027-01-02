@@ -7,13 +7,15 @@ import {
   extractOpenPendingRequests,
   formatWaitingEscalationMessage,
 } from './child-session-message.js';
-import { ChildSettlementTracker, type SessionTurns } from './child-settlement.js';
+import { ChildSettlementTracker } from './child-settlement.js';
 import { setLeadMessenger } from './lead-driven-worker.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 import {
   WAITING_ESCALATION_PORTS,
   type WaitingEscalationPorts,
 } from './waiting-escalation-ports.js';
+
+type NoteInput = Parameters<ChildSettlementTracker['noteInput']>;
 
 const SWEEP_INTERVAL_MS = 15_000;
 const LIVE_PARENT_STATES = new Set(['idle', 'running', 'waiting']);
@@ -95,8 +97,18 @@ export class NativeWaitingEscalationMonitor {
     }
   }
 
-  async noteChildInput(ref: SessionRef, launched?: SessionTurns): Promise<void> {
-    if (this.active) await this.settlement?.noteInput(ref, launched);
+  async noteChildInput(...input: NoteInput): Promise<() => void> {
+    return (this.active && (await this.settlement?.noteInput(...input))) || (() => {});
+  }
+
+  noteChildSteered(ref: SessionRef): void {
+    if (this.active) this.settlement?.noteSteered(ref);
+  }
+
+  noteChildClosed(ref: SessionRef): void {
+    if (!this.active) return;
+    this.settlement?.noteClosed(ref);
+    this.notifyNode(ref.executionNodeId, this.ports.getRecord(ref)?.ownerPrincipalId);
   }
 
   noteChildReport(ref: SessionRef): void {
@@ -440,11 +452,18 @@ export function notifyWaitingEscalationNode(node: string, owner?: string): void 
 }
 
 /** Input goes to a session: if it is a linked child, its coming turn is followed to its end. */
-export async function noteChildSessionInput(
-  ref: SessionRef,
-  launched?: SessionTurns,
-): Promise<void> {
-  await activeMonitor?.noteChildInput(ref, launched);
+export async function noteChildSessionInput(...input: NoteInput): Promise<() => void> {
+  return (await activeMonitor?.noteChildInput(...input)) ?? (() => {});
+}
+
+/** The input joined the turn that was running. */
+export function noteChildSessionSteered(ref: SessionRef): void {
+  activeMonitor?.noteChildSteered(ref);
+}
+
+/** Somebody closed the session; one that failed by itself does not come here. */
+export function noteChildSessionClosed(ref: SessionRef): void {
+  activeMonitor?.noteChildClosed(ref);
 }
 
 /** A session's message to its parent may not have arrived. */
