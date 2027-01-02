@@ -483,6 +483,7 @@ interface RawSlot {
   fixtures?: string;
   branch?: string;
   head_sha?: string;
+  last_prepared_base_sha?: string;
   session?: string;
   repo?: string;
   linked_worktree?: boolean;
@@ -610,6 +611,7 @@ function transformSlot(raw: RawSlot): SlotStatus {
     health,
     branch: raw.branch ?? '',
     ...(raw.head_sha ? { headSha: raw.head_sha } : {}),
+    ...(raw.last_prepared_base_sha ? { lastPreparedBaseSha: raw.last_prepared_base_sha } : {}),
     session: raw.session,
     repo: raw.repo,
     linkedWorktree: raw.linked_worktree ?? false,

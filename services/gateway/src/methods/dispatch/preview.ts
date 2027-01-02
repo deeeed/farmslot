@@ -879,17 +879,17 @@ export async function dispatchCandidates(
         : pressureBlocksDispatch
           ? 'pressure'
           : null;
+      const scoreOpts = {
+        familyId: scoring.familyId,
+        baseSha: params.baseSha,
+        projectConfigs,
+        parkPreservedSlotIds: parkPreserved,
+      };
       return {
         slotId: s.slot,
         project: s.project,
         score:
-          isFreeSlot(s) || replaceableWarm
-            ? slotScore(s, scoring.targetBranch, {
-                familyId: scoring.familyId,
-                projectConfigs,
-                parkPreservedSlotIds: parkPreserved,
-              })
-            : 999,
+          isFreeSlot(s) || replaceableWarm ? slotScore(s, scoring.targetBranch, scoreOpts) : 999,
         cdpLive: isCdpLive(s.health.cdp),
         branch: s.branch || '',
         lifecycle: s.lifecycle,

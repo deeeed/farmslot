@@ -69,6 +69,12 @@ export interface DispatchCandidatesParams {
    */
   targetBranch?: string;
   /**
+   * Requested base commit SHA (e.g. eval `startRef` or run `preWorkBaseSha`).
+   * When set, `slotScore` awards an affinity bonus to slots already at or last
+   * prepared on that base SHA to preserve warm build caches.
+   */
+  baseSha?: string;
+  /**
    * Ticket or PR ref (e.g. `owner/repo#123`, `PROJ-2802`) the dispatch will reference.
    * When set together with a PR-bound `flowType` (`pr-complete` / `review-pr`), the
    * gateway also surfaces busy slots whose worker is loaded on the matching PR's
@@ -335,6 +341,12 @@ export interface DispatchPreviewParams extends WarmQaRequest {
    * that branch, matching `dispatch.candidates`. Unused for main-branch flows.
    */
   targetBranch?: string;
+  /**
+   * Requested base commit SHA (e.g. eval `startRef` or run `preWorkBaseSha`).
+   * When set, `slotScore` awards an affinity bonus to slots already at or last
+   * prepared on that base SHA to preserve warm build caches.
+   */
+  baseSha?: string;
   /** Explicit one-dispatch pressure override. Validated against the current
    * pressure generation of the named machine; a stale generation is rejected
    * with a fresh decision. */

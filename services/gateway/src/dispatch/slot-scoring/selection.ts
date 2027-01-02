@@ -36,7 +36,33 @@ import {
 const RED_HOST_PENALTY = 100;
 const YELLOW_HOST_PENALTY = 20;
 const TARGET_BRANCH_BONUS = 100;
+const BASE_SHA_AFFINITY_BONUS = 80;
 const FAMILY_AFFINITY_BONUS = 75;
+const HEX_SHA_RE = /^[0-9a-f]{7,40}$/;
+
+function matchesBaseSha(
+  candidate: string | null | undefined,
+  requested: string | null | undefined,
+): boolean {
+  const actual = candidate?.trim().toLowerCase();
+  const target = requested?.trim().toLowerCase();
+  if (!actual || !target) return false;
+  if (actual === target) return true;
+  return (
+    HEX_SHA_RE.test(actual) &&
+    HEX_SHA_RE.test(target) &&
+    (actual.startsWith(target) || target.startsWith(actual))
+  );
+}
+
+export function slotMatchesBaseSha(slot: SlotStatus, baseSha?: string | null): boolean {
+  if (!baseSha?.trim()) return false;
+  return (
+    matchesBaseSha(slot.lastPreparedBaseSha, baseSha) ||
+    matchesBaseSha(slot.workspace?.headSha, baseSha) ||
+    matchesBaseSha(slot.headSha, baseSha)
+  );
+}
 const STALE_BRANCH_PENALTY = SLOT_STALE_BRANCH_SCORE_PENALTY;
 const CDP_MISSING_PENALTY = 5;
 const DEVICE_MISSING_PENALTY = 5;
@@ -47,6 +73,8 @@ export function slotScore(
   targetBranch?: string,
   options?: {
     familyId?: string | null;
+    baseSha?: string | null;
+    startRef?: string | null;
     projectConfigs?: Readonly<Record<string, SlotScoringProjectConfig>>;
     parkPreservedSlotIds?: ReadonlyMap<string, ParkPreservedWorkspace[]>;
   },
@@ -68,6 +96,13 @@ export function slotScore(
   } else if (isDispatchStaleBranch(slot, options?.projectConfigs, options?.parkPreservedSlotIds)) {
     // Stale branch is the primary penalty — prepare must reset to idle baseline first
     score += STALE_BRANCH_PENALTY;
+  }
+  // Base-SHA matching — prefer slots already at or last prepared on the requested base
+  // commit so build-heavy projects reuse warm caches instead of cold-rebuilding on another
+  // commit. Strictly subordinate to red host load.
+  const requestedBaseSha = options?.baseSha ?? options?.startRef;
+  if (requestedBaseSha && slotMatchesBaseSha(slot, requestedBaseSha) && !hostRed) {
+    score -= BASE_SHA_AFFINITY_BONUS;
   }
   // Family matching — follow-up flows (review-pr / pr-complete / update-branch) often
   // target a PR whose head branch is not discoverable yet from pr.list/gh, but the
@@ -253,6 +288,21 @@ function isCandidateSlotEligible(
   return policy.action !== 'block';
 }
 
+/** Prefer a non-red slot already warm on the requested base SHA before breaking ties on CPU idle. */
+export function compareSlotBaseShaAffinity(
+  a: SlotStatus,
+  b: SlotStatus,
+  options?: SlotSelectionOptions,
+): number {
+  const warmMatch = (slot: SlotStatus): boolean => {
+    if (slot.hostLoad?.headroom === 'red') return false;
+    const selected = slotSelectionOptionsFor(slot, options);
+    const requested = selected?.baseSha ?? selected?.startRef;
+    return Boolean(requested && slotMatchesBaseSha(slot, requested));
+  };
+  return Number(warmMatch(b)) - Number(warmMatch(a));
+}
+
 export function findBestSlot(
   slots: SlotStatus[],
   project: string,
@@ -266,6 +316,7 @@ export function findBestSlot(
       return (
         compareSlotModelAvailability(a, b, options) ||
         compareDispatchPriority(a, b) ||
+        compareSlotBaseShaAffinity(a, b, options) ||
         compareSlotLoads(a, b, options) ||
         slotScore(a, before.targetBranch ?? undefined, before) -
           slotScore(b, after.targetBranch ?? undefined, after)
@@ -283,14 +334,21 @@ export function findBestSlot(
     );
     if (prior) return prior;
   }
-  // Prefer live CDP only when model availability, machine priority and node load match.
-  const cdpCandidates = candidates.filter(
-    (s) =>
+  // Prefer live CDP only when model availability, machine priority, base-SHA affinity,
+  // node load, and score match.
+  const bestOptions = slotSelectionOptionsFor(candidates[0], options)!;
+  const bestScore = slotScore(candidates[0], bestOptions.targetBranch ?? undefined, bestOptions);
+  const cdpCandidates = candidates.filter((s) => {
+    const selected = slotSelectionOptionsFor(s, options)!;
+    return (
       compareSlotModelAvailability(s, candidates[0], options) === 0 &&
       compareDispatchPriority(s, candidates[0]) === 0 &&
+      compareSlotBaseShaAffinity(s, candidates[0], options) === 0 &&
       compareSlotLoads(s, candidates[0], options) === 0 &&
-      isCdpLive(s.health.cdp),
-  );
+      slotScore(s, selected.targetBranch ?? undefined, selected) <= bestScore &&
+      isCdpLive(s.health.cdp)
+    );
+  });
   return cdpCandidates.length > 0 ? cdpCandidates[0] : candidates[0];
 }
 

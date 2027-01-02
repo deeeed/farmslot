@@ -782,6 +782,58 @@ test('a present marker with a lost runtime receipt restores retained artifacts b
   assert.equal(provenancePresent, true);
 });
 
+test('an unreleased run with output.artifactBundle skips redundant task copy when slot artifacts are intact', async (t) => {
+  ending = 'verdict';
+  markerPresent = true;
+  provenancePresent = true;
+  const run = await nativeRun(t);
+  updateRun(run.id, {
+    output: {
+      capturedAt: '2027-01-02T00:00:00Z',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'b'.repeat(64),
+      artifactBundle: {
+        storeId: 'store',
+        bundleDigest: 'a'.repeat(64),
+        taskKey: run.id,
+        manifestDigest: 'b'.repeat(64),
+      },
+    },
+  });
+  const beforeIntact = restoredTasks.length;
+  await review(run.id);
+  assert.deepEqual(
+    restoredTasks.slice(beforeIntact),
+    [],
+    'intact live slot artifacts must not trigger redundant copyTaskFilesToSlot',
+  );
+
+  // If provenance is missing on the slot, copyTaskFilesToSlot still restores missing files.
+  provenancePresent = false;
+  t.after(() => {
+    provenancePresent = true;
+  });
+  const runMissing = await nativeRun(t);
+  updateRun(runMissing.id, {
+    output: {
+      capturedAt: '2027-01-02T00:00:00Z',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'd'.repeat(64),
+      artifactBundle: {
+        storeId: 'store',
+        bundleDigest: 'c'.repeat(64),
+        taskKey: runMissing.id,
+        manifestDigest: 'd'.repeat(64),
+      },
+    },
+  });
+  const beforeMissing = restoredTasks.length;
+  await review(runMissing.id);
+  assert.deepEqual(restoredTasks.slice(beforeMissing), [runMissing.id]);
+});
+
 test('a missing retained marker refuses review before spending an attempt', async (t) => {
   ending = 'verdict';
   markerPresent = false;

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { satisfies, valid, validRange } from 'semver';
+import { major, satisfies, valid, validRange } from 'semver';
 
 import { isRecord, type Run } from '@farmslot/protocol';
 
@@ -164,6 +164,39 @@ export function parseToolchainObservation(raw: string): ToolchainObservation | u
     : undefined;
 }
 
+const NVMRC_LTS_MAJORS: Readonly<Record<string, number>> = {
+  argon: 4,
+  boron: 6,
+  carbon: 8,
+  dubnium: 10,
+  erbium: 12,
+  fermium: 14,
+  gallium: 16,
+  hydrogen: 18,
+  iron: 20,
+  jod: 22,
+  krypton: 24,
+};
+
+/**
+ * Evaluate nvm-style aliases in `.nvmrc` (`lts/*`, `lts/<codename>`, `node`) that `semver`
+ * cannot parse as a version range. Returns undefined for ordinary semver ranges or unknown tags.
+ */
+function matchNvmrcAlias(actualVersion: string, requirement: ToolRequirement): boolean | undefined {
+  if (requirement.tool !== 'node' || requirement.source !== '.nvmrc') return undefined;
+  const raw = requirement.range.replace(/#.*$/, '').trim().toLowerCase();
+  if (raw === 'node') return true;
+  if (raw === 'lts/*') {
+    const versionMajor = major(actualVersion);
+    return versionMajor >= 18 && versionMajor % 2 === 0;
+  }
+  if (raw.startsWith('lts/')) {
+    const expectedMajor = NVMRC_LTS_MAJORS[raw.slice('lts/'.length)];
+    if (expectedMajor !== undefined) return major(actualVersion) === expectedMajor;
+  }
+  return undefined;
+}
+
 /** Holds one requirement against one observed tool; undefined when it is met or was not probed. */
 function checkTool(
   actual: ToolVersion,
@@ -182,6 +215,9 @@ function checkTool(
     return { unverified: `${name}: ${actual.unavailable ?? 'version unavailable'}` };
   if (!valid(actual.version))
     return { unverified: `${name}: unreadable version ${actual.version}` };
+  const aliasMatch = matchNvmrcAlias(actual.version, requirement);
+  if (aliasMatch !== undefined)
+    return aliasMatch ? undefined : refuse(`resolved ${actual.version}`);
   const range = validRange(requirement.range);
   if (!range)
     return {

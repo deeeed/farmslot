@@ -18,6 +18,17 @@ export function interactiveLightweightSkipOutputs(step: string): {
   };
 }
 
+export function resolveRunBaseSha(
+  run: Partial<Pick<Run, 'startRef' | 'preWorkBaseSha'>>,
+): string | undefined {
+  return (
+    run.startRef?.resolvedSha?.trim() ||
+    run.startRef?.requestedRef?.trim() ||
+    run.preWorkBaseSha?.trim() ||
+    undefined
+  );
+}
+
 export function buildDispatchPreviewParamsForRun(
   run: Pick<
     Run,
@@ -39,7 +50,8 @@ export function buildDispatchPreviewParamsForRun(
     | 'domain'
     | 'executionTemplateId'
     | 'pressureOverride'
-  >,
+  > &
+    Partial<Pick<Run, 'startRef' | 'preWorkBaseSha'>>,
 ): DispatchPreviewParams {
   // For PR-bound flows the run's branch IS the PR head, so pass it as
   // targetBranch so findBestSlot's score flips the stale penalty into a
@@ -48,6 +60,7 @@ export function buildDispatchPreviewParamsForRun(
     (run.flowType === 'review-pr' || run.flowType === 'pr-complete') && run.branch
       ? run.branch
       : undefined;
+  const baseSha = resolveRunBaseSha(run);
   return {
     ...(run.qa
       ? { qaProfileId: run.qa.profile.id, qaInputs: run.qa.inputs, qaMode: run.qaMode }
@@ -67,6 +80,7 @@ export function buildDispatchPreviewParamsForRun(
     prepareProfile: run.prepareProfile || undefined,
     allowedSlots: run.allowedSlots && run.allowedSlots.length > 0 ? run.allowedSlots : undefined,
     targetBranch,
+    ...(baseSha ? { baseSha } : {}),
     // Wire shape only. The persisted audit principal travels through the
     // internal dispatchPreview option, never through preview params.
     ...(run.pressureOverride

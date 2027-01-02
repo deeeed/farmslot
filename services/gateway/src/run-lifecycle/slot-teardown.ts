@@ -211,6 +211,7 @@ async function inspectSlotOwnership(
 export interface SlotTeardownInspectionOptions {
   /** Observe an interrupted fence without stopping any worker or managed process. */
   inspectReleaseFence?: true;
+  readOnly?: true;
   /** The run's background processes were already signalled: name what is left. */
   backgroundReaped?: true;
 }
@@ -432,7 +433,8 @@ export async function slotTeardownBlocker(
   }
   // Pane ownership and shell quiescence must be proven before stopping a
   // managed daemon: an unrecorded worker for another task may share this home.
-  const mayStop = isTerminalRunStatus(run.status) && !options.inspectReleaseFence;
+  const mayStop =
+    isTerminalRunStatus(run.status) && !options.inspectReleaseFence && !options.readOnly;
   const stillOwned = async () => {
     const row = await readSlotRow(slotId);
     return (

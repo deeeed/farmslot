@@ -128,6 +128,7 @@ import {
   reviewRoundAdmissionId,
   settleReviewRoundNoVerdict,
 } from './review-round-budget.js';
+import { needsReviewTaskCopy } from './review-task-stage.js';
 import { noteReviewInputsAtLaunch } from './reviewed-inputs.js';
 import { ReviewerProgressClock } from './reviewer-progress.js';
 import { settleReviewRoundOutcome } from './round-outcome.js';
@@ -472,8 +473,7 @@ async function runNativeReviewAttempt(
       admit();
       if (!recovering) {
         const markerExists = await slotFileExists(vars, `${vars.remoteRepo}/${taskDir}/mark`);
-        // A present marker does not prove the released task's worker artifacts survived.
-        if (!markerExists || original.artifactBundle || original.output?.artifactBundle) {
+        if (await needsReviewTaskCopy(original, vars, taskDir, markerExists)) {
           await copyTaskFilesToSlot(runId, { artifactsOnly: markerExists });
           admit();
           if (!(await slotFileExists(vars, `${vars.remoteRepo}/${taskDir}/mark`)))

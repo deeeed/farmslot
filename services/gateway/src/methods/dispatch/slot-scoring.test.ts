@@ -1074,3 +1074,87 @@ test('findBestSlot skips a draining machine until its drain ends', () => {
   }
   assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'mini-1');
 });
+
+test('slotScore and findBestSlot prefer matching baseSha while keeping red host dominance', () => {
+  const baseA = 'ed1956497d000000000000000000000000000001';
+  const baseB = '1a93b7612d000000000000000000000000000002';
+  const warmPrepared = slot({
+    slot: 'mini-mme-2',
+    machine: 'mini',
+    lastPreparedBaseSha: baseA,
+    headSha: baseB,
+    health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'OFF', fixtures: 'OK' },
+  });
+  const coldOther = slot({
+    slot: 'mini-mme-1',
+    machine: 'mini',
+    headSha: baseB,
+    health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'Wallet', fixtures: 'OK' },
+  });
+  const workspaceHeadMatch = slot({
+    slot: 'macpro-mme-1',
+    machine: 'macpro',
+    workspace: {
+      epoch: 1,
+      currentRunId: null,
+      cleanupRunId: null,
+      handoffRunId: null,
+      branch: 'main',
+      headSha: baseA,
+      dirtyFingerprint: 'clean',
+      recoveryId: null,
+      observedAt: '2027-01-02T00:00:00Z',
+      localDefaultSha: baseA,
+      defaultFetchedAt: null,
+      remoteDefaultSha: null,
+      remoteObservedAt: null,
+      behind: 0,
+      remoteAdvanced: false,
+      publication: 'baseline',
+      dirtyCount: 0,
+      unpublishedCount: 0,
+    },
+    hostLoad: { cpuPercent: 40, memoryPercent: 40, diskPercent: 50, headroom: 'yellow' },
+  });
+  const redMatch = slot({
+    slot: 'red-mme-1',
+    machine: 'overloaded',
+    lastPreparedBaseSha: baseA,
+    hostLoad: { cpuPercent: 95, memoryPercent: 90, diskPercent: 90, headroom: 'red' },
+  });
+
+  // Short-prefix or full SHA match awards -80 bonus (even when CDP is OFF -> -75 vs 0).
+  assert.equal(slotScore(warmPrepared, undefined, { baseSha: baseA.slice(0, 10) }), -75);
+  assert.equal(slotScore(coldOther, undefined, { baseSha: baseA }), 0);
+  // workspace.headSha match also awards -80 (yellow +20 - 80 = -60 < 0).
+  assert.equal(slotScore(workspaceHeadMatch, undefined, { startRef: baseA }), -60);
+  // Red host load remains strictly dominant (+100, no affinity bonus).
+  assert.equal(slotScore(redMatch, undefined, { baseSha: baseA }), 100);
+  assert.ok(
+    slotScore(redMatch, undefined, { baseSha: baseA }) >
+      slotScore(coldOther, undefined, { baseSha: baseA }),
+  );
+
+  // findBestSlot picks the warm baseSha slot over a live-CDP cold slot on the same machine.
+  assert.equal(
+    findBestSlot([coldOther, warmPrepared], 'demo-farm', { baseSha: baseA })?.slot,
+    'mini-mme-2',
+  );
+  // Across non-red hosts with CPU load samples, warm baseSha still beats a higher-idle cold host.
+  const loads = new Map([
+    ['mini', { cpuIdlePercent: 88, sampledAt: 't', threshold: 15, skipped: false, reason: 'ok' }],
+    ['macpro', { cpuIdlePercent: 60, sampledAt: 't', threshold: 15, skipped: false, reason: 'ok' }],
+  ]);
+  assert.equal(
+    findBestSlot([coldOther, workspaceHeadMatch], 'demo-farm', {
+      baseSha: baseA,
+      automaticLoads: loads,
+    })?.slot,
+    'macpro-mme-1',
+  );
+  // Red host matching baseSha still loses to a green host on another SHA.
+  assert.equal(
+    findBestSlot([redMatch, coldOther], 'demo-farm', { baseSha: baseA })?.slot,
+    'mini-mme-1',
+  );
+});

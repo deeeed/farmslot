@@ -33,6 +33,10 @@ import {
   cancelTransitionDeps,
   defaultCancelCollaborators,
 } from '../../run-lifecycle/cancel-transition.js';
+import {
+  precheckUnchangedPidHold,
+  recordPidBlockerOutcome,
+} from '../../run-lifecycle/cleanup-hold.js';
 import { captureEpisodeAfterRelease } from '../../run-lifecycle/episode-capture-effect.js';
 import { failedBeforeWorkerLaunch } from '../../run-lifecycle/pre-worker-failure.js';
 import type { RunResumeAcknowledgement } from '../../run-lifecycle/resume-types.js';
@@ -406,6 +410,28 @@ export async function releaseCompletedRunSlot(run: Run): Promise<SlotReleaseResu
   return result;
 }
 
+async function returnParkedCheckoutIfReleased(
+  run: Run,
+  slotId: string,
+  before: Readonly<Record<string, unknown>>,
+  timePhase: <T>(phase: string, fn: () => Promise<T>) => Promise<T>,
+  recordSkipped: (run: Run, reason: string) => Promise<void>,
+): Promise<SlotReleaseResult | null> {
+  const { returnReleasedCheckoutToIdle } = await import('../../run-lifecycle/safe-idle-slot.js');
+  const { broadcastEvent } = await import('../../server.js');
+  const result = await timePhase('returnToIdle', () =>
+    returnReleasedCheckoutToIdle(getRun(run.id) ?? run, broadcastEvent),
+  );
+  if (!result) return null;
+  if (result.kind !== 'ready') {
+    await recordSkipped(run, `Checkout retained: ${result.reason}`);
+    const { holdFailedCheckoutReturn } =
+      await import('../../run-lifecycle/checkout-after-release.js');
+    await holdFailedCheckoutReturn(slotId, run, before, result.reason);
+  }
+  return result.kind === 'ready' ? { released: true } : { released: false, skipped: result.reason };
+}
+
 async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult> {
   if (run.reviewWorkspace) {
     const { teardownReviewWorkspace } = await import('../../review-workspaces/pipeline.js');
@@ -446,14 +472,17 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     releaseRunSlotOwnership,
     settleFailedRunSlotCleanup,
     shutdownRunSlotResources,
+    slotTeardownBlocker,
     stopRunOwnedTmuxAndWatches,
   } = await import('../../run-lifecycle/slot-teardown.js');
-  const workerBlocker = await timePhase('stopWorker', () => stopRunOwnedTmuxAndWatches(run));
-  let blocker: string | null = workerBlocker;
   const { ownsRunSlotCleanup, readSlotRow, updateSlotStatusIf } =
     await import('../../core/index.js');
-  // A finished artifact-only run's checkout returns to idle with its own commits parked. A
-  // failure after a launch keeps it for replay until it is closed or archived.
+  const pidSkipped = await precheckUnchangedPidHold(run, slotId, readSlotRow, () =>
+    timePhase('pidPreCheck', () => slotTeardownBlocker(run, { readOnly: true })),
+  );
+  if (pidSkipped) return { released: false, skipped: pidSkipped };
+  const workerBlocker = await timePhase('stopWorker', () => stopRunOwnedTmuxAndWatches(run));
+  let blocker: string | null = workerBlocker;
   const preWorkerFailure = failedBeforeWorkerLaunch(run);
   const parksOnRelease =
     isTerminalRunStatus(run.status) &&
@@ -464,30 +493,21 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
   const unconfirmedStops = new UnconfirmedStops();
   try {
     await timePhase('capabilities', () => releaseRunOwnedCapabilities(run));
-    // COMPLETE already released the slot but kept the checkout: return that exact head to idle.
     if (parksOnRelease && fence.before && !fence.before.current_run_id) {
-      const { returnReleasedCheckoutToIdle } =
-        await import('../../run-lifecycle/safe-idle-slot.js');
-      const { broadcastEvent } = await import('../../server.js');
-      const result = await timePhase('returnToIdle', () =>
-        returnReleasedCheckoutToIdle(getRun(run.id) ?? run, broadcastEvent),
+      const parked = await returnParkedCheckoutIfReleased(
+        run,
+        slotId,
+        fence.before,
+        timePhase,
+        recordSlotTeardownSkipped,
       );
-      if (result) {
-        if (result.kind !== 'ready') {
-          await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
-          const { holdFailedCheckoutReturn } =
-            await import('../../run-lifecycle/checkout-after-release.js');
-          await holdFailedCheckoutReturn(slotId, run, fence.before, result.reason);
-        }
-        return result.kind === 'ready'
-          ? { released: true }
-          : { released: false, skipped: result.reason };
-      }
+      if (parked) return parked;
     }
     const runtimeBlocker = await timePhase('resources', () =>
       shutdownRunSlotResources(run, unconfirmedStops),
     );
     blocker = await recordSlotTeardownBlocker(run, workerBlocker ?? runtimeBlocker);
+    recordPidBlockerOutcome(slotId, run.id, blocker);
     // A blind trial's original Git comes back while the run still owns the slot;
     // a failure holds the slot for retry rather than leaving it on the isolated Git.
     if (!blocker && usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)) {

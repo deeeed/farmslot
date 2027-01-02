@@ -412,3 +412,49 @@ test('scratch cleanup restores the retained parent mode after unlinking a symlin
   assert.equal(lstatSync(temp).mode & 0o777, 0o555);
   assert.ok(existsSync(path.join(repo, 'outside/file')));
 });
+
+test('old task dirs are atomically moved into temp/.trash and reaped asynchronously in the background', async (t) => {
+  const { parent, repo } = await slotWith([
+    'temp/farmslot/deps.lock-hash',
+    'temp/tasks/feat/old-task-1/TASK.md',
+    'temp/tasks/feat/old-task-1/artifacts/frame-1.png',
+    'temp/tasks/feat/old-task-1/artifacts/frame-2.png',
+    'temp/tasks/feat/current-task/TASK.md',
+    'temp/.trash/stale-leftover/old.txt',
+  ]);
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  // Nested checkout inside an old task dir is still checked and removed cleanly before trashing.
+  await git(repo, 'init', '-q', path.join(repo, 'temp/tasks/feat/old-task-1/nested-clone'));
+
+  const result = await scrub(repo, ['temp/farmslot', 'temp/tasks/feat/current-task']);
+
+  assert.deepEqual(result.refused, []);
+  assert.equal(existsSync(path.join(repo, 'temp/tasks/feat/old-task-1')), false);
+  assert.equal(existsSync(path.join(repo, 'temp/tasks/feat/current-task/TASK.md')), true);
+  assert.equal(existsSync(path.join(repo, 'temp/farmslot/deps.lock-hash')), true);
+  assert.ok(
+    result.removed.some(
+      ({ path: p, kind }) => p === 'temp/tasks/feat/old-task-1/nested-clone' && kind === 'clone',
+    ),
+  );
+  assert.ok(
+    result.removed.some(
+      ({ path: p, kind }) => p === 'temp/tasks/feat/old-task-1' && kind === 'dir',
+    ),
+  );
+  assert.ok(
+    !result.removed.some(({ path: p }) => p.startsWith('temp/.trash')),
+    'internal temp/.trash staging dir is never reported as a task removal',
+  );
+
+  // Wait briefly for the detached background reaper to finish removing temp/.trash.
+  const deadline = Date.now() + 3_000;
+  while (existsSync(path.join(repo, 'temp/.trash')) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash')),
+    false,
+    'background reaper cleans up temp/.trash asynchronously',
+  );
+});

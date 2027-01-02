@@ -1,0 +1,5 @@
+- Add `BASE_SHA_AFFINITY_BONUS` to gateway slot scoring and persist `last_prepared_base_sha` on prepare so slots warm on a requested `startRef` / `preWorkBaseSha` are preferred while keeping red host headroom dominant.
+- Skip redundant remote artifact re-uploads before native review by checking live intact slot artifacts and inventorying pre-existing remote files once before `createOnly` node-link staging.
+- Add exponential backoff (`5m -> 60m`) to `reconcileOccupiedHold()`, run a read-only PID pre-check before repeating slot resource shutdowns on unchanged PID-held slots, and emit a single structured health alert after 3 consecutive identical PID blocks.
+- Shift-left pre-dispatch checks: synchronously validate review selections during `run.create`, verify eval recipe-library declaration equality during prepare `readiness`, and support `.nvmrc` `lts/*` / named LTS aliases in toolchain preflight.
+- Atomically rename scrubbed old task directories into `temp/.trash/<uuid>` (after nested git checkout checks) and reap them asynchronously in the background.

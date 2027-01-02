@@ -8,6 +8,8 @@ import { FLOW_TYPES } from './slot-storage-cleanup.js';
 const SCRUB_TIMEOUT_MS = 120_000;
 /** The layout these commands own: only there is everything in temp/ a run's or the farm's. */
 export const TEMP_TASK_ROOT = 'temp/tasks';
+/** Hidden sibling staging directory under `temp/` for atomic O(1) rename + async background reap. */
+export const TEMP_TRASH_DIR = '.trash';
 /** Kinds a removed nested Git checkout is reported with; a worktree may add `(branch … kept)`. */
 export const CHECKOUT_KINDS = ['clone', 'linked worktree', 'bare'] as const;
 
@@ -76,6 +78,45 @@ export const PY_REMOVE = [
   '    shutil.rmtree(path, onerror=lambda op, name, exc: retry_removal(op, name, exc[1]))',
 ];
 
+const PY_TRASH_REAP = [
+  `trash_root = os.path.join(temp, ${JSON.stringify(TEMP_TRASH_DIR)})`,
+  'reap_needed = False',
+  'def is_task_dir(path):',
+  '    return path.startswith(task_root + os.sep)',
+  'def move_to_trash(path):',
+  '    global reap_needed',
+  '    os.makedirs(trash_root, exist_ok=True)',
+  '    os.rename(path, os.path.join(trash_root, uuid.uuid4().hex))',
+  '    reap_needed = True',
+  'def spawn_trash_reaper():',
+  '    reaper = "\\n".join([',
+  '        "import os, shutil, stat, sys",',
+  '        "temp, trash = sys.argv[1], sys.argv[2]",',
+  ...PY_REMOVE.map((line) => `        ${JSON.stringify(line)},`),
+  '        "if os.path.isdir(trash) and not os.path.islink(trash):",',
+  '        "    for name in sorted(os.listdir(trash)):",',
+  '        "        entry = os.path.join(trash, name)",',
+  '        "        try:",',
+  '        "            if os.path.islink(entry) or not os.path.isdir(entry): remove_entry(os.unlink, entry)",',
+  '        "            else: remove_tree(entry)",',
+  '        "        except OSError: pass",',
+  '        "    try: os.rmdir(trash)",',
+  '        "    except OSError: pass",',
+  '    ])',
+  '    subprocess.Popen([sys.executable, "-c", reaper, temp, trash_root], cwd=os.path.sep, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)',
+  'def remove_scrubbed_dir(path):',
+  '    if is_task_dir(path):',
+  '        try:',
+  '            move_to_trash(path)',
+  '            return',
+  '        except OSError:',
+  '            pass',
+  '    remove_tree(path)',
+  'def finish_trash_reap():',
+  '    if reap_needed or (os.path.isdir(trash_root) and not os.path.islink(trash_root)):',
+  '        spawn_trash_reaper()',
+];
+
 /**
  * Delete everything under the slot's `temp/` except the checkout-relative `keep` paths and
  * their ancestors. Task dirs under `taskRoot` and the flow folders left empty are removed one
@@ -99,7 +140,7 @@ export function buildTempScrubCommand(input: {
     [
       `__fs_config=${shellQuote(JSON.stringify(config))}`,
       'python3 - "$__fs_config" <<\'PY\'',
-      'import json, os, shutil, stat, subprocess, sys',
+      'import json, os, shutil, stat, subprocess, sys, uuid',
       'cfg = json.loads(sys.argv[1])',
       'repo = os.path.realpath(cfg["repo"])',
       'temp = os.path.join(repo, "temp")',
@@ -112,6 +153,7 @@ export function buildTempScrubCommand(input: {
       '    return any(k.startswith(path + os.sep) for k in keep)',
       ...PY_CHECKOUT,
       ...PY_REMOVE,
+      ...PY_TRASH_REAP,
       'def git(*args):',
       '    return subprocess.run(["git"] + list(args), env=env, capture_output=True, text=True)',
       'def kept_or_outside(where):',
@@ -171,7 +213,7 @@ export function buildTempScrubCommand(input: {
       '            remove_checkout(path)',
       '            return',
       '        if all(remove_checkout(inner) for inner in checkouts_inside(path)):',
-      '            remove_tree(path)',
+      '            remove_scrubbed_dir(path)',
       '            emit("removed", path, "dir")',
       '    else:',
       '        remove_entry(os.unlink, path)',
@@ -179,7 +221,7 @@ export function buildTempScrubCommand(input: {
       'def scrub(parent):',
       '    for name in sorted(os.listdir(parent)):',
       '        path = os.path.join(parent, name)',
-      '        if path in keep:',
+      '        if path in keep or path == trash_root:',
       '            continue',
       '        try:',
       '            if os.path.islink(path) and keeps_below(path):',
@@ -200,6 +242,7 @@ export function buildTempScrubCommand(input: {
       '        emit("refused", temp, "temp/ is not a plain directory in the checkout")',
       '    else:',
       '        scrub(temp)',
+      '        finish_trash_reap()',
       'PY',
     ].join('\n'),
   );

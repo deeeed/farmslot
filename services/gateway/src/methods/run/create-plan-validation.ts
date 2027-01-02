@@ -42,6 +42,7 @@ import { applyComparisonBranchPolicy } from './comparison-branch-policy.js';
 import { assertDuplicateRunAllowed, type RunCreateInternalOptions } from './create-types.js';
 import {
   assertRunnerEffortCompatible,
+  validateProjectReviewConfigSelection,
   validateReviewSequenceCompatibility,
 } from './runner-compat-validation.js';
 import {
@@ -247,6 +248,7 @@ export async function resolveRunnerModelAndFollowUp(
     });
   }
   validateReviewSequenceCompatibility(params.reviewSequence);
+  validateProjectReviewConfigSelection(projectConfig, params);
   // Auto-link follow-up flows to the prior fix-bug/dev/feature run on the same
   // PR/ticket so materializeInheritedContext can copy artifacts (notably
   // recipe.json — see family-context.ts FAMILY_ARTIFACT_SPECS). UI dispatches

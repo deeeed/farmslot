@@ -1067,6 +1067,89 @@ test('historical completed task can stage artifacts after an explicit destinatio
   );
 });
 
+test('artifactsOnly copy skips already-present remote files with zero redundant uploads', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-skip-existing-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-skip-existing';
+  const { calls } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createRun } = await import('../runs/store.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  const { copyTaskThroughNodeLink } = await import('./node-link-task-copy.js');
+  const task = path.join(root, 'source');
+  const destination = path.join(root, 'destination');
+  const workerTask = path.join(destination, 'tasks/task');
+  await mkdir(path.join(task, 'artifacts/nested'), { recursive: true });
+  await mkdir(path.join(workerTask, 'artifacts/nested'), { recursive: true });
+  await writeFile(path.join(task, 'TASK.md'), '# Task');
+  await writeFile(path.join(task, 'artifacts/report.md'), 'gateway-copy');
+  await writeFile(path.join(task, 'artifacts/nested/large.bin'), Buffer.alloc(70_000, 0x61));
+  await writeFile(path.join(workerTask, 'artifacts/report.md'), 'slot-owned');
+  await writeFile(path.join(workerTask, 'artifacts/nested/large.bin'), Buffer.alloc(70_000, 0x62));
+  const run = createRun(
+    {
+      project: 'fixture',
+      flowType: 'dev',
+      ticketOrPr: 'Skip existing artifacts',
+      slotId: 'skip-slot',
+      taskFile: path.join(task, 'TASK.md'),
+      runner: 'codex',
+      completionPolicy: 'artifact-only',
+      pipelineReview: 'none',
+    },
+    { deferBackgroundPersist: true },
+  );
+  const vars = makeVars({
+    slotId: 'skip-slot',
+    machine,
+    host: 'remote.invalid',
+    repo: destination,
+    remoteRepo: destination,
+  });
+  await writeFile(
+    path.join(suiteRoot, 'status.json'),
+    JSON.stringify({ slots: [{ slot: vars.slotId, slot_epoch: 1, current_run_id: run.id }] }),
+  );
+  const writeOps = (since: number) =>
+    calls.slice(since).flatMap((call) => {
+      const value = call.params;
+      if (
+        call.method !== 'node.link.command' ||
+        !value ||
+        typeof value !== 'object' ||
+        !('command' in value)
+      )
+        return [];
+      const { operation } = value.command as NodeLinkCommand;
+      return ['file.mkdir', 'file.write-files', 'file.write-range', 'file.commit'].includes(
+        operation,
+      )
+        ? [operation]
+        : [];
+    });
+
+  const beforeFirst = calls.length;
+  await copyTaskThroughNodeLink(run, vars, task, workerTask, true);
+  assert.deepEqual(writeOps(beforeFirst), []);
+  assert.equal(await readFile(path.join(workerTask, 'artifacts/report.md'), 'utf8'), 'slot-owned');
+
+  // Adding one missing artifact uploads only that missing file and skips the rest.
+  await writeFile(path.join(task, 'artifacts/missing.md'), 'restored-only');
+  const beforeSecond = calls.length;
+  await copyTaskThroughNodeLink(run, vars, task, workerTask, true);
+  assert.deepEqual(writeOps(beforeSecond), ['file.mkdir', 'file.write-files']);
+  assert.equal(
+    await readFile(path.join(workerTask, 'artifacts/missing.md'), 'utf8'),
+    'restored-only',
+  );
+  assert.equal(await readFile(path.join(workerTask, 'artifacts/report.md'), 'utf8'), 'slot-owned');
+});
+
 test(
   'authored process cancellation retains its thirty-second cleanup budget',
   { timeout: 15_000 },

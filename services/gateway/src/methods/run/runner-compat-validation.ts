@@ -1,5 +1,7 @@
 import type { RunCreateParams } from '@farmslot/protocol';
+import { assertReviewSelection } from '@farmslot/review-dispatch';
 
+import type { loadProjectConfig } from '../../fleet/state.js';
 import {
   assertSupportedRunnerSpelling,
   normalizeRunner,
@@ -7,6 +9,28 @@ import {
   runnerSupportsEffort,
   runnerSupportsModel,
 } from '../../runners/registry.js';
+
+type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
+
+/** Synchronously validate a review selection against the shared review-dispatch contract. */
+export function validateReviewSelection(selection: {
+  runner: string;
+  model?: string | null;
+  effort?: string | null;
+  mode?: string | null;
+}): void {
+  const normalizedRunner = normalizeRunner(selection.runner);
+  const rawModel = selection.model?.trim();
+  const model = rawModel && rawModel !== 'unknown' ? rawModel : null;
+  const rawEffort = selection.effort?.trim();
+  const effort = rawEffort && rawEffort.toLowerCase() !== 'auto' ? rawEffort : null;
+  assertReviewSelection({
+    runner: normalizedRunner,
+    model,
+    effort,
+    mode: selection.mode ?? 'cold',
+  });
+}
 
 export function assertRunnerEffortCompatible(input: {
   label: string;
@@ -52,7 +76,29 @@ export function validateReviewSequenceCompatibility(
       remediation:
         'omit effort or pick a compatible value in the dispatch UI or fix the call site.',
     });
+    validateReviewSelection({
+      runner: entryRunner,
+      model: entry.model,
+      effort: entry.effort,
+      mode: entry.mode,
+    });
   }
+}
+
+/** Shift-left validation of the project's default review selection when a run will invoke it. */
+export function validateProjectReviewConfigSelection(
+  projectConfig: ProjectConfig,
+  params: Pick<RunCreateParams, 'pipelineReview' | 'reviewSequence'>,
+): void {
+  if (params.pipelineReview === 'none' || params.reviewSequence?.length) return;
+  const review = projectConfig?.review;
+  if (!review || !review.runner || review.runner === 'same') return;
+  validateReviewSelection({
+    runner: review.runner,
+    model: review.model ?? null,
+    effort: review.effort ?? null,
+    mode: review.mode ?? 'cold',
+  });
 }
 
 export function assertWorkerReplayCompatibility(

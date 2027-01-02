@@ -79,10 +79,12 @@ import {
   withTerminalTeardown,
 } from '../../run-engine/terminal-teardown-registry.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
+import { clearConsecutivePidBlock } from '../../run-lifecycle/cleanup-hold.js';
 import { assertCheckoutSettled } from '../../run-lifecycle/lead-close-fence.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
 import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
 import { slotTeardownBlocker } from '../../run-lifecycle/slot-teardown.js';
+import { resetOccupiedHoldBackoff } from '../../run-lifecycle/stale-hold-reclaim.js';
 import {
   ownsRunBranch,
   parkRunBranchCommits,
@@ -214,6 +216,8 @@ export async function slotRelease(
   if (options?.restartRunId !== undefined && options.restartRunId !== params.expectedRunId) {
     throw new Error('Restart release must be bound to its run owner');
   }
+  resetOccupiedHoldBackoff(params.slotId);
+  clearConsecutivePidBlock(params.slotId);
   const key = releaseCoalesceKey(params, options);
   // Re-check the map after every wait: several differing waiters can be woken
   // by the same settled teardown, and only the first to register may run —

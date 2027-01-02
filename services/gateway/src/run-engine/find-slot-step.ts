@@ -152,7 +152,11 @@ import { precheckTaskDirCollision } from '../tasks/writer.js';
 
 import { appBindingMismatch, boundApp, type ProjectAppDefaults } from './app-binding.js';
 import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './decision-replay.js';
-import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
+import {
+  assertNativeRunForSlot,
+  resolveRunBaseSha,
+  runExplicitRunnerModel,
+} from './dispatch-policy.js';
 import { whileDrainAdmits } from './drain-admission.js';
 import { BlockedRunError } from './errors.js';
 import { assertSlotDevice, findMissingDevices } from './find-slot-devices.js';
@@ -1862,6 +1866,7 @@ async function findSlotAttempt(
     automaticLoads,
     pinnedSlotSelection: automaticLoadPinned,
     targetBranch,
+    baseSha: resolveRunBaseSha(run),
     releasableBranchHolderIds,
     requiredPrepareProfile,
     skipPrepare,

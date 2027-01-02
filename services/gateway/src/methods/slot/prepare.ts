@@ -2229,11 +2229,14 @@ async function slotPrepareInner(
 
   await persistReadiness();
 
-  // Keep the cached slot.branch truthful: prepare just put HEAD on `branch`, so
-  // persist it. Otherwise the cache only refreshes on a full deep slot-check and
-  // drifts after a cheap warm switch (state-on-write).
-  if (branch) {
-    await updateSlotStatus(params.slotId, { branch });
+  // Keep cached slot.branch and last_prepared_base_sha truthful (state-on-write):
+  // prepare just put HEAD on `branch` / base SHA, preserving warm-cache affinity.
+  const preparedBaseSha = resolvedStartRef?.resolvedSha ?? resolvedStackBase?.resolvedSha;
+  if (branch || preparedBaseSha) {
+    await updateSlotStatus(params.slotId, {
+      ...(branch ? { branch } : {}),
+      ...(preparedBaseSha ? { last_prepared_base_sha: preparedBaseSha } : {}),
+    });
   }
 
   return {

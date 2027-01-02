@@ -57,6 +57,34 @@ test('buildDispatchPreviewParamsForRun preserves execution-template selection co
   assert.equal(params.executionTemplateId, 'fix-bug/autonomous.extension');
 });
 
+test('buildDispatchPreviewParamsForRun forwards startRef or preWorkBaseSha as baseSha', () => {
+  const fromResolved = buildDispatchPreviewParamsForRun(
+    makeRun({
+      startRef: {
+        requestedRef: 'ed1956497d',
+        resolvedSha: 'ed1956497d000000000000000000000000000001',
+        source: { kind: 'manual' },
+      },
+      preWorkBaseSha: '1a93b7612d000000000000000000000000000002',
+    }),
+  );
+  assert.equal(fromResolved.baseSha, 'ed1956497d000000000000000000000000000001');
+
+  const fromRequested = buildDispatchPreviewParamsForRun(
+    makeRun({
+      startRef: { requestedRef: 'ed1956497d', source: { kind: 'manual' } },
+    }),
+  );
+  assert.equal(fromRequested.baseSha, 'ed1956497d');
+
+  const fromPreWork = buildDispatchPreviewParamsForRun(
+    makeRun({
+      preWorkBaseSha: '1a93b7612d000000000000000000000000000002',
+    }),
+  );
+  assert.equal(fromPreWork.baseSha, '1a93b7612d000000000000000000000000000002');
+});
+
 test('resolveCIWatchTerminalPatch maps blocked to blocked/partial', () => {
   const patch = resolveCIWatchTerminalPatch({ result: 'blocked' });
   assert.deepEqual(patch, {

@@ -13,8 +13,29 @@ import { slotMountConfirmed } from '../fleet/slot-storage.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 import { getRunWithArchived, runRecordAbsent } from '../runs/store.js';
 
-import { cleanupHoldRunId, holdAwaitingMount } from './cleanup-hold.js';
+import { cleanupHoldRunId, clearConsecutivePidBlock, holdAwaitingMount } from './cleanup-hold.js';
 import { reclaimRunlessHold, retryOccupiedRunSlot } from './slot-teardown.js';
+
+export const OCCUPIED_HOLD_BACKOFF_MIN_MS = 5 * 60_000;
+export const OCCUPIED_HOLD_BACKOFF_MAX_MS = 60 * 60_000;
+
+interface OccupiedHoldBackoffState {
+  key: string;
+  nextAttemptAt: number;
+  backoffMs: number;
+}
+
+const occupiedHoldStates = new Map<string, OccupiedHoldBackoffState>();
+
+function occupiedHoldKey(runId: string | undefined, heldReason: string | null): string {
+  return `${runId ?? ''}\0${heldReason ?? ''}`;
+}
+
+/** Reset per-slot exponential backoff (on manual release, mount recovery, or tests). */
+export function resetOccupiedHoldBackoff(slotId?: string): void {
+  if (slotId === undefined) occupiedHoldStates.clear();
+  else occupiedHoldStates.delete(slotId);
+}
 
 export type StaleHoldRunStatus = 'done' | 'failed' | 'cancelled' | 'missing';
 
@@ -79,9 +100,15 @@ function recordStaleHoldReclaimed(hold: StaleTerminalHold): void {
  * ready and audited; any other hold keeps the guarded cleanup retry it always had. Every
  * release acts only on the hold this pass inspected.
  */
-export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
+export async function reconcileOccupiedHold(
+  slotId: string,
+  now: () => number = Date.now,
+): Promise<boolean> {
   let row = await readSlotRow(slotId);
-  if (!row) return false;
+  if (!row || row.lifecycle !== 'held' || row.phase !== 'occupied') {
+    occupiedHoldStates.delete(slotId);
+    return false;
+  }
   // A cleanup deferred by its volume stays held, across restarts, until the volume is reported
   // mounted; a node that cannot report volumes never confirms it.
   if (holdAwaitingMount(row)) {
@@ -90,21 +117,62 @@ export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
     await updateSlotStatusIf(slotId, (slot) => slot[SLOT_CLEANUP_AWAITING_MOUNT] === awaiting, {
       [SLOT_CLEANUP_AWAITING_MOUNT]: null,
     });
+    occupiedHoldStates.delete(slotId);
     row = await readSlotRow(slotId);
-    if (!row) return false;
+    if (!row || row.lifecycle !== 'held' || row.phase !== 'occupied') return false;
   }
   const runId = cleanupHoldRunId(row);
+  const heldReason = typeof row.held_reason === 'string' ? row.held_reason : null;
+  const key = occupiedHoldKey(runId, heldReason);
+  const nowMs = now();
+  let state = occupiedHoldStates.get(slotId);
+  if (!state || state.key !== key) {
+    // New hold or changed heldReason: retry immediately on this pass, then back off if unchanged.
+    state = { key, nextAttemptAt: nowMs, backoffMs: 0 };
+    occupiedHoldStates.set(slotId, state);
+  }
+  if (nowMs < state.nextAttemptAt) return false;
+
   const run = runId ? await getRunWithArchived(runId) : undefined;
   const hold = staleTerminalHold(slotId, row, run);
+  let released: boolean;
   if (hold?.runStatus === 'missing') {
     // A lookup miss is not absence (an unreadable archive record is skipped), and with no
     // run only a fresh census of the checkout can show nothing still uses it.
-    const reset =
+    released =
       (await runRecordAbsent(hold.runId)) && (await reclaimRunlessHold(slotId, row, hold.runId));
-    if (reset) recordStaleHoldReclaimed(hold);
-    return reset;
+    if (released) recordStaleHoldReclaimed(hold);
+  } else {
+    released = await retryOccupiedRunSlot(slotId, hold?.runId);
+    if (released && hold) recordStaleHoldReclaimed(hold);
   }
-  const released = await retryOccupiedRunSlot(slotId, hold?.runId);
-  if (released && hold) recordStaleHoldReclaimed(hold);
-  return released;
+  if (released) {
+    occupiedHoldStates.delete(slotId);
+    clearConsecutivePidBlock(slotId);
+    return true;
+  }
+  // Check whether the hold's reason changed during the retry; reset backoff immediately if so.
+  const after = await readSlotRow(slotId);
+  if (!after || after.lifecycle !== 'held' || after.phase !== 'occupied') {
+    occupiedHoldStates.delete(slotId);
+    return false;
+  }
+  const afterKey = occupiedHoldKey(
+    cleanupHoldRunId(after),
+    typeof after.held_reason === 'string' ? after.held_reason : null,
+  );
+  if (afterKey !== key) {
+    occupiedHoldStates.delete(slotId);
+    return false;
+  }
+  const nextBackoffMs = Math.min(
+    OCCUPIED_HOLD_BACKOFF_MAX_MS,
+    Math.max(OCCUPIED_HOLD_BACKOFF_MIN_MS, state.backoffMs * 2),
+  );
+  occupiedHoldStates.set(slotId, {
+    key,
+    backoffMs: nextBackoffMs,
+    nextAttemptAt: now() + nextBackoffMs,
+  });
+  return false;
 }

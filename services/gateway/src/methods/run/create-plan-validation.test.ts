@@ -6,7 +6,10 @@ import type { RunCreateParams } from '@farmslot/protocol';
 import type { loadProjectConfig } from '../../fleet/state.js';
 
 import { resolveRunnerModelAndFollowUp } from './create-plan-validation.js';
-import { assertWorkerReplayCompatibility } from './runner-compat-validation.js';
+import {
+  assertWorkerReplayCompatibility,
+  validateReviewSelection,
+} from './runner-compat-validation.js';
 
 type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
 const EMPTY_PROJECT: ProjectConfig = null;
@@ -97,4 +100,73 @@ test('replay runner override clears incompatible inherited effort while still re
     () => assertWorkerReplayCompatibility(true, 'claude', 'gpt-5.4', 'high'),
     /runner 'claude' does not support model 'gpt-5\.4'/,
   );
+});
+
+test('validateReviewSelection and run.create reject invalid project review selections synchronously', async () => {
+  assert.throws(
+    () =>
+      validateReviewSelection({
+        runner: 'antigravity',
+        model: 'gemini-4-neon-high',
+        effort: 'high',
+        mode: 'cold',
+      }),
+    /Unsupported review effort for antigravity: high/,
+  );
+  assert.throws(
+    () =>
+      validateReviewSelection({
+        runner: 'cursor',
+        model: null,
+        effort: 'high',
+        mode: 'cold',
+      }),
+    /Unsupported review effort for cursor: high/,
+  );
+  assert.doesNotThrow(() =>
+    validateReviewSelection({
+      runner: 'antigravity',
+      model: 'gemini-4-neon-high',
+      effort: null,
+      mode: 'cold',
+    }),
+  );
+
+  const projectWithInvalidReview: NonNullable<ProjectConfig> = {
+    name: 'example-farm',
+    repoUrl: 'https://github.com/example/example.git',
+    defaultBranch: 'main',
+    paths: { runtimeDir: '.agent', artifactDir: 'temp/tasks' },
+    defaults: {},
+    hooks: {},
+    health: {},
+    ci: {
+      repo: 'example/example',
+      watchChecks: [],
+      checkGroups: [],
+      botPatterns: [],
+    },
+    jira: { project: 'PROJ' },
+    review: {
+      runner: 'antigravity',
+      model: 'gemini-4-neon-high',
+      effort: 'high',
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      resolveRunnerModelAndFollowUp(
+        params({ runner: 'claude', model: 'opus' }),
+        projectWithInvalidReview,
+      ),
+    /Unsupported review effort for antigravity: high/,
+  );
+
+  // Disabled pipeline review skips project review selection validation.
+  const skipped = await resolveRunnerModelAndFollowUp(
+    params({ runner: 'claude', model: 'opus', pipelineReview: 'none' }),
+    projectWithInvalidReview,
+  );
+  assert.equal(skipped.runner, 'claude');
 });

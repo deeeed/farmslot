@@ -1,0 +1,1 @@
+- Add `lastPreparedBaseSha` to `SlotStatus` and `baseSha` to `DispatchPreviewParams` and `DispatchCandidatesParams` so slot selection can prefer warm slots already prepared on a requested base commit.
