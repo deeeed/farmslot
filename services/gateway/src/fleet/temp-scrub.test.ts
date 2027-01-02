@@ -487,7 +487,7 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
   );
   assert.equal(existsSync(path.join(externalWt, '.git')), true);
 
-  // 3. Prior background reap error sentinel is surfaced as refused on the next scrub.
+  // 3. Prior background reap error sentinel is surfaced as refused once, then consumed so retry recovers.
   const errCase = await slotWith(['temp/.trash/.reap-error']);
   t.after(() => rm(errCase.parent, { recursive: true, force: true }));
   await writeFile(path.join(errCase.repo, 'temp/.trash/.reap-error'), 'uuid1: EACCES');
@@ -497,4 +497,29 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
       (r) => r.path === 'temp/.trash' && /prior background reap failed.*EACCES/.test(r.reason),
     ),
   );
+  const retryRes = await scrub(errCase.repo, []);
+  assert.deepEqual(
+    retryRes.refused,
+    [],
+    'consuming .reap-error allows subsequent scrub to recover',
+  );
+
+  // 4. Bare git repo rooted directly at temp/.trash owning an external worktree is refused.
+  const bareTrashCase = await slotWith([]);
+  t.after(() => rm(bareTrashCase.parent, { recursive: true, force: true }));
+  const bareTrash = path.join(bareTrashCase.repo, 'temp/.trash');
+  await git(bareTrashCase.parent, 'init', '-q', '--bare', '-b', 'main', bareTrash);
+  const seed = path.join(bareTrashCase.parent, 'seed');
+  await git(bareTrashCase.parent, 'clone', '-q', bareTrash, seed);
+  await git(seed, 'commit', '-q', '--allow-empty', '-m', 'init');
+  await git(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  const bareExtWt = path.join(bareTrashCase.parent, 'bare-ext-wt');
+  await git(bareTrash, 'worktree', 'add', '-q', '-b', 'ext2', bareExtWt, 'main');
+  const bareRes = await scrub(bareTrashCase.repo, []);
+  assert.ok(
+    bareRes.refused.some(
+      (r) => r.path === 'temp/.trash' && /outside temp\/ or kept/.test(r.reason),
+    ),
+  );
+  assert.equal(existsSync(path.join(bareExtWt, '.git')), true);
 });

@@ -1,4 +1,10 @@
-import { type FlowType, type RunCreateParams } from '@farmslot/protocol';
+import {
+  DEFAULT_DEV_INTERACTIVE_PROFILE,
+  type FlowType,
+  isLightweightInteractiveDevRun,
+  pipelineReviewOffReason,
+  type RunCreateParams,
+} from '@farmslot/protocol';
 import { assertReviewSelection, resolveReviewDispatchDefaults } from '@farmslot/review-dispatch';
 
 import type { loadProjectConfig } from '../../fleet/state.js';
@@ -89,16 +95,37 @@ const REVIEWED_FLOWS: ReadonlySet<FlowType> = new Set([
   'dev',
   'fix-bug',
   'review-pr',
-  'pr-complete',
+  'update-branch',
 ]);
 
 /** Shift-left validation of the project's effective review selection when a run will invoke it. */
 export function validateProjectReviewConfigSelection(
   projectConfig: ProjectConfig,
-  params: Pick<RunCreateParams, 'flowType' | 'pipelineReview' | 'reviewSequence'>,
+  params: Pick<
+    RunCreateParams,
+    | 'flowType'
+    | 'mode'
+    | 'devInteractiveProfile'
+    | 'completionPolicy'
+    | 'pipelineReview'
+    | 'reviewSequence'
+  >,
 ): void {
-  if (params.pipelineReview === 'none' || params.reviewSequence?.length) return;
+  if (params.reviewSequence?.length) return;
   if (!REVIEWED_FLOWS.has(params.flowType)) return;
+  if (params.pipelineReview === 'none' || pipelineReviewOffReason(params)) return;
+  const effectiveProfile =
+    params.flowType === 'dev' && params.mode === 'interactive'
+      ? (params.devInteractiveProfile ?? DEFAULT_DEV_INTERACTIVE_PROFILE)
+      : params.devInteractiveProfile;
+  if (
+    isLightweightInteractiveDevRun({
+      flowType: params.flowType,
+      mode: params.mode,
+      devInteractiveProfile: effectiveProfile,
+    })
+  )
+    return;
   if (!projectConfig?.review && !projectConfig?.defaults?.['review-pr']) return;
   const effective = resolveReviewDispatchDefaults(projectConfig, 'review-pr');
   if (!effective.runner || effective.runner === 'same') return;

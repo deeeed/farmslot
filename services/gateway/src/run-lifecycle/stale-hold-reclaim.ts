@@ -209,6 +209,8 @@ export async function reconcileOccupiedHold(
     clearConsecutivePidBlock(slotId);
     return true;
   }
-  await advanceOccupiedHoldBackoff(slotId, key, state, now);
+  // Forced demand probes preserve the background backoff schedule so 10s waiter probes
+  // do not prematurely escalate background backoff to 60m.
+  if (!options.force) await advanceOccupiedHoldBackoff(slotId, key, state, now);
   return false;
 }

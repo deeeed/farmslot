@@ -4,12 +4,13 @@ import { shellQuote } from '../core/tmux.js';
 import { flowDir } from '../intelligence/engine.js';
 
 import { FLOW_TYPES } from './slot-storage-cleanup.js';
+import { buildPyTrashReapLines, TEMP_TRASH_DIR } from './temp-scrub-trash.js';
+
+export { TEMP_TRASH_DIR };
 
 const SCRUB_TIMEOUT_MS = 120_000;
 /** The layout these commands own: only there is everything in temp/ a run's or the farm's. */
 export const TEMP_TASK_ROOT = 'temp/tasks';
-/** Hidden sibling staging directory under `temp/` for atomic O(1) rename + async background reap. */
-export const TEMP_TRASH_DIR = '.trash';
 /** Kinds a removed nested Git checkout is reported with; a worktree may add `(branch … kept)`. */
 export const CHECKOUT_KINDS = ['clone', 'linked worktree', 'bare'] as const;
 
@@ -78,104 +79,7 @@ export const PY_REMOVE = [
   '    shutil.rmtree(path, onerror=lambda op, name, exc: retry_removal(op, name, exc[1]))',
 ];
 
-const PY_TRASH_REAP = [
-  `trash_root = os.path.join(temp, ${JSON.stringify(TEMP_TRASH_DIR)})`,
-  'trash_usable = True',
-  'moved_uuids = []',
-  'def verify_plain_trash():',
-  '    fd = os.open(trash_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)',
-  '    os.close(fd)',
-  '    if os.path.realpath(trash_root) != os.path.join(repo, "temp", ".trash"):',
-  '        raise OSError("temp/.trash resolved outside checkout")',
-  'def prepare_trash_root():',
-  '    global trash_usable',
-  '    if not os.path.lexists(trash_root):',
-  '        return',
-  '    if os.path.islink(trash_root) or not os.path.isdir(trash_root):',
-  '        trash_usable = False',
-  '        emit("refused", trash_root, "temp/.trash is not a plain directory")',
-  '        return',
-  '    try:',
-  '        verify_plain_trash()',
-  '    except OSError as error:',
-  '        trash_usable = False',
-  '        emit("refused", trash_root, str(error))',
-  '        return',
-  '    err_file = os.path.join(trash_root, ".reap-error")',
-  '    if os.path.isfile(err_file) and not os.path.islink(err_file):',
-  '        try:',
-  '            with open(err_file) as f:',
-  '                msg = f.read().strip() or "prior async trash reap failed"',
-  '        except OSError as error:',
-  '            msg = str(error)',
-  '        emit("refused", trash_root, "prior background reap failed: " + msg)',
-  '    for name in sorted(os.listdir(trash_root)):',
-  '        if name == ".reap-error":',
-  '            continue',
-  '        entry = os.path.join(trash_root, name)',
-  '        try:',
-  '            if os.path.islink(entry) or not os.path.isdir(entry):',
-  '                remove_entry(os.unlink, entry)',
-  '            elif is_checkout(entry):',
-  '                remove_checkout(entry)',
-  '            elif all(remove_checkout(inner) for inner in checkouts_inside(entry)):',
-  '                remove_tree(entry)',
-  '        except (OSError, subprocess.SubprocessError) as error:',
-  '            emit("refused", entry, str(error))',
-  'def is_task_dir(path):',
-  '    return path.startswith(task_root + os.sep)',
-  'def move_to_trash(path):',
-  '    if not trash_usable:',
-  '        raise OSError("temp/.trash is unavailable")',
-  '    os.makedirs(trash_root, mode=0o700, exist_ok=True)',
-  '    verify_plain_trash()',
-  '    name = uuid.uuid4().hex',
-  '    os.rename(path, os.path.join(trash_root, name))',
-  '    moved_uuids.append(name)',
-  'def spawn_trash_reaper():',
-  '    reaper = "\\n".join([',
-  '        "import os, shutil, stat, sys",',
-  '        "temp, trash, names = sys.argv[1], sys.argv[2], sys.argv[3:]",',
-  ...PY_REMOVE.map((line) => `        ${JSON.stringify(line)},`),
-  '        "errors = []",',
-  '        "try:",',
-  '        "    tfd = os.open(trash, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)",',
-  '        "    os.close(tfd)",',
-  '        "except OSError:",',
-  '        "    sys.exit(0)",',
-  '        "if os.path.realpath(trash) != os.path.join(os.path.realpath(temp), \\".trash\\"):",',
-  '        "    sys.exit(0)",',
-  '        "for name in names:",',
-  '        "    entry = os.path.join(trash, name)",',
-  '        "    try:",',
-  '        "        if os.path.islink(entry) or not os.path.isdir(entry): remove_entry(os.unlink, entry)",',
-  '        "        else: remove_tree(entry)",',
-  '        "    except FileNotFoundError: pass",',
-  '        "    except OSError as error: errors.append(name + \\": \\" + str(error))",',
-  '        "if errors:",',
-  '        "    try:",',
-  '        "        with open(os.path.join(trash, \\".reap-error\\"), \\"w\\") as f: f.write(\\"\\\\n\\".join(errors))",',
-  '        "    except OSError: pass",',
-  '        "else:",',
-  '        "    try: os.rmdir(trash)",',
-  '        "    except OSError: pass",',
-  '    ])',
-  '    subprocess.Popen([sys.executable, "-c", reaper, temp, trash_root] + moved_uuids, cwd=os.path.sep, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)',
-  'def remove_scrubbed_dir(path):',
-  '    if is_task_dir(path):',
-  '        try:',
-  '            move_to_trash(path)',
-  '            return',
-  '        except OSError:',
-  '            pass',
-  '    remove_tree(path)',
-  'def finish_trash_reap():',
-  '    if moved_uuids:',
-  '        spawn_trash_reaper()',
-  '    elif trash_usable and os.path.isdir(trash_root) and not os.path.islink(trash_root):',
-  '        try: os.rmdir(trash_root)',
-  '        except OSError: pass',
-];
+const PY_TRASH_REAP = buildPyTrashReapLines(PY_REMOVE);
 
 /**
  * Delete everything under the slot's `temp/` except the checkout-relative `keep` paths and

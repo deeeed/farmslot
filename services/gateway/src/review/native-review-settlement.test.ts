@@ -846,6 +846,25 @@ test('an unreleased run with output.artifactBundle skips redundant task copy whe
   const beforeMissing = restoredTasks.length;
   await review(runMissing.id);
   assert.deepEqual(restoredTasks.slice(beforeMissing), [runMissing.id]);
+
+  // If run.artifactBundle advanced past output.artifactBundle, fall back to staging.
+  provenancePresent = true;
+  const runAdvanced = await nativeRun(t);
+  updateRun(runAdvanced.id, {
+    artifactBundle: { ...bundle, bundleDigest: 'e'.repeat(64), taskKey: runAdvanced.id },
+    output: {
+      capturedAt: '2027-01-02T00:00:00Z',
+      workerFinished: true,
+      artifactManifest: [
+        { path: 'artifacts/report.md', purpose: 'report', sizeBytes: 10, sha256: 'b'.repeat(64) },
+      ],
+      manifestDigest: 'b'.repeat(64),
+      artifactBundle: { ...bundle, taskKey: runAdvanced.id },
+    },
+  });
+  const beforeAdvanced = restoredTasks.length;
+  await review(runAdvanced.id);
+  assert.deepEqual(restoredTasks.slice(beforeAdvanced), [runAdvanced.id]);
 });
 
 test('a missing retained marker refuses review before spending an attempt', async (t) => {

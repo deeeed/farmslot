@@ -170,12 +170,34 @@ test('validateReviewSelection and run.create reject invalid project review selec
   );
   assert.equal(skipped.runner, 'claude');
 
-  // Ordinary QA flow does not use the PR review loop and is not blocked by unused review config.
+  // Ordinary QA, pr-complete, and lightweight interactive dev do not run the PR review loop.
   const qaAllowed = await resolveRunnerModelAndFollowUp(
     params({ flowType: 'qa', runner: 'claude', model: 'opus' }),
     projectWithInvalidReview,
   );
   assert.equal(qaAllowed.flowType, 'qa');
+
+  const prCompleteAllowed = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'pr-complete', runner: 'claude', model: 'opus' }),
+    projectWithInvalidReview,
+  );
+  assert.equal(prCompleteAllowed.flowType, 'pr-complete');
+
+  const lightweightDevAllowed = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'dev', mode: 'interactive', runner: 'claude', model: 'opus' }),
+    projectWithInvalidReview,
+  );
+  assert.equal(lightweightDevAllowed.flowType, 'dev');
+
+  // update-branch can invoke review, so invalid project review config is rejected synchronously.
+  await assert.rejects(
+    () =>
+      resolveRunnerModelAndFollowUp(
+        params({ flowType: 'update-branch', runner: 'claude', model: 'opus' }),
+        projectWithInvalidReview,
+      ),
+    /Unsupported review effort for antigravity: high/,
+  );
 
   // Invalid defaults['review-pr'] (even without project.review) is caught synchronously for reviewed flows.
   const projectWithInvalidReviewDefault: NonNullable<ProjectConfig> = {
