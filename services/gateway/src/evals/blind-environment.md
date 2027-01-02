@@ -433,9 +433,12 @@ a current host refuses `true`. Codex's home is built in the slot runtime instead
 the native host's state directory. Antigravity uses the operator's own `agy` login.
 
 A native host is a detached process that outlives a node deploy until its sessions
-are idle. While it still runs an older `native/host.js` (`hostUpdatePending`, reported
-by a node as `nativeHostSkew`), a native eval trial depends on two versions the host
-recorded when it started:
+are idle. Eval trial workers run in an isolated native host (`<root>/eval-host`),
+separate from the primary host that serves interactive chats and non-eval workers, so
+unrelated active chat turns never block `evalCapsuleVersion` upgrades. While an
+isolated eval host still runs an older `native/host.js` (`hostUpdatePending`, reported
+by a node as `nativeHostSkew`), a native eval trial depends on two versions the eval
+host recorded when it started:
 
 - Same `evalCapsuleVersion` and a compatible protocol: the trial is admitted and
   dispatched at once, whatever the build. The host still refreshes when it is idle.

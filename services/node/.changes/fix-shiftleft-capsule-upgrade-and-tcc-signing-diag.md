@@ -1,0 +1,1 @@
+- Push updated `node.native.host` state when the isolated eval host upgrades while the primary host stays skewed on active chat sessions.

@@ -477,6 +477,91 @@ test('native target metadata reports hostUpdatePending only when a ready host is
   assert.equal('hostUpdatePending' in service.metadata('owner'), false);
 });
 
+test('node hostState reports eval capsule compatibility from the isolated eval host', async (t) => {
+  const { RUNTIME_VERSION } = await import('@farmslot/agent-runtime/version');
+  const { currentRuntimeBuild, currentRuntimeEnvFingerprint } =
+    await import('@farmslot/agent-runtime/native/runtime-build');
+  const root = mkdtempSync(path.join(os.tmpdir(), 'native-host-eval-meta-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const service = new NativeNodeSessions('fixture-machine', 'owner', root);
+  t.after(() => service.dispose());
+
+  const hostRoot = path.join(root, 'nodes/fixture-machine');
+  const evalRoot = path.join(hostRoot, 'eval-host');
+  mkdirSync(hostRoot, { recursive: true });
+  const socket = path.join(root, 'fixture-socket');
+  writeFileSync(socket, '');
+  writeFileSync(path.join(hostRoot, 'ready.json'), '{}');
+
+  // Primary host is skewed on an older evalCapsuleVersion while no isolated eval host is running:
+  // eval trials can start immediately on the isolated eval host with this node's version.
+  writeFileSync(
+    path.join(hostRoot, 'host.json'),
+    JSON.stringify({
+      executionNodeId: 'fixture-machine',
+      pid: process.pid,
+      socket,
+      token: 'secret',
+      runtimeVersion: '0.53.0',
+      runtimeBuild: 'stale-primary-build',
+      evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION - 1,
+    }),
+    { mode: 0o600 },
+  );
+  assert.deepEqual(service.hostState(), {
+    nativeHostSkew: true,
+    nativeHostRuntimeVersion: '0.53.0',
+    nativeHostRuntimeBuild: 'stale-primary-build',
+    nativeHostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    nativeHostEvalCapsuleIncompatible: false,
+  });
+
+  // When the isolated eval host itself is running an older evalCapsuleVersion, report incompatible.
+  mkdirSync(evalRoot, { recursive: true });
+  writeFileSync(path.join(evalRoot, 'ready.json'), '{}');
+  writeFileSync(
+    path.join(evalRoot, 'host.json'),
+    JSON.stringify({
+      executionNodeId: 'fixture-machine',
+      pid: process.pid,
+      socket,
+      token: 'secret',
+      runtimeVersion: '0.53.0',
+      runtimeBuild: 'stale-eval-build',
+      evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION - 1,
+    }),
+    { mode: 0o600 },
+  );
+  assert.equal(
+    service.hostState().nativeHostEvalCapsuleVersion,
+    NATIVE_HOST_EVAL_CAPSULE_VERSION - 1,
+  );
+  assert.equal(service.hostState().nativeHostEvalCapsuleIncompatible, true);
+
+  // Even when primary host is current, a stale isolated eval host still surfaces skew and incompatibility.
+  writeFileSync(
+    path.join(hostRoot, 'host.json'),
+    JSON.stringify({
+      executionNodeId: 'fixture-machine',
+      pid: process.pid,
+      socket,
+      token: 'secret',
+      runtimeVersion: RUNTIME_VERSION,
+      runtimeBuild: currentRuntimeBuild(),
+      runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
+      evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    }),
+    { mode: 0o600 },
+  );
+  assert.deepEqual(service.hostState(), {
+    nativeHostSkew: true,
+    nativeHostRuntimeVersion: '0.53.0',
+    nativeHostRuntimeBuild: 'stale-eval-build',
+    nativeHostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION - 1,
+    nativeHostEvalCapsuleIncompatible: true,
+  });
+});
+
 test('observeNodeNativeAccount reuses observeAntigravityAccount across auth, signed-out, exit-127 failure, missing binary, and child cleanup', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'native-account-observe-'));
   const pidFile = path.join(root, 'child.pid');

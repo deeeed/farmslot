@@ -170,8 +170,8 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
       nativeHostRuntimeVersion: '0.0.0',
       nativeHostRuntimeBuild: host.runtimeBuild,
       nativeHostEvalCapsuleVersion: host.evalCapsuleVersion,
-      // Its protocol is below what this node supports.
-      nativeHostEvalCapsuleIncompatible: true,
+      // Eval trials run in an isolated eval host and are not blocked by a skewed primary chat host.
+      nativeHostEvalCapsuleIncompatible: false,
     });
     assert.equal(restarted.drainArmed, true, 'the new daemon waits for idle to refresh the host');
 

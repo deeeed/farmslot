@@ -739,17 +739,18 @@ async function slotPrepareInner(
     probeAttempts: PREPARE_SIGNING_PROBE_ATTEMPTS,
     onRetry: (attempt) =>
       step('git.signing', `Signing probe timed out (attempt ${attempt}); retrying once...`),
-    execute: async (command, timeout) => {
+    execute: async (command, timeout, execOptions) => {
+      const envCommand = applyCommandEnv(command);
+      if (execOptions?.cwd)
+        return execOnSlot(vars, envCommand, { cwd: execOptions.cwd, timeout, signal });
       let output = '';
-      const result = await runPrepareCommand(vars, phaseLog('signing'), applyCommandEnv(command), {
+      const result = await runPrepareCommand(vars, phaseLog('signing'), envCommand, {
         timeout,
         signal,
         windowLabel,
         phase: 'signing',
         preserveOtherPrepareWindows: true,
-        onOutput: (_stream, data) => {
-          output += data;
-        },
+        onOutput: (_stream, data) => void (output += data),
       });
       return { ...result, stdout: output || result.stdout };
     },

@@ -1,0 +1,1 @@
+- Diagnose macOS removable-volume and Files & Folders TCC timeouts in `checkCommitSigning` using a bounded `$HOME` fallback probe instead of misreporting them as `gpg-agent` pinentry passphrase hangs.

@@ -179,41 +179,118 @@ export async function syncGitIdentity(vars: SlotVars, identity: GitIdentity): Pr
   return skipped ? `${summary} (${skipped})` : summary;
 }
 
-export type SigningExecutor = (command: string, timeoutMs: number) => Promise<ExecResult>;
+export type SigningExecutor = (
+  command: string,
+  timeoutMs: number,
+  options?: { cwd?: string },
+) => Promise<ExecResult>;
 
 /** Bound for the test signature in `slot.check` (stays within CLI's 30s idle budget). */
 export const SIGNING_PROBE_TIMEOUT_MS = 20_000;
 /** Longer signing probe budget + single transient-load retry for streaming `slot.prepare`. */
 export const PREPARE_SIGNING_PROBE_TIMEOUT_MS = 45_000;
 export const PREPARE_SIGNING_PROBE_ATTEMPTS = 2;
+/** Quick `$HOME` fallback probe budget to distinguish macOS volume/TCC hangs from pinentry. */
+export const FALLBACK_SIGNING_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * Extract a macOS removable/external volume root (`/Volumes/<name>`) when `repoDir` lives under
+ * `/Volumes/`, or `undefined` otherwise.
+ */
+export function removableVolumePath(repoDir: string): string | undefined {
+  const normalized = path.posix.normalize(repoDir);
+  const match = /^\/Volumes\/([^/]+)/.exec(normalized);
+  return match ? `/Volumes/${match[1]}` : undefined;
+}
+
+function macOsProtectedPath(repoDir: string, osType: string): string | undefined {
+  if (osType && osType !== 'darwin') return undefined;
+  const volume = removableVolumePath(repoDir);
+  if (volume) return volume;
+  if (osType !== 'darwin') return undefined;
+  const normalized = path.posix.normalize(repoDir);
+  const match = /^\/Users\/[^/]+\/(Desktop|Documents|Downloads)(?:\/|$)/.exec(normalized);
+  return match ? `/Users/${normalized.split('/')[2]}/${match[1]}` : undefined;
+}
+
+function buildHomeSigningProbeCommand(identity: GitIdentity, format: string): string | undefined {
+  if (format === 'ssh') {
+    const key = identity['user.signingkey'];
+    // Only probe when a real key file can actually sign; never fake signing with `ssh-add -L`,
+    // which only lists keys and misses confirmation-gated SSH keys that hang on sign.
+    if (!key || /^(ssh-|key::)/.test(key)) return undefined;
+    return `cd "$HOME" && printf 'farmslot signing probe\\n' | ssh-keygen -Y sign -n git -f ${shellQuote(key)} >/dev/null 2>&1`;
+  }
+  if (format !== 'openpgp') return undefined;
+  const gpgProgram = identity['gpg.program'] || 'gpg';
+  const keyArgs = identity['user.signingkey']
+    ? `-bsau ${shellQuote(identity['user.signingkey'])}`
+    : '-bsa';
+  return `cd "$HOME" && printf 'farmslot signing probe\\n' | ${shellQuote(gpgProgram)} --status-fd=2 ${keyArgs} >/dev/null 2>&1`;
+}
+
+interface SigningProbeOutcome {
+  probe: ExecResult;
+  homeProbe?: ExecResult;
+}
 
 async function runSigningProbeWithRetry(
   execute: SigningExecutor,
   command: string,
   timeoutMs: number,
   attempts: number | undefined,
-  onRetry?: (attempt: number, timeoutMs: number) => void,
-): Promise<Awaited<ReturnType<SigningExecutor>>> {
+  options: {
+    onRetry?: (attempt: number, timeoutMs: number) => void;
+    homeProbeCommand?: string;
+  } = {},
+): Promise<SigningProbeOutcome> {
   const maxAttempts = Math.max(1, attempts ?? 1);
   let probe = await execute(command, timeoutMs);
-  for (
-    let attempt = 1;
-    attempt < maxAttempts && probe.exitCode === EXEC_TIMEOUT_EXIT_CODE;
-    attempt++
-  ) {
-    onRetry?.(attempt, timeoutMs);
+  let homeProbe: ExecResult | undefined;
+  for (let attempt = 1; probe.exitCode === EXEC_TIMEOUT_EXIT_CODE; attempt++) {
+    if (options.homeProbeCommand && homeProbe === undefined) {
+      homeProbe = await execute(options.homeProbeCommand, FALLBACK_SIGNING_PROBE_TIMEOUT_MS, {
+        cwd: '/',
+      });
+      if (homeProbe.exitCode !== EXEC_TIMEOUT_EXIT_CODE) break;
+    }
+    if (attempt >= maxAttempts) break;
+    options.onRetry?.(attempt, timeoutMs);
     probe = await execute(command, timeoutMs);
   }
-  return probe;
+  return { probe, homeProbe };
 }
 
 function formatSigningProbeResult(
   name: string,
-  probe: Awaited<ReturnType<SigningExecutor>>,
-  context: { format: string; timeoutMs: number; machine: string; key: string; fix: string },
+  outcome: SigningProbeOutcome,
+  context: {
+    format: string;
+    timeoutMs: number;
+    machine: string;
+    repoDir: string;
+    protectedPath?: string;
+    key: string;
+    fix: string;
+  },
 ): CheckStep {
-  const { format, timeoutMs, machine, key, fix } = context;
+  const { probe, homeProbe } = outcome;
+  const { format, timeoutMs, machine, repoDir, protectedPath, key, fix } = context;
   if (probe.exitCode === EXEC_TIMEOUT_EXIT_CODE) {
+    if (protectedPath && homeProbe && homeProbe.exitCode === 0) {
+      return {
+        name,
+        status: 'fail',
+        detail: `Commits are signed, but the signing probe in ${repoDir} timed out after ${timeoutMs / 1000} s on ${machine} while signing from $HOME succeeded (macOS is likely blocking ${protectedPath} behind a Files & Folders / Removable Volumes dialog). Fix: check and approve the macOS Files & Folders / Removable Volumes permission dialog on ${machine} for ${protectedPath} (System Settings > Privacy & Security > Files & Folders)`,
+      };
+    }
+    if (protectedPath && homeProbe && homeProbe.exitCode !== EXEC_TIMEOUT_EXIT_CODE) {
+      return {
+        name,
+        status: 'fail',
+        detail: `Commits are signed, but accessing ${protectedPath} timed out after ${timeoutMs / 1000} s on ${machine} while the $HOME fallback probe returned exit ${homeProbe.exitCode} without hanging (macOS may be blocking ${protectedPath} behind a Files & Folders / Removable Volumes dialog). Fix: check the macOS Files & Folders / Removable Volumes dialog on ${machine} for ${protectedPath} (System Settings > Privacy & Security > Files & Folders), and verify signing key ${key}`,
+      };
+    }
     const agent = format === 'ssh' ? 'ssh-agent' : 'gpg-agent';
     const cause = format === 'ssh' ? '' : ' (likely a pinentry waiting for a passphrase)';
     return {
@@ -252,14 +329,21 @@ export async function checkCommitSigning(
     probeAttempts?: number;
     onRetry?: (attempt: number, timeoutMs: number) => void;
     execute?: SigningExecutor;
+    readIdentity?: (vars: SlotVars) => Promise<GitIdentity>;
   } = {},
 ): Promise<CheckStep> {
   const name = 'git.signing';
-  const execute = options.execute ?? ((command, timeout) => execOnSlot(vars, command, { timeout }));
+  const execute =
+    options.execute ??
+    ((command, timeout, execOptions) =>
+      execOnSlot(vars, command, {
+        timeout,
+        ...(execOptions?.cwd ? { cwd: execOptions.cwd } : {}),
+      }));
   const prepareFix = `run \`farmslot slot prepare ${vars.slotId}\`, which writes the farm identity into the repo`;
   let identity: GitIdentity;
   try {
-    identity = await readGitIdentity(vars);
+    identity = await (options.readIdentity ?? readGitIdentity)(vars);
   } catch (err) {
     return { name, status: 'fail', detail: (err as Error).message };
   }
@@ -311,17 +395,23 @@ export async function checkCommitSigning(
   const probeCommand = withFarmGitConfig(
     `${git} commit-tree -S $(${git} hash-object -t tree /dev/null) -m 'farmslot signing probe' </dev/null 2>&1`,
   );
-  const probe = await runSigningProbeWithRetry(
+  const protectedPath = macOsProtectedPath(vars.remoteRepo, vars.osType);
+  const homeProbeCommand = protectedPath
+    ? buildHomeSigningProbeCommand(identity, format)
+    : undefined;
+  const outcome = await runSigningProbeWithRetry(
     execute,
     probeCommand,
     timeoutMs,
     options.probeAttempts,
-    options.onRetry,
+    { onRetry: options.onRetry, homeProbeCommand },
   );
-  return formatSigningProbeResult(name, probe, {
+  return formatSigningProbeResult(name, outcome, {
     format,
     timeoutMs,
     machine: vars.machine,
+    repoDir: vars.remoteRepo,
+    protectedPath,
     key,
     fix,
   });

@@ -1,5 +1,7 @@
 import { existsSync, type FSWatcher, watch } from 'node:fs';
+import { join } from 'node:path';
 
+import { evalHostRoot } from './eval-worker-host.js';
 import { defaultDrainLog } from './host-drain-rehydrate.js';
 import { type ConfirmedProcesses, nativeHostPresence } from './host-presence.js';
 
@@ -41,6 +43,7 @@ export class NativeHostKeeper {
   private readonly log: (level: 'info' | 'warn', message: string) => void;
   private timer?: ReturnType<typeof setInterval>;
   private watcher?: FSWatcher;
+  private evalWatcher?: FSWatcher;
   private checking?: Promise<void>;
   private attempts = 0;
   /** When the host was first seen running, and first seen gone after that. */
@@ -70,7 +73,20 @@ export class NativeHostKeeper {
     this.timer = undefined;
     this.watcher?.close();
     this.watcher = undefined;
+    this.evalWatcher?.close();
+    this.evalWatcher = undefined;
     this.client.whenRestored = undefined;
+  }
+
+  private presence(): 'none' | 'running' | 'changing' | 'gone' {
+    const primary = nativeHostPresence(this.client.root, this.client.confirmed);
+    const evalRoot = evalHostRoot(this.client.root);
+    if (!existsSync(join(evalRoot, 'host.log'))) return primary;
+    const evalPresence = nativeHostPresence(evalRoot, this.client.confirmed);
+    if (primary === 'gone' || evalPresence === 'gone') return 'gone';
+    if (primary === 'changing' || evalPresence === 'changing') return 'changing';
+    if (primary === 'running' || evalPresence === 'running') return 'running';
+    return 'none';
   }
 
   /**
@@ -86,7 +102,7 @@ export class NativeHostKeeper {
         this.check(),
         new Promise((resolve) => setTimeout(resolve, left).unref()),
       ]);
-      const presence = nativeHostPresence(this.client.root, this.client.confirmed);
+      const presence = this.presence();
       if (presence === 'running' || presence === 'none') return;
       if (presence === 'gone' && this.nextAttemptAt > deadline) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -95,14 +111,26 @@ export class NativeHostKeeper {
 
   /** Watches the home's own entries, once it exists; the timer covers a watch that fails. */
   private watchHome(): void {
-    if (!this.timer || this.watcher || !existsSync(this.client.root)) return;
-    const watcher = watch(this.client.root, { persistent: false }, () => void this.check());
-    this.watcher = watcher;
-    watcher.on('error', (error) => {
-      this.log('warn', `[native] watching the native host failed: ${error.message}`);
-      watcher.close();
-      if (this.watcher === watcher) this.watcher = undefined;
-    });
+    if (!this.timer) return;
+    if (!this.watcher && existsSync(this.client.root)) {
+      const watcher = watch(this.client.root, { persistent: false }, () => void this.check());
+      this.watcher = watcher;
+      watcher.on('error', (error) => {
+        this.log('warn', `[native] watching the native host failed: ${error.message}`);
+        watcher.close();
+        if (this.watcher === watcher) this.watcher = undefined;
+      });
+    }
+    const evalRoot = evalHostRoot(this.client.root);
+    if (!this.evalWatcher && existsSync(evalRoot)) {
+      const evalWatcher = watch(evalRoot, { persistent: false }, () => void this.check());
+      this.evalWatcher = evalWatcher;
+      evalWatcher.on('error', (error) => {
+        this.log('warn', `[native] watching the isolated eval host failed: ${error.message}`);
+        evalWatcher.close();
+        if (this.evalWatcher === evalWatcher) this.evalWatcher = undefined;
+      });
+    }
   }
 
   /** One check; a caller during it shares it. Never rejects. */
@@ -117,7 +145,7 @@ export class NativeHostKeeper {
     let started = false;
     try {
       this.watchHome();
-      const presence = nativeHostPresence(this.client.root, this.client.confirmed);
+      const presence = this.presence();
       const now = this.now();
       if (presence === 'running') {
         // Something else, such as a launch, brought a lost host back.

@@ -112,6 +112,7 @@ export class NativeNodeSessions {
       pollIntervalMs: options.drainPollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
       warmAfterRetire: options.warmAfterDrain ?? true,
       onArmedChange: () => this.sendHostState(),
+      onHostStateChange: () => this.sendHostState(),
     });
     this.keeper = new NativeHostKeeper(this.client);
   }
@@ -182,6 +183,7 @@ export class NativeNodeSessions {
     try {
       if (this.client.metadata().hostUpdatePending) this.drainMonitor.arm();
       else this.drainMonitor.disarm();
+      this.sendHostState();
     } catch (error) {
       // Passive metadata probe may report unavailable during a host transition; never fail callers.
       if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')

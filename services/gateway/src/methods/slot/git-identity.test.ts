@@ -12,10 +12,13 @@ import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../../core/exec.js';
 
 import {
   checkCommitSigning,
+  FALLBACK_SIGNING_PROBE_TIMEOUT_MS,
   type GitIdentity,
   loadGitIdentity,
   PREPARE_SIGNING_PROBE_ATTEMPTS,
+  PREPARE_SIGNING_PROBE_TIMEOUT_MS,
   readGitIdentity,
+  removableVolumePath,
   SIGNING_PROBE_TIMEOUT_MS,
   signingKeyFormat,
   syncGitIdentity,
@@ -456,4 +459,166 @@ test('checkCommitSigning keeps default slot.check probe within 20s single attemp
   assert.equal(prepareCalls, 2);
   assert.deepEqual(retries, [1]);
   assert.equal(step.status, 'pass');
+});
+
+test('removableVolumePath extracts the /Volumes/<name> mount root only for removable volumes', () => {
+  assert.equal(removableVolumePath('/Volumes/FD/dev/metamask/core-1'), '/Volumes/FD');
+  assert.equal(removableVolumePath('/Volumes/External SSD/repo'), '/Volumes/External SSD');
+  assert.equal(removableVolumePath('/Volumes/FD/../FD/repo'), '/Volumes/FD');
+  assert.equal(removableVolumePath('/Volumes/'), undefined);
+  assert.equal(removableVolumePath('/Users/op/dev/repo'), undefined);
+});
+
+test('checkCommitSigning diagnoses macOS removable-volume TCC timeout when $HOME signing succeeds', async (t) => {
+  const { gpg } = await fixture(t);
+  const gpgPath = await gpg('gpg-signs', GPG_SIGNS);
+  const slot: SlotVars = {
+    ...makeSlotVars('mini-core-1', '/Volumes/FD/dev/metamask/core-1'),
+    machine: 'mini',
+  };
+  const calls: Array<{ command: string; timeoutMs: number; cwd?: string }> = [];
+  const retries: number[] = [];
+  const step = await checkCommitSigning(slot, FARM_IDENTITY, {
+    probeTimeoutMs: PREPARE_SIGNING_PROBE_TIMEOUT_MS,
+    probeAttempts: PREPARE_SIGNING_PROBE_ATTEMPTS,
+    onRetry: (attempt) => retries.push(attempt),
+    readIdentity: async () => ({ ...FARM_IDENTITY, 'gpg.program': gpgPath }),
+    execute: async (command, timeoutMs, execOptions) => {
+      calls.push({ command, timeoutMs, cwd: execOptions?.cwd });
+      if (calls.length === 1) {
+        return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+      }
+      // Run the real $HOME fallback command against the fake gpg binary using the non-volume cwd.
+      return execOnSlot(slot, command, { cwd: execOptions?.cwd, timeout: timeoutMs });
+    },
+  });
+  assert.equal(step.status, 'fail');
+  assert.equal(calls.length, 2, 'must short-circuit retries after $HOME probe confirms TCC hang');
+  assert.deepEqual(retries, []);
+  assert.equal(calls[1]?.timeoutMs, FALLBACK_SIGNING_PROBE_TIMEOUT_MS);
+  assert.equal(calls[1]?.cwd, '/');
+  assert.match(calls[1]!.command, /cd "\$HOME"/);
+  assert.match(step.detail, /\/Volumes\/FD/);
+  assert.match(step.detail, /Files & Folders \/ Removable Volumes/);
+  assert.match(step.detail, /on mini/);
+  assert.match(step.detail, /signing from \$HOME succeeded/);
+  assert.doesNotMatch(step.detail, /gpg-agent|pinentry|unlock the key/);
+});
+
+test('checkCommitSigning preserves gpg-agent pinentry diagnosis when $HOME probe also hangs on /Volumes/*', async () => {
+  const slot: SlotVars = {
+    ...makeSlotVars('mini-core-1', '/Volumes/FD/dev/metamask/core-1'),
+    machine: 'mini',
+  };
+  const calls: Array<{ command: string; timeoutMs: number }> = [];
+  const retries: number[] = [];
+  const step = await checkCommitSigning(slot, FARM_IDENTITY, {
+    probeTimeoutMs: 500,
+    probeAttempts: PREPARE_SIGNING_PROBE_ATTEMPTS,
+    onRetry: (attempt) => retries.push(attempt),
+    readIdentity: async () => FARM_IDENTITY,
+    execute: async (command, timeoutMs) => {
+      calls.push({ command, timeoutMs });
+      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(step.status, 'fail');
+  assert.equal(calls.length, 3, 'initial probe + $HOME fallback probe + retry probe');
+  assert.equal(calls[1]?.timeoutMs, FALLBACK_SIGNING_PROBE_TIMEOUT_MS);
+  assert.deepEqual(retries, [1]);
+  assert.match(
+    step.detail,
+    /gpg-agent did not answer within 0\.5 s on mini for key A41FEC143503D502 \(likely a pinentry waiting for a passphrase\)/,
+  );
+  assert.doesNotMatch(step.detail, /Removable Volumes/);
+});
+
+test('checkCommitSigning reports volume timeout accurately when $HOME probe returns non-zero without hanging', async () => {
+  const slot: SlotVars = {
+    ...makeSlotVars('mini-core-1', '/Volumes/FD/dev/metamask/core-1'),
+    machine: 'mini',
+  };
+  let calls = 0;
+  const step = await checkCommitSigning(slot, FARM_IDENTITY, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => FARM_IDENTITY,
+    execute: async () => {
+      calls++;
+      return calls === 1
+        ? { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' }
+        : { exitCode: 2, stdout: '', stderr: 'gpg: signing failed: No secret key' };
+    },
+  });
+  assert.equal(step.status, 'fail');
+  assert.equal(calls, 2);
+  assert.match(step.detail, /\/Volumes\/FD/);
+  assert.match(step.detail, /returned exit 2 without hanging/);
+  assert.match(step.detail, /Files & Folders \/ Removable Volumes/);
+  assert.doesNotMatch(step.detail, /signing from \$HOME succeeded|pinentry/);
+});
+
+test('checkCommitSigning does not run macOS TCC fallback on non-darwin hosts', async () => {
+  const slot: SlotVars = {
+    ...makeSlotVars('linux-1', '/Volumes/FD/dev/repo'),
+    machine: 'linux-box',
+    osType: 'linux',
+  };
+  let calls = 0;
+  const step = await checkCommitSigning(slot, FARM_IDENTITY, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => FARM_IDENTITY,
+    execute: async () => {
+      calls++;
+      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(step.status, 'fail');
+  assert.equal(calls, 1);
+  assert.match(step.detail, /gpg-agent did not answer/);
+  assert.doesNotMatch(step.detail, /Removable Volumes/);
+});
+
+test('checkCommitSigning uses real ssh-keygen signing for SSH file keys and skips fallback for SSH literals', async () => {
+  const slot: SlotVars = {
+    ...makeSlotVars('mini-core-1', '/Volumes/FD/dev/metamask/core-1'),
+    machine: 'mini',
+  };
+  const fileKey = '/Users/op/.ssh/id_ed25519';
+  const fileCalls: string[] = [];
+  const fileStep = await checkCommitSigning(slot, null, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => ({
+      ...FARM_IDENTITY,
+      'gpg.format': 'ssh',
+      'user.signingkey': fileKey,
+    }),
+    execute: async (command) => {
+      fileCalls.push(command);
+      return fileCalls.length === 1
+        ? { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' }
+        : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(fileStep.status, 'fail');
+  assert.equal(fileCalls.length, 2);
+  assert.match(fileCalls[1]!, /ssh-keygen -Y sign -n git -f/);
+  assert.doesNotMatch(fileCalls[1]!, /ssh-add/);
+  assert.match(fileStep.detail, /\/Volumes\/FD/);
+
+  let literalCalls = 0;
+  const literalStep = await checkCommitSigning(slot, null, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => ({
+      ...FARM_IDENTITY,
+      'gpg.format': 'ssh',
+      'user.signingkey': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest op@example.com',
+    }),
+    execute: async () => {
+      literalCalls++;
+      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(literalStep.status, 'fail');
+  assert.equal(literalCalls, 1, 'literal SSH keys must not fake signing via ssh-add -L');
+  assert.match(literalStep.detail, /ssh-agent did not answer/);
 });
