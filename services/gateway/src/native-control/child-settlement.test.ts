@@ -7,11 +7,11 @@ import {
   type ChildReport,
   type ChildSettlement,
   ChildSettlementTracker,
-  formatSettlementMessage,
   notifiesParent,
   settlementCommandId,
   UNREAD_TURN,
 } from './child-settlement.js';
+import { formatSettlementMessage } from './child-settlement-message.js';
 import type { SessionLinksRecord } from './session-links-store.js';
 
 const CHILD = '22222222-2222-4222-8222-222222222222';

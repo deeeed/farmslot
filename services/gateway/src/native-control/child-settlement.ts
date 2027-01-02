@@ -6,15 +6,14 @@
 import { createHash } from 'node:crypto';
 
 import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
-import type {
-  NativeSessionInfo,
-  NativeSessionObservableWork,
-  NativeSessionReadResult,
-  NativeSessionSummary,
-} from '@farmslot/protocol';
+import type { NativeSessionInfo, NativeSessionReadResult } from '@farmslot/protocol';
 
 import { CHILD_STALL_MS, QUIET_READS_MS, turnRollup } from './child-rollup.js';
-import { type ChildSession, childSessionMessage } from './child-session-message.js';
+import {
+  type ChildNews,
+  type ChildOutcome,
+  formatSettlementMessage,
+} from './child-settlement-message.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 import { visibleSessionPrs } from './session-prs.js';
 
@@ -59,19 +58,10 @@ interface SettlementWake {
   at: string;
 }
 
-type ChildOutcome = 'idle' | 'failed' | 'closed';
-type ChildNews = ChildOutcome | 'stalled';
 type SeenTurn = Pick<ChildSettlement, 'openTurn' | 'input' | 'asked' | 'reports' | 'quiet'> & {
   settledTurn: string;
   wakes: SettlementWake[];
 };
-type SettledChild = ChildSession &
-  Pick<NativeSessionSummary, 'state' | 'error'> & {
-    lastTurnText?: string;
-    lastTurnFailed?: true;
-    observableWork?: NativeSessionObservableWork;
-  };
-
 export interface SettlementPorts {
   getRecords: () => readonly SessionLinksRecord[];
   getRecord: (ref: SessionRef) => SessionLinksRecord | undefined;
@@ -97,8 +87,6 @@ export type SessionTurns = Pick<NativeSessionInfo, 'turnStartedAt' | 'lastTurnSt
 const GONE_CODES = new Set(['NATIVE_SESSION_NOT_FOUND', 'NOT_FOUND']);
 const LIVE_PARENT = new Set(['idle', 'running', 'waiting']);
 const ENDED_PARENT = new Set(['closed', 'closing', 'failed']);
-const ERROR_MAX = 180;
-const PRS_MAX = 3;
 /** A parent out of reach for this long no longer needs to hear about an old turn. */
 const WAKE_TTL_MS = 24 * 60 * 60_000;
 const WAKES_MAX = 20;
@@ -126,40 +114,6 @@ function isGone(error: unknown): boolean {
 export function settlementCommandId({ executionNodeId, sessionId }: SessionRef, turn: string) {
   const identity = `${executionNodeId}\u0000${sessionId}\u0000${turn}`;
   return `child-settled-${createHash('sha256').update(identity).digest('hex').slice(0, 24)}`;
-}
-
-function workProgress(work: NativeSessionObservableWork | undefined): string | undefined {
-  if (!work) return undefined;
-  const count = work.total === undefined ? '' : `${work.done ?? 0}/${work.total} `;
-  const step = work.currentStep ? `, at "${work.currentStep}"` : '';
-  const { ended } = work;
-  const before = ended ? `. Last finished: "${ended.title}" (${ended.state})` : '';
-  return `Work: ${count}${work.state}${step}${before}`;
-}
-
-const VERDICT: Readonly<Record<ChildNews, string>> = {
-  idle: 'finished its turn without reporting to you',
-  failed: 'failed during its turn',
-  closed: 'was closed during its turn',
-  stalled: `has been idle for ${CHILD_STALL_MS / 60_000} minutes with its work still running, and no watch will wake it`,
-};
-
-export function formatSettlementMessage(
-  child: SettledChild,
-  outcome: ChildNews,
-  prUrls: readonly string[] = [],
-  notes: readonly string[] = [],
-): string {
-  const error = child.error?.replace(/\s+/gu, ' ').trim().slice(0, ERROR_MAX);
-  const body = [
-    notes.length && outcome === 'idle' ? 'finished its turn' : VERDICT[outcome],
-    ...notes,
-    outcome === 'failed' && error ? `Error: ${error}` : undefined,
-    child.lastTurnText ? `Last message: "${child.lastTurnText}"` : undefined,
-    workProgress(child.observableWork),
-    prUrls.length ? `PRs: ${prUrls.slice(0, PRS_MAX).join(' ')}` : undefined,
-  ];
-  return childSessionMessage(child, outcome, body.filter(Boolean).join('. '));
 }
 
 /** Once `turn` runs or has run: input that came after the turn before it started it. */
