@@ -1,0 +1,1 @@
+- Bump `PROOF_INFERENCE_VERSION` to 5, adding static parameter switch branch pruning in called recipes while keeping `evidenceClass` enforcement and tamper detection active for both v4 and v5 packages and preserving legacy v3/v4 replay compatibility.

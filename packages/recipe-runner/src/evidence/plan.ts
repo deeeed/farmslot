@@ -107,7 +107,8 @@ export function planRecipeEvidence(
     }
     for (const [localId, node] of Object.entries(document.workflow.nodes)) {
       const id = prefix + localId;
-      const qualified = nodes.get(id)!;
+      const qualified = nodes.get(id);
+      if (!qualified) continue;
       qualified.captureClaimBindings = Object.fromEntries([
         ...ids,
         ...(!prefix ? [...taskClaims.keys()].map((key) => [key, key] as const) : []),
