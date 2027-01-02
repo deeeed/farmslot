@@ -836,10 +836,10 @@ describe('behavioral proof', () => {
         ...input,
         ...(version === undefined ? {} : { invocation: { proofInferenceVersion: version } }),
       });
-    for (const version of [3, 4]) assert.doesNotThrow(check(version));
+    for (const version of [3, 4, 5]) assert.doesNotThrow(check(version));
     for (const version of [undefined, 2])
       assert.throws(check(version), /behavior has no executed runtime assertion/u);
-    for (const version of [0, null, 5])
+    for (const version of [0, null, 6])
       assert.throws(check(version), /Unsupported proof inference version/u);
   });
 

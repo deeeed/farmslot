@@ -13,10 +13,10 @@ import {
 } from '@farmslot/protocol';
 
 import {
-  PROOF_INFERENCE_VERSION,
   type ProofDocument,
   type ProofTraceEntry,
   recordedProofRule,
+  requiresEvidenceClassRule,
   supportedProofRule,
 } from './assertions.js';
 import { groupRecipeCaptureComparisons } from './capture-comparisons.js';
@@ -112,7 +112,7 @@ export function compareStoredClaims(
     // Packages recorded before rule 4 state no class, so they still open.
     if (
       (claim.evidenceClass !== undefined ||
-        recordedProofRule(input.invocation) === PROOF_INFERENCE_VERSION) &&
+        requiresEvidenceClassRule(recordedProofRule(input.invocation))) &&
       actual.evidenceClass !== claim.evidenceClass
     )
       issue(
