@@ -92,20 +92,35 @@ export function formatVoiceAsrSmokeTestResult(result: VoiceAsrSmokeTestResult): 
   return `heard: “${result.transcript}” (expected: “${result.expectedText}”)`;
 }
 
-export const DEFAULT_VOICE_ASR_MODEL_ID = 'tinyasr-en-ru-uk';
+export const DEFAULT_VOICE_ASR_MODEL_ID = 'tinyasr-en';
 /** For a configured Sherpa model directory whose path does not name its model. */
 export const DEFAULT_SHERPA_VOICE_ASR_MODEL_ID = 'whisper-tiny-en';
 
 const QWEN3_DEFAULT_TOKENIZER_FILES = ['vocab.json', 'merges.txt', 'tokenizer_config.json'];
 
 export const VOICE_ASR_MODELS: VoiceAsrModel[] = [
+  // Companion transcribes finished recordings, where `en` makes fewer word errors than `en-ru-uk`.
+  // For live text or end-of-turn detection, `en-ru-uk` is the better pack: it needs about half the
+  // CPU and finds far more turn ends.
+  {
+    id: 'tinyasr-en',
+    engine: 'tinyasr',
+    name: 'TinyASR English',
+    description: 'Small on-device English model with punctuation; 40.1 MB on disk.',
+    recommendedUse: 'Everyday dictation and voice instructions.',
+    downloadProfile: 'recommended',
+    // The packed recognizer and voice activity model.
+    compressedSizeBytes: 35_370_459 + 1_936_861,
+    packId: 'en',
+    language: 'en-US',
+  },
   {
     id: 'tinyasr-en-ru-uk',
     engine: 'tinyasr',
-    name: 'TinyASR English',
-    description: 'Small, fast on-device model with punctuation; 38.6 MB on disk.',
-    recommendedUse: 'Everyday dictation and voice instructions.',
-    downloadProfile: 'recommended',
+    name: 'TinyASR English (earlier model)',
+    description: 'Earlier TinyASR model with slightly more word errors; 38.6 MB on disk.',
+    recommendedUse: 'Keeping a TinyASR model that is already downloaded.',
+    downloadProfile: 'quick',
     // The packed recognizer and voice activity model.
     compressedSizeBytes: 33_400_935 + 1_936_861,
     packId: 'en-ru-uk',

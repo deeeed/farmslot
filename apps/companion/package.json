@@ -80,7 +80,7 @@
     "@siteed/audio-studio": "4.0.1",
     "@siteed/audio-ui": "1.2.0",
     "@siteed/sherpa-onnx.rn": "2.0.2",
-    "@siteed/tinyasr.rn": "0.1.0",
+    "@siteed/tinyasr.rn": "0.2.0",
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights",
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff",
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text",

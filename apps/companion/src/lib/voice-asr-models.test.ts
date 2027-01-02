@@ -63,7 +63,7 @@ test('formatVoiceAsrModelSize keeps compact mobile labels', () => {
 
 test('voice ASR model badges distinguish quick setup from quality download', () => {
   assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('whisper-tiny-en')), 'Quick setup');
-  assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('tinyasr-en-ru-uk')), 'Recommended');
+  assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('tinyasr-en')), 'Recommended');
   assert.equal(
     getVoiceAsrModelBadge(getVoiceAsrModel('qwen3-asr-0.6B-int8-2026-03-25')),
     'Quality heavy',
@@ -140,11 +140,12 @@ test('voice ASR preference resolver uses configured, stored, current, then defau
       message: "Removed unknown saved ASR model 'retired-model'.",
     },
   );
+  assert.equal(resolveVoiceAsrModelPreference({ currentModelId: 'unknown' }).modelId, 'tinyasr-en');
+  assert.equal(resolveVoiceAsrModelPreference({}).modelId, 'tinyasr-en');
   assert.equal(
-    resolveVoiceAsrModelPreference({ currentModelId: 'unknown' }).modelId,
+    resolveVoiceAsrModelPreference({ storedModelId: 'tinyasr-en-ru-uk' }).modelId,
     'tinyasr-en-ru-uk',
   );
-  assert.equal(resolveVoiceAsrModelPreference({}).modelId, 'tinyasr-en-ru-uk');
   assert.equal(
     resolveVoiceAsrModelPreference({
       storedModelId: 'whisper-tiny-en',
@@ -164,8 +165,8 @@ test('voice ASR downloads reserve space for archive and extraction', () => {
 
 test('voice ASR storage labels include download and free-space requirements', () => {
   assert.equal(
-    getVoiceAsrStorageRequirementLabel(getVoiceAsrModel('tinyasr-en-ru-uk')),
-    '34 MB download · 101 MB free required',
+    getVoiceAsrStorageRequirementLabel(getVoiceAsrModel('tinyasr-en')),
+    '36 MB download · 107 MB free required',
   );
   assert.equal(
     getVoiceAsrStorageRequirementLabel(getVoiceAsrModel('whisper-tiny-en')),
