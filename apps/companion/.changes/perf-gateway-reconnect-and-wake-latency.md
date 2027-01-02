@@ -1,0 +1,1 @@
+- Overlap person-session auth/token preparation with `openGatewaySocket()` and add a 20s brief background grace window to keep healthy sockets warm across short app switches.

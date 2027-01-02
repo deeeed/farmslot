@@ -1,0 +1,1 @@
+- Tighten wake dead-socket ping detection from 10s to 3s with immediate wake-probe reconnect and add `SocketOpenGate` for parallel pre-open auth preparation.

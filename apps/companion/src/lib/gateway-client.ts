@@ -1,12 +1,9 @@
-import { AppState, type AppStateStatus } from 'react-native';
-
 import { type GatewaySocket, openGatewaySocket } from '@farmslot/mobile-websocket';
 import {
   type EventFrame,
   Events,
   type Frame,
   type GatewayAuthConnectResult,
-  gatewayAuthenticationRefused,
   GatewayRecovery,
   hasAuthErrorCode,
   Methods,
@@ -18,6 +15,7 @@ import {
   type ResourceObserversReplaceResult,
   type ResponseFrame,
   type SelfPrincipalSummary,
+  SocketOpenGate,
 } from '@farmslot/protocol';
 import {
   createNativeConversationTransport,
@@ -38,17 +36,18 @@ import {
   utf8ByteLength,
 } from '@farmslot/protocol/performance';
 
+import { BackgroundLifecycleController, COMPANION_BACKGROUND_GRACE_MS } from './background-grace';
 import {
+  classifyAuthFailure,
   getErrorMessage,
   isAuthenticationEntry,
   notifySubscribers,
+  recordDevEventTelemetry,
   recordDevRpcResponseTelemetry,
-  recordDevRpcTelemetry,
-  recordDevTerminalDataChunk,
   rethrowAsync,
 } from './gateway-client-utils';
 import { gatewaySupportsPing } from './gateway-connection-test';
-import { connectionWaitTerminalError } from './gateway-connection-wait';
+import { waitForGatewayConnected } from './gateway-connection-wait';
 import { gatewayDeviceKeys, type SocketAuthenticator } from './gateway-device-keys';
 import {
   type GatewayAuthCredentials,
@@ -66,6 +65,7 @@ import {
 } from './workspace-access';
 import { WsResourceChangeCoalescer } from './ws-resource-coalescer';
 
+export { COMPANION_BACKGROUND_GRACE_MS };
 export {
   type GatewayConnectionTestResult,
   signOutGatewayDevice,
@@ -129,6 +129,7 @@ export class GatewayClient {
       ? createOfflineClientStoreBaseline(() => this.ws?.close(1000, 'Reconnect measurement'))
       : undefined;
   private ws: GatewaySocket | null = null;
+  private wsReady: { socket: GatewaySocket; gate: SocketOpenGate } | null = null;
   private state: ConnectionState = 'disconnected';
   private reqId = 0;
   private pending = new Map<string, PendingRequest>();
@@ -147,6 +148,7 @@ export class GatewayClient {
     enabled: () => this.recoveryEnabled,
     connect: () => this.connect(),
     retire: () => {
+      if (this.background.handleSocketClosedInGrace()) return;
       this.rejectAllPending('Gateway is unreachable');
       this.closeCurrentSocket();
       this.invalidateTransportCapability();
@@ -168,7 +170,7 @@ export class GatewayClient {
   get recoveryEnabled(): boolean {
     return (
       !this.disposed &&
-      !this.pausedForBackground &&
+      !this.background.isPaused &&
       !this.authRequired &&
       !this.preparingConnection &&
       Boolean(this.url)
@@ -200,15 +202,21 @@ export class GatewayClient {
 
   private configurePersonSession(): void {
     const storage = this.auth.sessionStorage;
-    this.personSession = storage
+    const boundUrl = this.url;
+    const person: PersonSessionClient | null = storage
       ? new PersonSessionClient({
           storage,
-          keys: gatewayDeviceKeys(this.url),
+          keys: gatewayDeviceKeys(boundUrl),
           request: async (method, params, accessToken) => {
+            if (this.personSession !== person || this.url !== boundUrl)
+              throw new Error('Gateway identity changed before request');
             if (accessToken) await this.acceptAccess(accessToken);
+            if (this.personSession !== person || this.url !== boundUrl)
+              throw new Error('Gateway identity changed before request');
             return this.requestRaw(method, params);
           },
           onAccess: async (grant) => {
+            if (this.personSession !== person || this.url !== boundUrl) return;
             this.auth.token = grant.accessToken;
             delete this.auth.password;
             this.auth.personSessionRequired = true;
@@ -217,6 +225,7 @@ export class GatewayClient {
           },
         })
       : null;
+    this.personSession = person;
   }
 
   /** Signs another socket of this app in as this client, such as one for device video. */
@@ -228,17 +237,25 @@ export class GatewayClient {
     return send({ ...(token ? { token } : {}), ...(password ? { password } : {}) });
   };
 
-  private async acceptAccess(token: string): Promise<GatewayAuthConnectResult> {
+  private async acceptAccess(
+    token: string,
+    expectedSocket = this.ws,
+    expectedGeneration = this.generation,
+  ): Promise<GatewayAuthConnectResult> {
     if (!this.personSession) throw new PersonSessionEndedError();
-    const socket = this.ws;
+    const checkCurrent = () => {
+      if (this.ws !== expectedSocket || this.generation !== expectedGeneration)
+        throw new Error('Gateway connection changed during sign-in.');
+    };
+    checkCurrent();
     const result = await this.personSession.connect(token, async (credential) => {
-      // Getting a ticket takes time; it must not reach a socket opened meanwhile.
-      if (socket !== this.ws) throw new Error('Gateway connection changed during sign-in.');
+      checkCurrent();
       return this.requestRaw<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
         clientKind: 'companion',
         ...credential,
       });
     });
+    checkCurrent();
     this.lastAuthentication = result;
     this.auth.token = token;
     this.principal = result.principal ?? null;
@@ -249,13 +266,11 @@ export class GatewayClient {
     return result;
   }
   private disposed = false;
-  private pausedForBackground = false;
+  private readonly background: BackgroundLifecycleController;
   /** The socket is closed because the app is in the background, not because of an outage. */
   get backgroundPaused(): boolean {
-    return this.pausedForBackground;
+    return this.background.isPaused;
   }
-  private appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
-  private wasConnectedBeforeBackground = false;
   private lastConnectionError: string | null = null;
   private pingSupported: boolean | null = null;
   private inputSequence: TerminalInputSequencing | null = null;
@@ -278,21 +293,26 @@ export class GatewayClient {
     this.url = url;
     this.auth = auth;
     this.configurePersonSession();
-    this.setupAppStateListener();
+    this.background = new BackgroundLifecycleController({
+      isHealthy: () => this.state === 'connected' && this.ws?.readyState === WebSocket.OPEN,
+      isConnectedOrConnecting: () => this.state !== 'disconnected',
+      onPause: () => this.pauseForBackground(),
+      onResume: (wasConnected) => {
+        if (wasConnected || this.state === 'disconnected') this.connect();
+        this.wake();
+      },
+    });
   }
 
   get connectionState(): ConnectionState {
     return this.state;
   }
-
   get gatewayUrl(): string {
     return this.url;
   }
-
   get gatewayPingSupported(): boolean | null {
     return this.pingSupported;
   }
-
   get connectionGeneration(): number {
     return this.generation;
   }
@@ -316,6 +336,7 @@ export class GatewayClient {
 
     const preparation = {};
     this.preparingConnection = preparation;
+    this.background.cancelForProfileSwitch();
     const previousSession = this.personSession;
     this.personSession = null;
     this.generation += 1;
@@ -349,7 +370,7 @@ export class GatewayClient {
   }
 
   connect(): void {
-    if (this.disposed || this.pausedForBackground || this.authRequired || this.preparingConnection)
+    if (this.disposed || this.background.isPaused || this.authRequired || this.preparingConnection)
       return;
     if (!this.url) {
       this.setState('disconnected');
@@ -364,44 +385,42 @@ export class GatewayClient {
     this.lastConnectionError = null;
     this.setState('connecting');
     const socket = openGatewaySocket(this.url);
+    const gate = new SocketOpenGate();
+    const generation = this.generation;
     this.ws = socket;
+    this.wsReady = { socket, gate };
+    const startAuth = () => {
+      if (this.ws !== socket || this.generation !== generation) return;
+      this.authenticate(socket, generation).catch((error: Error) =>
+        this.handleAuthFailure(socket, generation, error),
+      );
+    };
 
     socket.onopen = () => {
-      if (this.ws !== socket) return;
-      this.authenticate(socket, this.generation).catch((error: Error) => {
-        if (this.ws !== socket) return;
-        this.authRequired = gatewayAuthenticationRefused(error);
-        if (this.authRequired) this.clearAuthority();
-        this.resourceReason = hasAuthErrorCode(error, 'AUTH_SESSION_ENDED')
-          ? 'session-ended'
-          : this.authRequired
-            ? 'credential-refused'
-            : 'network';
-        this.lastConnectionError = `Authentication failed: ${error.message}`;
-        this.rejectAllPending(this.lastConnectionError);
-        socket.close();
-      });
+      gate.markOpen();
+      if (this.ws === socket && !this.personSession) startAuth();
     };
 
     socket.onclose = (event) => {
+      gate.markClosed('Connection closed');
+      if (this.wsReady?.socket === socket) this.wsReady = null;
       if (this.ws !== socket) return;
       this.resourceCoalescer.clear();
-      this.offlineBaseline?.begin('reconnect');
       if (event.code === 1008) this.clearAuthority();
-      this.ws = null;
       this.personSession?.stopRefresh();
+      if (this.background.handleSocketClosedInGrace()) return;
+      this.offlineBaseline?.begin('reconnect');
+      this.ws = null;
       this.invalidateTransportCapability();
       if (this.state === 'connecting' && !this.lastConnectionError) {
         this.lastConnectionError = 'Gateway connection closed before authentication completed';
       }
       this.setState('disconnected', false, this.authRequired ? this.resourceReason : 'network');
       this.rejectAllPending('Connection closed');
-      this.scheduleReconnect();
+      this.recovery.update('disconnected');
     };
 
-    socket.onerror = () => {
-      // onclose fires after onerror
-    };
+    socket.onerror = () => {};
 
     socket.onmessage = (ev) => {
       if (this.ws !== socket) return;
@@ -414,10 +433,7 @@ export class GatewayClient {
           this.resourceCoalescer.flush();
           this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data));
         } else if (frame.type === 'event') {
-          if (typeof __DEV__ !== 'undefined' && __DEV__) {
-            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data));
-            recordDevTerminalDataChunk(frame.event, frame.payload);
-          }
+          recordDevEventTelemetry(frame.event, frame.payload, ev.data);
           this.handleEvent(frame as EventFrame);
         }
       } catch (error) {
@@ -425,16 +441,34 @@ export class GatewayClient {
         socket.close();
       }
     };
+
+    // Overlap person-session restore, device key load, and HTTP DPoP refresh with the WS handshake.
+    if (this.personSession) startAuth();
   }
 
   reconnect(): void {
-    if (this.disposed || this.pausedForBackground) return;
+    if (this.disposed || this.background.isPaused) return;
     this.invalidateTransportCapability();
     this.recovery.retry();
     this.rejectAllPending('Gateway reconnect requested');
     this.closeCurrentSocket();
     this.setState('disconnected');
     this.connect();
+  }
+
+  private handleAuthFailure(socket: GatewaySocket, generation: number, error: Error): void {
+    if (this.ws !== socket || this.generation !== generation) return;
+    const failure = classifyAuthFailure(error);
+    this.authRequired = failure.authRequired;
+    if (this.authRequired) this.clearAuthority();
+    this.resourceReason = failure.reason;
+    this.lastConnectionError = failure.message;
+    this.rejectAllPending(failure.message);
+    socket.close();
+  }
+
+  private waitForSocketOpen(socket: GatewaySocket): Promise<void> | null {
+    return this.wsReady?.socket === socket ? this.wsReady.gate.wait() : null;
   }
 
   private async authenticate(socket: GatewaySocket, generation: number): Promise<void> {
@@ -444,8 +478,16 @@ export class GatewayClient {
     let result: GatewayAuthConnectResult;
     if (session?.session) {
       await session.accessToken(true);
-      result = await session.withAccess((token) => this.acceptAccess(token));
+      if (this.ws !== socket || this.generation !== generation) return;
+      result = await session.withAccess((token) => {
+        if (this.ws !== socket || this.generation !== generation)
+          throw new Error('Gateway connection changed during sign-in.');
+        return this.acceptAccess(token, socket, generation);
+      });
     } else {
+      const openWait = this.waitForSocketOpen(socket);
+      if (openWait) await openWait;
+      if (this.ws !== socket || this.generation !== generation) return;
       if (this.auth.personSessionRequired && !this.auth.explicitPersonSignIn)
         throw new PersonSessionEndedError();
       try {
@@ -502,16 +544,15 @@ export class GatewayClient {
     this.rejectAllPending(this.lastConnectionError);
     this.closeCurrentSocket();
     this.setState('disconnected', true, this.authRequired ? 'session-ended' : 'network');
-    if (!this.authRequired) this.scheduleReconnect();
+    if (!this.authRequired) this.recovery.update('disconnected');
   }
 
   disconnect(): void {
     this.disposed = true;
+    this.background.dispose();
     this.recovery.dispose();
     this.heartbeatSubs.clear();
     this.personSession?.stopRefresh();
-    this.recovery.reset();
-    this.pausedForBackground = false;
     this.clearAuthority();
     this.generation += 1;
     this.rejectAllPending('Client disconnected');
@@ -522,8 +563,6 @@ export class GatewayClient {
       this.resourceReason === 'sign-out' ? 'sign-out' : 'network',
     );
     this.performanceReporter.dispose();
-    this.appStateSubscription?.remove();
-    this.appStateSubscription = null;
   }
 
   readonly conversations = createNativeConversationTransport(this);
@@ -613,6 +652,9 @@ export class GatewayClient {
     const generation = this.generation;
     if (!isAuthenticationEntry(method) && this.state !== 'connected') {
       await this.waitForConnected(timeout ?? DEFAULT_TIMEOUT, options?.signal);
+    } else if (isAuthenticationEntry(method) && this.ws?.readyState === WebSocket.CONNECTING) {
+      const openWait = this.waitForSocketOpen(this.ws);
+      if (openWait) await openWait;
     }
 
     if (generation !== this.generation) throw new Error('Gateway identity changed before request');
@@ -693,52 +735,18 @@ export class GatewayClient {
   }
 
   private waitForConnected(timeout: number, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) return Promise.reject(new Error('Resource read aborted'));
-    if (this.disposed) return Promise.reject(new Error('Client disconnected'));
-    if (this.pausedForBackground) {
-      return Promise.reject(new Error('Gateway paused while app is in the background'));
-    }
-    if (this.state === 'connected' && this.ws?.readyState === WebSocket.OPEN) {
-      return Promise.resolve();
-    }
-
-    this.connect();
-
-    return new Promise((resolve, reject) => {
-      let unsubscribe: (() => void) | null = null;
-      let settled = false;
-      const finish = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        unsubscribe?.();
-        signal?.removeEventListener('abort', abort);
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        const detail = this.lastConnectionError ? ` Last error: ${this.lastConnectionError}` : '';
-        finish(new Error(`Gateway did not connect within ${timeout}ms.${detail}`));
-      }, timeout);
-      const abort = () => finish(new Error('Resource read aborted'));
-      signal?.addEventListener('abort', abort, { once: true });
-
-      unsubscribe = this.onConnectionChange((state) => {
-        if (state === 'connected') finish();
-        if (state === 'disconnected') {
-          const terminalError = connectionWaitTerminalError(
-            this.pausedForBackground,
-            this.lastConnectionError,
-          );
-          if (terminalError) finish(new Error(terminalError));
-        }
-      });
-
-      if (this.state === 'connected' && this.ws?.readyState === WebSocket.OPEN) finish();
-    });
+    return waitForGatewayConnected(
+      {
+        disposed: this.disposed,
+        pausedForBackground: this.background.isPaused,
+        lastConnectionError: this.lastConnectionError,
+        isConnected: () => this.state === 'connected' && this.ws?.readyState === WebSocket.OPEN,
+        connect: () => this.connect(),
+        onConnectionChange: (cb) => this.onConnectionChange(cb),
+      },
+      timeout,
+      signal,
+    );
   }
 
   private handleResponse(frame: ResponseFrame, bytes: number): void {
@@ -789,10 +797,6 @@ export class GatewayClient {
     notifySubscribers(this.connSubs, s);
   }
 
-  private scheduleReconnect(): void {
-    this.recovery.update('disconnected');
-  }
-
   private rejectAllPending(reason: string): void {
     for (const req of this.pending.values()) {
       clearTimeout(req.timer);
@@ -804,13 +808,13 @@ export class GatewayClient {
 
   private closeCurrentSocket(): void {
     this.resourceCoalescer.clear();
+    const ready = this.wsReady;
+    this.wsReady = null;
+    ready?.gate.markClosed('Connection closed');
     const socket = this.ws;
     this.ws = null;
     if (!socket) return;
-    socket.onopen = null;
-    socket.onclose = null;
-    socket.onerror = null;
-    socket.onmessage = null;
+    socket.onopen = socket.onclose = socket.onerror = socket.onmessage = null;
     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
       socket.close();
     }
@@ -828,29 +832,12 @@ export class GatewayClient {
     this.access = 'none';
   }
 
-  private setupAppStateListener(): void {
-    this.pausedForBackground = AppState.currentState === 'background';
-    this.appStateSubscription = AppState.addEventListener('change', this.handleAppStateChange);
+  private pauseForBackground(): void {
+    this.personSession?.stopRefresh();
+    this.invalidateTransportCapability();
+    this.recovery.reset();
+    this.rejectAllPending('Gateway paused while app is in the background');
+    this.closeCurrentSocket();
+    this.setState('disconnected');
   }
-
-  private handleAppStateChange = (nextState: AppStateStatus): void => {
-    // 'inactive' (Control Center, Face ID, a banner, the app switcher) keeps the socket: it is
-    // brief, and 'active' probes the connection.
-    if (nextState === 'background') {
-      // Pause the socket while backgrounded without marking the client as
-      // permanently disposed. Pending view requests should resume on foreground
-      // instead of leaving workspace screens stuck with a stale client.
-      this.wasConnectedBeforeBackground = this.state !== 'disconnected';
-      this.pausedForBackground = true;
-      this.invalidateTransportCapability();
-      this.recovery.reset();
-      this.rejectAllPending('Gateway paused while app is in the background');
-      this.closeCurrentSocket();
-      this.setState('disconnected');
-    } else if (nextState === 'active') {
-      this.pausedForBackground = false;
-      if (this.wasConnectedBeforeBackground || this.state === 'disconnected') this.connect();
-      this.wake();
-    }
-  };
 }
