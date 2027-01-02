@@ -73,6 +73,7 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
   const { capsule } = prepareCapsuleBoundary(t, {
     env: {
       LITELLM_URL: 'https://litellm.example.internal/v1',
+      FARMSLOT_PI_OLLAMA: '1',
       FARMSLOT_PI_OLLAMA_URL: 'http://ollama-primary.example.internal:11434',
       OLLAMA_BASE_URL: 'http://ollama-fallback.example.internal:11434/v1',
     },
@@ -184,6 +185,7 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl,
   for (const malformedHost of [
     'https://user:node-secret@evil.test/x?k=1',
     'user:bare-colon-secret',
+    'fe80::1%user:bare-colon-secret',
   ]) {
     const blockedMalformedNode = await runInBoundary(
       `"${process.execPath}" -e "require('node:net').connect({ host: '${malformedHost}', port: 443 }).on('error', (e) => { console.error(e.message); process.exit(1); })"`,

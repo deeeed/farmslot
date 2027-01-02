@@ -409,7 +409,7 @@ if (!globalThis[GUARD_KEY]) {
 
   const SAFE_DNS_LABEL = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
   const isSafeHostLabel = (host) =>
-    net.isIPv4(host) || net.isIPv6(host) || SAFE_DNS_LABEL.test(host);
+    !host.includes('%') && (net.isIPv4(host) || net.isIPv6(host) || SAFE_DNS_LABEL.test(host));
   const allowlist = loadAllowlist();
   const originalConnect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function blindGuardedConnect(...args) {
