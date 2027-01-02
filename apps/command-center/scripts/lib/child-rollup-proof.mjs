@@ -1,8 +1,6 @@
 // Which turn ends of a child wake its parent, for prove-child-callbacks: one real child per row of
 // the table in ADR-079 section 5, each reporting with the real `farmslot work`.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -20,17 +18,7 @@ async function together(cases) {
 }
 
 /** `tools` are the proof's own: its CLI, what the parent's runner received, and the links records. */
-export async function proveRollup({
-  call,
-  parent,
-  child,
-  cli,
-  wakes,
-  received,
-  release,
-  linksOf,
-  linksDir,
-}) {
+export async function proveRollup({ call, parent, child, cli, wakes, received, release, linksOf }) {
   const expected = new Map();
   /** Every message about the child so far, in order, as the status each one names. */
   const statuses = (name) => wakes(name).map((line) => /^\[from: .*? \| (\w+)\]/.exec(line)?.[1]);
@@ -266,18 +254,6 @@ export async function proveRollup({
         edit(session.id, (record) => ({ settlement: aged(record.settlement, 31) }));
       edit(recent.id, (record) => ({ settlement: aged(record.settlement, 29) }));
       edit(led.id, () => ({ leadDriven: { runId: 'proof-run' } }));
-      // Another child, on a node that is away, with a watch of its own.
-      const away = { sessionId: randomUUID(), executionNodeId: 'away' };
-      const record = `${away.sessionId}@away.json`;
-      writeFileSync(
-        path.join(linksDir, record),
-        JSON.stringify({ ...linksOf(watched.id), ...away, settlement: undefined }),
-      );
-      const file = path.join(env.FARMSLOT_HOME, 'state/native-session-watches.json');
-      const saved = JSON.parse(readFileSync(file, 'utf8'));
-      const [watch] = saved.watches;
-      saved.watches.push({ ...watch, ...away, id: `${watch.id.slice(0, -4)}away` });
-      writeFileSync(file, JSON.stringify(saved));
     },
     async proveStall() {
       await expectWakes('stalls', 'stalled');

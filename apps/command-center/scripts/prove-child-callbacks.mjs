@@ -150,8 +150,7 @@ function runCli(args, { session, input, workRoot } = {}) {
 }
 
 async function proveWakes({ call, parent, child, results, seedPrList }) {
-  const links = { linksOf, linksDir };
-  const table = proveRollup({ call, parent, child, cli, wakes, received, release, ...links });
+  const table = proveRollup({ call, parent, child, cli, wakes, received, release, linksOf });
   // Its failure is thrown where it is awaited, below.
   table.catch(() => {});
   // 1. Silent and idle: one message, with the last words and a link.
