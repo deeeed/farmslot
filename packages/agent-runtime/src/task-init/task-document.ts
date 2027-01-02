@@ -27,7 +27,7 @@ import { REVIEW_DIFF_SCOPE_RULE } from '../../scripts/review-diff-scope.cjs';
 
 import { normalizeMaintenanceBranch } from './branch-update.js';
 import { type AcceptanceDocumentInput, recipeProofSection } from './recipe-proof-section.js';
-import { installedRuntimeScriptCommand } from './runtime-command.js';
+import { expandTaskDocumentVars, installedRuntimeScriptCommand } from './runtime-command.js';
 
 export const HANDOFF_INPUT = 'inputs/handoff.json';
 export const BUG_INPUT = 'inputs/bug-input.json';
@@ -364,7 +364,7 @@ export function buildOperatorWaitInstructions(taskDir: string): string {
 }
 
 export function buildTaskDocument(input: TaskDocumentInput): string {
-  const { vars } = input;
+  const vars = expandTaskDocumentVars(input.vars);
   const taskDir = vars.TASK_DIR;
   const title = vars.TITLE?.trim() || vars.TICKET || input.flowType;
   const taskBlock = TASK_BLOCK_KEYS.filter(({ key, required }) => required || vars[key]?.trim())
@@ -403,7 +403,7 @@ export function buildTaskDocument(input: TaskDocumentInput): string {
       ),
     );
   }
-  sections.push(...recipeProofSection(input));
+  sections.push(...recipeProofSection({ ...input, vars }));
 
   if (input.affectedArea && input.affectedArea !== '_Not specified_') {
     sections.push('', '## Affected Area', '', input.affectedArea);

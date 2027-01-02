@@ -45,7 +45,11 @@ import {
 } from './execution-provenance.js';
 import { acceptanceDocumentInput } from './recipe-proof-section.js';
 import { requiredSkillsTaskSection } from './required-skills.js';
-import { installedTaskCommands, retainedMarkCommand } from './runtime-command.js';
+import {
+  expandTaskDocumentVars,
+  installedTaskCommands,
+  retainedMarkCommand,
+} from './runtime-command.js';
 import {
   buildBranchUpdateGuardCommand,
   buildBranchUpdateInstructions,
@@ -241,7 +245,7 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
         `Task variable ${key} is derived from retained tooling and cannot be overridden.`,
       );
   }
-  const vars: Record<string, string> = {
+  const vars: Record<string, string> = expandTaskDocumentVars({
     TICKET: spec.task.ticket ?? '',
     TITLE: spec.task.title,
     FLOW: spec.flow,
@@ -260,7 +264,7 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
         : { SOURCE_REF: spec.task.sourceRef }
       : {}),
     ...(spec.vars ?? {}),
-  };
+  });
   if (vars.PUBLICATION_BASE?.trim()) {
     vars.BRANCH_UPDATE_GUARD_CMD = buildBranchUpdateGuardCommand(vars);
     vars.BRANCH_UPDATE_PUSH_CMD = buildBranchUpdateGuardCommand(vars, 'push');

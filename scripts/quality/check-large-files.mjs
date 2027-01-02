@@ -35,6 +35,9 @@ const IGNORED_QUALITY_BASELINES = new Set([
   'scripts/quality/function-complexity-baseline.json',
   'scripts/quality/eslint-baseline.json',
   'apps/command-center/scripts/type-escape-baseline.json',
+  // Auto-generated from CLI command registrations (recipe-reference.ts) and verified by recipe-reference.test.ts.
+  'docs/reference/recipe-cli.md',
+  'apps/docs/docs/reference/recipe-cli.md',
 ]);
 
 function compareStrings(a, b) {

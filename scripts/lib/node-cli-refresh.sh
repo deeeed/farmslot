@@ -369,6 +369,19 @@ for bin in "${user_bins[@]}"; do
   link_entry "$agent_link" "$agent_shim"
 done
 fi
+# On a layout-1 fleet node, a prior standalone install or update can leave
+# $instance_home/code/bin/{farmslot,farmslot-agent} pointing at an older snapshot.
+# Refresh those links whenever present so task-pinning always matches this deploy.
+legacy_instance_bin=""
+if [[ "$layout" != 2 && "$layout" != standalone ]]; then
+  candidate_instance_bin="$instance_home/code/bin"
+  if [[ -L "$candidate_instance_bin/farmslot" || -e "$candidate_instance_bin/farmslot" ||
+    -L "$candidate_instance_bin/farmslot-agent" || -e "$candidate_instance_bin/farmslot-agent" ]]; then
+    link_entry "$candidate_instance_bin/farmslot" "$entry"
+    link_entry "$candidate_instance_bin/farmslot-agent" "$agent_entry"
+    legacy_instance_bin="$candidate_instance_bin"
+  fi
+fi
 
 # Fail loudly rather than leave a worker on a stale engine: no global @farmslot
 # package may remain, and both bins must resolve inside this install.
@@ -390,6 +403,7 @@ verify_bins=("${user_bins[@]}")
 # The shims exec these, so verifying the shim file alone proves nothing: it
 # always sits under $shared and passes while dispatching somewhere else.
 [ -n "$instance_bin" ] && verify_bins+=("$instance_bin")
+[ -n "$legacy_instance_bin" ] && verify_bins+=("$legacy_instance_bin")
 if [ -e "$shared/legacy" ] || [ -L "$shared/legacy" ]; then verify_bins+=("$shared"); fi
 for bin in "${verify_bins[@]}"; do
   for name in farmslot farmslot-agent legacy legacy-agent; do

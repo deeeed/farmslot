@@ -1,0 +1,1 @@
+- Document `mark status N` exit `0` JSON running status and `mark wait N --timeout <sec>` in the task directory contract.

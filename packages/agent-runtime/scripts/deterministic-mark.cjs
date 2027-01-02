@@ -18,7 +18,7 @@ const { deterministicChecks } = require('./worker-terminal-contract.cjs');
 
 const JOB_ENV = 'FARMSLOT_DETACHED_MARK_JOB';
 const STEP = /^[1-9]\d*$/;
-const STILL_RUNNING = 3;
+const DEFAULT_WAIT_TIMEOUT_SEC = 300;
 /** A mark refused at once (order, missing command) answers in the call that started it. */
 const EARLY_EXIT_MS = 1_500;
 const START_TIMEOUT_MS = 30_000;
@@ -184,8 +184,9 @@ function startDetachedMark({ taskDir, checklist, signal, stepNumber, script, mar
     return 2;
   }
   const directory = receiptDir(taskDir, checklist);
-  fs.mkdirSync(directory, { recursive: true });
-  const outputFile = path.join(directory, `${stepNumber}-${randomUUID()}.mark.log`);
+  const detachedDir = path.join(directory, '.detached');
+  fs.mkdirSync(detachedDir, { recursive: true });
+  const outputFile = path.join(detachedDir, `${stepNumber}-${randomUUID()}.mark.log`);
   const outputPath = path.relative(taskDir, outputFile);
   const output = fs.openSync(outputFile, 'wx', 0o644);
   let child;
@@ -233,8 +234,12 @@ function lastLines(file, count) {
   return fs.readFileSync(file, 'utf8').trimEnd().split('\n').slice(-count);
 }
 
-/** Prints how the step's mark stands: 0 marked, 1 not marked, 3 still running. */
-function printDetachedStatus(taskDir, checklist, stepNumber) {
+/** Prints how the step's mark stands: 0 marked or running (JSON), 1 not marked or failed. */
+function printDetachedStatus(taskDir, checklist, stepNumber, options = {}) {
+  // Check the live lock owner BEFORE reading job/checklist state. On exit the detached child
+  // writes CHECKLIST.md, then publishes job.finishedAt, then releases the lock — reading after
+  // markingPid() observes undefined avoids a TOCTOU window where finishedAt looks null.
+  const owner = markingPid(taskDir, checklist, stepNumber);
   const job = readJsonIfPresent(jobFile(taskDir, checklist, stepNumber));
   const row = enumerateChecklistCheckboxes(
     fs.readFileSync(path.join(taskDir, checklist), 'utf8'),
@@ -243,20 +248,29 @@ function printDetachedStatus(taskDir, checklist, stepNumber) {
     console.error(`checklist step ${stepNumber} not found in ${checklist}`);
     return 1;
   }
-  const owner = markingPid(taskDir, checklist, stepNumber);
   if (owner !== undefined) {
     const receipt = readJsonIfPresent(
       path.join(receiptDir(taskDir, checklist), `${stepNumber}.json`),
     );
     const startedAt = job?.pid === owner ? job.startedAt : receipt?.startedAt;
     const seconds = Math.round((Date.now() - Date.parse(startedAt ?? '')) / 1000);
+    const tail =
+      receipt?.status === 'running' && receipt.logPath
+        ? lastLines(path.join(taskDir, receipt.logPath), 5)
+        : [];
     console.log(
-      `step ${stepNumber} is still running${Number.isNaN(seconds) ? '' : ` after ${seconds}s`}`,
+      JSON.stringify({
+        state: 'running',
+        step: stepNumber,
+        checklist,
+        pid: owner,
+        ...(Number.isNaN(seconds) ? {} : { elapsedSeconds: seconds }),
+        ...(receipt?.logPath ? { logPath: receipt.logPath } : {}),
+        ...(tail.length ? { tail } : {}),
+        ...(options.timedOut ? { timedOut: true } : {}),
+      }),
     );
-    if (receipt?.status === 'running')
-      for (const line of lastLines(path.join(taskDir, receipt.logPath), 5))
-        console.log(`  ${line}`);
-    return STILL_RUNNING;
+    return 0;
   }
   if (job?.finishedAt) {
     for (const line of lastLines(path.join(taskDir, job.outputPath), 60)) console.log(line);
@@ -269,6 +283,37 @@ function printDetachedStatus(taskDir, checklist, stepNumber) {
   }
   console.log(`step ${stepNumber} is ${row.checked ? 'marked' : 'not marked'}: ${row.rawLabel}`);
   return row.checked ? 0 : 1;
+}
+
+function parseWaitTimeoutSeconds(args) {
+  if (args.length === 0) return DEFAULT_WAIT_TIMEOUT_SEC;
+  let raw;
+  if (args.length === 2 && args[0] === '--timeout') raw = args[1];
+  else if (args.length === 1 && args[0].startsWith('--timeout='))
+    raw = args[0].slice('--timeout='.length);
+  else return null;
+  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw)) return null;
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+function waitForDetachedMark(taskDir, checklist, stepNumber, timeoutSeconds) {
+  const row = enumerateChecklistCheckboxes(
+    fs.readFileSync(path.join(taskDir, checklist), 'utf8'),
+  ).find((item) => item.stepNumber === stepNumber);
+  if (!row) {
+    console.error(`checklist step ${stepNumber} not found in ${checklist}`);
+    return 1;
+  }
+  const deadline = Date.now() + timeoutSeconds * 1000;
+  while (markingPid(taskDir, checklist, stepNumber) !== undefined) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return printDetachedStatus(taskDir, checklist, stepNumber, { timedOut: true });
+    }
+    pause(Math.min(50, remaining));
+  }
+  return printDetachedStatus(taskDir, checklist, stepNumber);
 }
 
 /**
@@ -298,17 +343,26 @@ function runStepCommand({ taskPath, signalPath, item: before, runContinues }) {
 }
 
 /**
- * The exit code of `mark status N`, `mark N --detach` or a mark whose step a detached run is
- * still marking; null when this process makes the mark itself.
+ * The exit code of `mark status N`, `mark wait N [--timeout <sec>]`, `mark N --detach` or a mark
+ * whose step a detached run is still marking; null when this process makes the mark itself.
  */
 function detachedMarkExit({ taskPath, signalPath, stepRaw, rest, script }) {
   const taskDir = path.dirname(taskPath);
   const checklist = path.basename(taskPath);
-  if (String(stepRaw).toLowerCase() === 'status') {
+  const verb = String(stepRaw).toLowerCase();
+  if (verb === 'status') {
     if (rest.length === 1 && STEP.test(rest[0]))
       return printDetachedStatus(taskDir, checklist, Number(rest[0]));
     console.error('status needs a step number: ./mark status N');
     return 2;
+  }
+  if (verb === 'wait' && rest.length >= 1 && STEP.test(rest[0])) {
+    const timeoutSeconds = parseWaitTimeoutSeconds(rest.slice(1));
+    if (timeoutSeconds === null) {
+      console.error('wait for a detached step uses: ./mark wait N [--timeout <seconds>]');
+      return 2;
+    }
+    return waitForDetachedMark(taskDir, checklist, Number(rest[0]), timeoutSeconds);
   }
   const numbered = STEP.test(stepRaw);
   if (rest.includes('--detach')) {

@@ -24,11 +24,22 @@ const start = (dir, ...args) =>
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const box = (dir) => fs.readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8');
 
+function parseRunningStatus(stdout) {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed?.state === 'running' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function settled(dir) {
   // A ceiling for a loaded machine; a run settles as soon as its command ends.
   for (const deadline = Date.now() + 30_000; ; await sleep(50)) {
     const status = run(dir, 'status', '1');
-    if (status.status !== 3) return status;
+    if (status.status !== 0 || !parseRunningStatus(status.stdout)) return status;
     assert.ok(Date.now() < deadline, status.stdout);
   }
 }
@@ -51,8 +62,15 @@ test('a detached mark outlives its caller, and status follows it to the tick', a
   assert.equal(started.status, 0, started.stderr);
   assert.match(started.stdout, /running detached; read it with \S+\/mark status 1/);
   const status = run(dir, 'status', '1');
-  assert.equal(status.status, 3, status.stdout);
-  assert.match(status.stdout, /still running after \d+s\n {2}checking/);
+  assert.equal(status.status, 0, status.stdout + status.stderr);
+  const running = parseRunningStatus(status.stdout);
+  assert.ok(running, status.stdout);
+  assert.equal(running.state, 'running');
+  assert.equal(running.step, 1);
+  assert.equal(running.checklist, 'CHECKLIST.md');
+  assert.equal(typeof running.pid, 'number');
+  assert.equal(typeof running.elapsedSeconds, 'number');
+  assert.deepEqual(running.tail, ['checking']);
   // A second request joins the run in progress instead of starting the command again.
   assert.match(run(dir, '1', '--detach').stdout, /already being marked/);
   const foreground = run(dir, '1');
@@ -65,6 +83,38 @@ test('a detached mark outlives its caller, and status follows it to the tick', a
   assert.equal(done.status, 0, done.stdout + done.stderr);
   assert.match(done.stdout, /marked 1: CI parity/);
   assert.match(box(dir), /- \[x\] CI parity[^]*A note added meanwhile\./);
+  // Top-level deterministic-checks/*.log contains only receipt logs, never .mark.log.
+  const checkDir = path.join(dir, 'artifacts/deterministic-checks/CHECKLIST.md');
+  const topLevelLogs = fs.readdirSync(checkDir).filter((name) => name.endsWith('.log'));
+  assert.equal(topLevelLogs.length, 1, topLevelLogs.join(', '));
+  assert.ok(!topLevelLogs.some((name) => name.endsWith('.mark.log')), topLevelLogs.join(', '));
+});
+
+test('mark wait N --timeout blocks until completion or returns running JSON on timeout', async (t) => {
+  const { dir, open } = gated(t);
+  assert.equal(run(dir, '1', '--detach').status, 0);
+  const timedOut = run(dir, 'wait', '1', '--timeout', '0.1');
+  assert.equal(timedOut.status, 0, timedOut.stderr);
+  const parsedTimeout = parseRunningStatus(timedOut.stdout);
+  assert.ok(parsedTimeout, timedOut.stdout);
+  assert.equal(parsedTimeout.timedOut, true);
+  assert.equal(parsedTimeout.step, 1);
+
+  setTimeout(open, 100);
+  const waited = await start(dir, 'wait', '1', '--timeout', '15');
+  assert.equal(waited.status, 0, waited.stdout + waited.stderr);
+  assert.match(waited.stdout, /marked 1: CI parity/);
+  assert.match(box(dir), /- \[x\] CI parity/);
+
+  // Operator `mark wait --who ... --reason ...` stays distinct from detached step wait.
+  const opWait = run(dir, 'wait', '--who', 'operator', '--reason', 'Need approval');
+  assert.equal(opWait.status, 0, opWait.stderr);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8')).waitingForOperator?.who,
+    'operator',
+  );
+  assert.equal(run(dir, 'wait', '1', '--timeout', '0').status, 2);
+  assert.equal(run(dir, 'wait', '1', '--bogus').status, 2);
 });
 
 test('a detached mark does not reopen a run that ended meanwhile', async (t) => {

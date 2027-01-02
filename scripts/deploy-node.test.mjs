@@ -1179,6 +1179,34 @@ test('deploy-node relinks a bin directory that holds only a dangling farmslot-ag
   );
 });
 
+test('deploy-node refreshes a leftover layout-1 instance code/bin snapshot link', (t) => {
+  const fixture = cliFixture(t);
+  link(
+    fixture,
+    '.farmslot/code/bin/farmslot',
+    path.join(fixture.home, '.farmslot/code/cli/stale/packages/cli/bin/farmslot.mjs'),
+  );
+  link(
+    fixture,
+    '.farmslot/code/bin/farmslot-agent',
+    path.join(
+      fixture.home,
+      '.farmslot/code/cli/stale/packages/agent-runtime/bin/farmslot-agent.mjs',
+    ),
+  );
+
+  fixture.deploy();
+
+  assert.equal(
+    fs.readlinkSync(path.join(fixture.home, '.farmslot/code/bin/farmslot')),
+    fixture.entry,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(fixture.home, '.farmslot/code/bin/farmslot-agent')),
+    fixture.agentEntry,
+  );
+});
+
 // On a local deploy the CLI on PATH is the operator's own. MACHINE matching
 // `hostname -s` selects local mode.
 const localMachine = () => execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim();

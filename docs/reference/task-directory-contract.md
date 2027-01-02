@@ -270,7 +270,9 @@ Implementation checklists MUST declare `[DETERMINISTIC: ci.local_check]` for cod
 Workers MUST call `./mark N` and inspect failures rather than selecting or launching
 commands. A command that can outlast one shell call (Claude Code ends a Bash call after 600
 seconds) SHOULD run as `./mark N --detach`, which returns at once; `./mark status N` then reads
-it and exits `0` when the step is marked, `1` when it is not and `3` while the command runs.
+it and exits `0` when the step is marked or while the command is still running (printing JSON
+`{ "state": "running", ... }`), and `1` when it is not marked or failed. `./mark wait N [--timeout <sec>]`
+blocks until the detached command finishes or the timeout elapses.
 A mark of a deterministic step prints the ESLint warnings of its log by rule, with their
 counts. The frozen script MUST select changed files and affected tests rather
 than a full suite. Reviewers MUST only read existing CI results, receipts and logs.

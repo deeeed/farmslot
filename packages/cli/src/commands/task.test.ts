@@ -408,3 +408,67 @@ test('task closeout keeps an explicit HANDOFF_BIN', async (t) => {
   await runTaskCloseout(await retainedUnboundTask(t));
   assert.equal(process.env.HANDOFF_BIN, '/opt/custom/handoff');
 });
+
+test('task mark never leaks the root --timeout default and forwards only an explicit mark --timeout', async () => {
+  const cases: Array<{ argv: string[]; expected: string[] }> = [
+    { argv: ['task', 'mark', 'task-dir', 'start'], expected: ['task-dir', 'start'] },
+    {
+      argv: ['--timeout', '5000', 'task', 'mark', 'task-dir', 'start'],
+      expected: ['task-dir', 'start'],
+    },
+    { argv: ['task', 'mark', 'task-dir', 'status', '1'], expected: ['task-dir', 'status', '1'] },
+    { argv: ['task', 'mark', 'task-dir', 'wait', '1'], expected: ['task-dir', 'wait', '1'] },
+    {
+      argv: ['task', 'mark', 'task-dir', 'wait', '1', '--timeout', '60'],
+      expected: ['task-dir', 'wait', '1', '--timeout', '60'],
+    },
+    {
+      argv: ['task', 'mark', 'task-dir', 'wait', '1', '--timeout=60'],
+      expected: ['task-dir', 'wait', '1', '--timeout', '60'],
+    },
+    {
+      argv: ['--timeout', '5000', 'task', 'mark', 'task-dir', 'wait', '1', '--timeout', '60'],
+      expected: ['task-dir', 'wait', '1', '--timeout', '60'],
+    },
+  ];
+  for (const { argv, expected } of cases) {
+    // Mirror entry.ts: root program registers --timeout <ms> with default 30000.
+    const program = new Command()
+      .exitOverride()
+      .option('--url <url>')
+      .option('--gateway <name>')
+      .option('--timeout <ms>', 'Timeout in ms', '30000')
+      .option('--json');
+    program.configureOutput({ writeOut() {}, writeErr() {} });
+    registerTaskCommand(program);
+    const mark = program.commands
+      .find((entry) => entry.name() === 'task')!
+      .commands.find((entry) => entry.name() === 'mark')!;
+    let forwarded: string[] = [];
+    mark.action(() => {
+      forwarded = taskHelperArgv(mark);
+    });
+    await program.parseAsync(argv, { from: 'user' });
+    assert.deepEqual(forwarded, expected, argv.join(' '));
+  }
+});
+
+test('retained farmslot CLI runs task mark start and status without leaking global --timeout', async (t) => {
+  const task = await retainedUnboundTask(t);
+  fs.writeFileSync(path.join(task, 'TASK.md'), '# Task\n');
+  fs.writeFileSync(path.join(task, 'CHECKLIST.md'), '- [ ] 1. Step one\n');
+  const cliBin = path.resolve(import.meta.dirname, '../../bin/farmslot.mjs');
+  const runCli = (...args: string[]) =>
+    spawnSync(process.execPath, [cliBin, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env },
+      timeout: 15_000,
+    });
+  const started = runCli('task', 'mark', task, 'start');
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.match(started.stdout, /signal started/u);
+  const status = runCli('task', 'mark', task, 'status', '1');
+  assert.equal(status.status, 1, status.stdout + status.stderr);
+  assert.match(status.stdout, /step 1 is not marked/u);
+  assert.doesNotMatch(status.stderr, /unknown option|--timeout/iu);
+});

@@ -1,0 +1,1 @@
+- Accept `--timeout <seconds>` on `farmslot task mark` for `mark wait N --timeout <sec>`.

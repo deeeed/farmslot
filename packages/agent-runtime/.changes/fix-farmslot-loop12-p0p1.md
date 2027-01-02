@@ -1,0 +1,4 @@
+- Validate `artifacts/recipe-decision.json` and `artifacts/evidence-manifest.json` early on progress marks using the same contract schema enforced at `mark complete`, reporting all schema errors in one pass.
+- Make `mark status N` exit `0` with `{ "state": "running", ... }` JSON while a detached deterministic mark runs, add `mark wait N --timeout <sec>`, and keep `.mark.log` files under `.detached/` so they do not sort ahead of receipt logs.
+- Expand leading `~/` paths when generating `TASK.md` so double-quoted zsh commands work directly.
+- Inject blind-eval outbound HTTP/HTTPS egress deny proxy variables, capsule allowlist, and `node-egress-guard.cjs` preload in `prepareBlindBoundary`, register `WebSearch`/`WebFetch` in the Claude PreToolUse guard matcher, and bump `NATIVE_HOST_EVAL_CAPSULE_VERSION` to `2`.

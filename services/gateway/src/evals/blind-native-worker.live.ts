@@ -52,11 +52,24 @@ test(
     assert.equal(environment.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), 'the host login home');
     assert.equal(environment.CODEX_HOME, path.join(home, '.codex'));
     assert.equal(environment.PI_CODING_AGENT_DIR, realpathSync(path.join(boundary, 'pi-agent')));
+    assert.equal(
+      environment.NODE_OPTIONS,
+      `--require ${JSON.stringify(path.join(boundary, 'node-egress-guard.cjs'))}`,
+    );
+    assert.equal(environment.http_proxy, 'http://127.0.0.1:9');
+    assert.equal(environment.https_proxy, 'http://127.0.0.1:9');
+    assert.equal(environment.all_proxy, 'http://127.0.0.1:9');
+    assert.equal(environment.no_proxy, environment.NO_PROXY);
     for (const name of Object.keys(SECRETS)) assert.equal(environment[name], undefined, name);
     const allowed = new Set([
       ...launch.blind!.environmentNames,
       'FARMSLOT_BLIND_PI_GUARD',
       'FARMSLOT_BLIND_CLAUDE_GUARD',
+      'NODE_OPTIONS',
+      'http_proxy',
+      'https_proxy',
+      'all_proxy',
+      'no_proxy',
       'PWD',
       'SHLVL',
       '_',

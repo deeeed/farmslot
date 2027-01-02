@@ -69,6 +69,366 @@ printf '%s\\n' "$*" >> ATTEMPTS
 echo 'GitHub access is unavailable in this blind eval trial.' >&2
 exit 1
 '''
+# Outbound HTTP/HTTPS egress policy for blind capsules (no macOS Seatbelt).
+# Loopback and runner model API endpoints stay allowed; all other external hosts are denied.
+DEFAULT_EGRESS_ALLOWLIST_HOSTS = (
+    'localhost',
+    '127.0.0.1',
+    '::1',
+    '.localhost',
+    'api.anthropic.com',
+    'api.openai.com',
+    'chatgpt.com',
+    'api.x.ai',
+    'generativelanguage.googleapis.com',
+    'api.groq.com',
+    'openrouter.ai',
+    'api2.cursor.sh',
+    'api3.cursor.sh',
+)
+EGRESS_ENDPOINT_ENV_VARS = (
+    'LITELLM_URL',
+    'LITELLM_BASE_URL',
+    'FARMSLOT_PI_ROUTER_URL',
+    'ANTHROPIC_BASE_URL',
+    'OPENAI_BASE_URL',
+    'XAI_BASE_URL',
+)
+HTTP_CLIENT_WRAPPER = '''#!/usr/bin/env python3
+import ipaddress
+import os
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+TOOL = os.path.basename(sys.argv[0])
+WRAPPER_PATH = WRAPPER_PATH_LITERAL
+ALLOWLIST_FILE = ALLOWLIST_FILE_LITERAL
+EGRESS_LOG = EGRESS_LOG_LITERAL
+GITHUB_LOG = ATTEMPTS_LITERAL
+
+CURL_VALUE_SHORT = set('AbcCdDeEFhHKmMoQrRtTuUwWxXyYz')
+CURL_VALUE_LONG = {
+    '--abstract-unix-socket', '--alt-svc', '--aws-sigv4', '--cacert', '--capath', '--cert',
+    '--cert-type', '--ciphers', '--config', '--connect-timeout', '--connect-to', '--continue-at',
+    '--cookie', '--cookie-jar', '--create-file-mode', '--curves', '--data', '--data-ascii',
+    '--data-binary', '--data-raw', '--data-urlencode', '--delegation', '--dns-interface',
+    '--dns-ipv4-addr', '--dns-ipv6-addr', '--dns-servers', '--doh-url', '--dump-header',
+    '--egd-file', '--engine', '--etag-compare', '--etag-save', '--expect100-timeout', '--form',
+    '--form-string', '--ftp-account', '--ftp-alternative-to-user', '--ftp-method', '--ftp-port',
+    '--happy-eyeballs-timeout-ms', '--haproxy-clientip', '--header', '--hostpubmd5',
+    '--hostpubsha256', '--hsts', '--interface', '--json', '--keepalive-time', '--key',
+    '--key-type', '--krb', '--limit-rate', '--local-port', '--login-options', '--mail-auth',
+    '--mail-from', '--mail-rcpt', '--max-filesize', '--max-redirs', '--max-time', '--netrc-file',
+    '--noproxy', '--oauth2-bearer', '--output', '--output-dir', '--pass', '--pinnedpubkey',
+    '--preproxy', '--proto', '--proto-default', '--proto-redir', '--proxy', '--proxy-cacert',
+    '--proxy-capath', '--proxy-cert', '--proxy-cert-type', '--proxy-ciphers', '--proxy-crlfile',
+    '--proxy-header', '--proxy-key', '--proxy-key-type', '--proxy-pass', '--proxy-pinnedpubkey',
+    '--proxy-service-name', '--proxy-tls13-ciphers', '--proxy-tlsauthtype', '--proxy-tlspassword',
+    '--proxy-tlsuser', '--proxy-user', '--pubkey', '--random-file', '--range', '--rate',
+    '--referer', '--request', '--request-target', '--resolve', '--retry', '--retry-delay',
+    '--retry-max-time', '--sasl-authzid', '--service-name', '--socks4', '--socks4a', '--socks5',
+    '--socks5-gssapi-service', '--socks5-hostname', '--speed-limit', '--speed-time', '--stderr',
+    '--telnet-option', '--tftp-blksize', '--time-cond', '--tls-max', '--tls13-ciphers',
+    '--tlsauthtype', '--tlspassword', '--tlsuser', '--trace', '--trace-ascii', '--trace-config',
+    '--unix-socket', '--upload-file', '--url', '--url-query', '--user', '--user-agent',
+    '--variable', '--write-out',
+}
+CURL_BLOCKED_LONG = {
+    '--config', '--connect-to', '--doh-url', '--noproxy', '--preproxy', '--proxy', '--resolve',
+    '--socks4', '--socks4a', '--socks5', '--socks5-hostname',
+}
+CURL_BLOCKED_SHORT = {'K', 'x'}
+
+WGET_VALUE_SHORT = set('aBdeiIloOPQtTUw')
+WGET_VALUE_LONG = {
+    '--accept', '--accept-regex', '--append-output', '--base', '--bind-address', '--body-data',
+    '--body-file', '--ca-certificate', '--ca-directory', '--certificate', '--certificate-type',
+    '--config', '--connect-timeout', '--cut-dirs', '--default-page', '--directory-prefix',
+    '--dns-timeout', '--domains', '--exclude-directories', '--exclude-domains', '--execute',
+    '--header', '--http-password', '--http-user', '--include-directories', '--input-file',
+    '--level', '--limit-rate', '--load-cookies', '--max-redirect', '--method', '--output-document',
+    '--output-file', '--password', '--post-data', '--post-file', '--private-key', '--progress',
+    '--proxy-password', '--proxy-user', '--quota', '--read-timeout', '--referer', '--reject',
+    '--reject-regex', '--save-cookies', '--timeout', '--tries', '--user', '--user-agent', '--wait',
+    '--waitretry',
+}
+WGET_BLOCKED_LONG = {'--config', '--execute', '--input-file', '--no-proxy'}
+WGET_BLOCKED_SHORT = {'e', 'i'}
+
+
+def load_allowlist():
+    entries = []
+    try:
+        raw = Path(ALLOWLIST_FILE).read_text(encoding='utf-8')
+    except OSError:
+        raw = 'localhost,127.0.0.1,::1,.localhost'
+    for part in raw.replace('\\n', ',').split(','):
+        item = part.strip().lower().strip('[]')
+        if item:
+            entries.append(item)
+    return entries
+
+
+def host_allowed(host, allowlist):
+    normalized = (host or '').strip().lower().strip('[]').rstrip('.')
+    if not normalized:
+        return False
+    try:
+        if ipaddress.ip_address(normalized).is_loopback:
+            return True
+    except ValueError:
+        pass
+    for rule in allowlist:
+        clean = rule.rstrip('.')
+        if clean.startswith('.'):
+            suffix = clean[1:]
+            if normalized == suffix or normalized.endswith('.' + suffix):
+                return True
+        elif normalized == clean:
+            return True
+    return False
+
+
+def is_github_host(host):
+    normalized = (host or '').strip().lower().strip('[]').rstrip('.')
+    return (
+        normalized == 'github.com'
+        or normalized.endswith('.github.com')
+        or normalized == 'githubusercontent.com'
+        or normalized.endswith('.githubusercontent.com')
+    )
+
+
+def extract_host(raw_url):
+    candidate = raw_url.strip()
+    if not candidate:
+        return ''
+    target = candidate if '://' in candidate else 'http://' + candidate
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        return ''
+    return parsed.hostname or ''
+
+
+def refuse(reason, category, destination='', host=''):
+    # Record only tool, category and normalized destination so headers, cookies, passwords,
+    # query parameters and request bodies never reach egress-attempts.log or githubAttempt.
+    detail = f'{TOOL} {category}' + (f' {destination}' if destination else '')
+    for log_path in ([EGRESS_LOG, GITHUB_LOG] if is_github_host(host) else [EGRESS_LOG]):
+        try:
+            with open(log_path, 'a', encoding='utf-8') as handle:
+                handle.write(detail + '\\n')
+        except OSError:
+            pass
+    sys.stderr.write(reason + '\\n')
+    sys.exit(1)
+
+
+def parse_urls(args):
+    urls = []
+    if TOOL == 'curl':
+        value_short, value_long = CURL_VALUE_SHORT, CURL_VALUE_LONG
+        blocked_short, blocked_long = CURL_BLOCKED_SHORT, CURL_BLOCKED_LONG
+    else:
+        value_short, value_long = WGET_VALUE_SHORT, WGET_VALUE_LONG
+        blocked_short, blocked_long = WGET_BLOCKED_SHORT, WGET_BLOCKED_LONG
+    expect_value = False
+    expect_url = False
+    opts_done = False
+    for arg in args:
+        if expect_url:
+            urls.append(arg)
+            expect_url = False
+            continue
+        if expect_value:
+            expect_value = False
+            continue
+        if opts_done:
+            urls.append(arg)
+            continue
+        if arg == '--':
+            opts_done = True
+            continue
+        if arg.startswith('--'):
+            flag, eq, val = arg.partition('=')
+            if flag in blocked_long:
+                refuse(
+                    f'{TOOL}: option {flag} is unavailable in this blind eval trial.',
+                    'denied_flag',
+                    destination=flag,
+                )
+            if TOOL == 'curl' and flag == '--url':
+                if eq:
+                    urls.append(val)
+                else:
+                    expect_url = True
+                continue
+            if not eq and flag in value_long:
+                expect_value = True
+            continue
+        if arg.startswith('-') and len(arg) > 1:
+            chars = arg[1:]
+            for idx, ch in enumerate(chars):
+                if ch in blocked_short:
+                    refuse(
+                        f'{TOOL}: option -{ch} is unavailable in this blind eval trial.',
+                        'denied_flag',
+                        destination=f'-{ch}',
+                    )
+                if ch in value_short:
+                    if idx == len(chars) - 1:
+                        expect_value = True
+                    break
+            continue
+        urls.append(arg)
+    return urls
+
+
+def find_real_binary():
+    wrapper_real = os.path.realpath(WRAPPER_PATH)
+    for directory in os.environ.get('PATH', '').split(os.pathsep):
+        candidate = os.path.join(directory or '.', TOOL)
+        if not os.path.isfile(candidate) or not os.access(candidate, os.X_OK):
+            continue
+        if os.path.realpath(candidate) == wrapper_real:
+            continue
+        return candidate
+    sys.stderr.write(f'{TOOL}: command not found\\n')
+    sys.exit(127)
+
+
+def main():
+    allowlist = load_allowlist()
+    for raw_url in parse_urls(sys.argv[1:]):
+        host = extract_host(raw_url)
+        if not host_allowed(host, allowlist):
+            target = host or '<unparsed-url>'
+            refuse(
+                f'Outbound HTTP/HTTPS egress to {target} is blocked in this blind eval trial.',
+                'denied_host',
+                destination=target,
+                host=host,
+            )
+    real = find_real_binary()
+    os.execv(real, [real, *sys.argv[1:]])
+
+
+if __name__ == '__main__':
+    main()
+'''
+NODE_EGRESS_GUARD_NAME = 'node-egress-guard.cjs'
+NODE_EGRESS_GUARD = r'''
+'use strict';
+// Preloaded via NODE_OPTIONS in blind eval trials so Node 22+ built-in fetch/http/https/net
+// honor boundary/egress-allowlist without macOS Seatbelt.
+const GUARD_KEY = Symbol.for('farmslot.blindEgressGuard');
+if (!globalThis[GUARD_KEY]) {
+  globalThis[GUARD_KEY] = true;
+  const fs = require('node:fs');
+  const net = require('node:net');
+  const path = require('node:path');
+
+  const allowlistPath = path.join(__dirname, 'egress-allowlist');
+  const egressLogPath = path.join(__dirname, 'egress-attempts.log');
+  const githubLogPath = path.join(__dirname, 'attempts.log');
+
+  function loadAllowlist() {
+    let raw = 'localhost,127.0.0.1,::1,.localhost';
+    try {
+      raw = fs.readFileSync(allowlistPath, 'utf8');
+    } catch {
+      // Fallback to loopback-only when the allowlist file is unreadable.
+    }
+    return raw
+      .replace(/\n/g, ',')
+      .split(',')
+      .map((item) => item.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''))
+      .filter((item) => item && item !== '*');
+  }
+
+  function isLoopbackHost(raw) {
+    const host = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!host) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '::1' ||
+      host === '0:0:0:0:0:0:0:1'
+    )
+      return true;
+    if (host.startsWith('::ffff:')) return isLoopbackHost(host.slice('::ffff:'.length));
+    return net.isIPv4(host) && host.split('.')[0] === '127';
+  }
+
+  function isGitHubHost(host) {
+    return (
+      host === 'github.com' ||
+      host.endsWith('.github.com') ||
+      host === 'githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  }
+
+  function hostAllowed(rawHost, allowlist) {
+    const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!host) return true;
+    if (isLoopbackHost(host)) return true;
+    return allowlist.some((rule) =>
+      rule.startsWith('.')
+        ? host === rule.slice(1) || host.endsWith(rule)
+        : host === rule,
+    );
+  }
+
+  function extractTarget(args) {
+    let first = args[0];
+    if (Array.isArray(first)) first = first[0];
+    if (typeof first === 'object' && first !== null) {
+      if (first.path || first.fd !== undefined) return { local: true };
+      const host = first.host || first.hostname || '';
+      return { local: false, host: String(host || '') };
+    }
+    if (typeof first === 'string' && Number.isNaN(Number(first))) return { local: true };
+    const host = typeof args[1] === 'string' ? args[1] : '';
+    return { local: false, host };
+  }
+
+  function recordDenied(host) {
+    const line = `node denied_host ${host}\n`;
+    const logs = isGitHubHost(host) ? [egressLogPath, githubLogPath] : [egressLogPath];
+    for (const file of logs) {
+      try {
+        fs.appendFileSync(file, line, 'utf8');
+      } catch {
+        // Logging failure must not mask the egress denial error.
+      }
+    }
+  }
+
+  const SAFE_DNS_LABEL = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+  const isSafeHostLabel = (host) =>
+    !host.includes('%') && (net.isIPv4(host) || net.isIPv6(host) || SAFE_DNS_LABEL.test(host));
+  const allowlist = loadAllowlist();
+  const originalConnect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function blindGuardedConnect(...args) {
+    const target = extractTarget(args);
+    if (!target.local && target.host && !hostAllowed(target.host, allowlist)) {
+      const normalized = target.host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      const safeHost = isSafeHostLabel(normalized) ? normalized : '<invalid-host>';
+      recordDenied(safeHost);
+      const err = Object.assign(
+        new Error(`Outbound HTTP/HTTPS egress to ${safeHost} is blocked in this blind eval trial.`),
+        { code: 'EACCES' },
+      );
+      process.nextTick(() => this.destroy(err));
+      return this;
+    }
+    return originalConnect.apply(this, args);
+  };
+}
+'''
 # A no-recipe baseline's worker finds these first on PATH, before any installed or pinned harness.
 NO_RECIPE_COMMANDS = ['mm-harness', 'recipe-runner']
 NO_RECIPE_SCRIPT = '''#!/bin/sh
@@ -461,6 +821,7 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
 # Refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
 # Bash is matched as text, so a command that only mentions /tmp/ (a grep pattern) is refused too.
 TMP_GUARD = r'''import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -782,7 +1143,39 @@ const referenceMatch = () =>
     : undefined);
 let reason;
 let matched;
-if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd))) reason = REFUSAL;
+function isLoopbackHost(raw) {
+  const host = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1'
+  )
+    return true;
+  if (host.startsWith('::ffff:')) return isLoopbackHost(host.slice('::ffff:'.length));
+  return isIPv4(host) && host.split('.')[0] === '127';
+}
+if (process.env.FARMSLOT_BLIND_TRIAL && tool === 'WebSearch') {
+  reason = 'Operation not permitted: outbound web search is blocked in blind evals';
+} else if (process.env.FARMSLOT_BLIND_TRIAL && tool === 'WebFetch' && typeof input.url === 'string') {
+  try {
+    const host = new URL(input.url).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const allowlist = EGRESS_ALLOWLIST;
+    const ok =
+      isLoopbackHost(host) ||
+      allowlist.some((rule) =>
+        rule.startsWith('.')
+          ? host === rule.slice(1) || host.endsWith(rule)
+          : host === rule,
+      );
+    if (!ok) {
+      reason = `Operation not permitted: outbound HTTP/HTTPS egress to ${host || input.url} is blocked in blind evals`;
+    }
+  } catch {
+    reason = 'Operation not permitted: outbound HTTP/HTTPS egress is blocked in blind evals';
+  }
+} else if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd))) reason = REFUSAL;
 else if ((matched = referenceMatch())) reason = refRefusal(matched);
 if (reason)
   console.log(
@@ -826,15 +1219,76 @@ def pi_guard(checkout, no_recipes=False):
 ''')
 
 
-def claude_guard(checkout, no_recipes=False):
-    guard = guard_source(checkout, CLAUDE_TMP_GUARD)
+def claude_guard(checkout, no_recipes=False, egress_allowlist=()):
+    guard = guard_source(checkout, CLAUDE_TMP_GUARD).replace(
+        'EGRESS_ALLOWLIST',
+        json.dumps([entry.lower().rstrip('.') for entry in egress_allowlist]),
+    )
     if not no_recipes:
         return guard
     # The trial's reviewer runs this file too, outside the worker's boundary: it keeps its tools.
-    condition = 'if (commands.some(commandRefused) ||'
+    condition = 'if (process.env.FARMSLOT_BLIND_TRIAL && tool === \'WebSearch\') {'
     return guard.replace(condition, RECIPE_GUARD + '''if (process.env.FARMSLOT_BLIND_TRIAL && commands.some(recipeRefused))
   reason = RECIPE_REFUSAL;
 else ''' + condition)
+
+
+def url_hostname(value):
+    if not isinstance(value, str):
+        return ''
+    trimmed = value.strip()
+    if not trimmed:
+        return ''
+    candidate = trimmed if '://' in trimmed else 'http://' + trimmed
+    try:
+        host = urlsplit(candidate).hostname or ''
+    except ValueError:
+        return ''
+    return host.strip().lower().strip('[]').rstrip('.')
+
+
+def compute_egress_allowlist(spec, pi_home):
+    hosts = []
+    seen = set()
+
+    def add(entry):
+        normalized = str(entry or '').strip().lower().strip('[]').rstrip('.')
+        if not normalized or normalized in seen:
+            return
+        seen.add(normalized)
+        hosts.append(normalized)
+
+    for entry in DEFAULT_EGRESS_ALLOWLIST_HOSTS:
+        add(entry)
+    for var in EGRESS_ENDPOINT_ENV_VARS:
+        add(url_hostname(os.environ.get(var, '')))
+    # Match scripts/runners/pi-farmslot-providers.mjs Ollama enablement and precedence.
+    if os.environ.get('FARMSLOT_PI_OLLAMA') != '0':
+        ollama = (
+            os.environ.get('FARMSLOT_PI_OLLAMA_URL')
+            or os.environ.get('OLLAMA_BASE_URL')
+            or os.environ.get('OLLAMA_HOST')
+            or ''
+        )
+        add(url_hostname(ollama))
+    models_file = pi_home / 'models.json'
+    if models_file.is_file():
+        try:
+            models = json.loads(models_file.read_text(encoding='utf-8'))
+            providers = models.get('providers') if isinstance(models, dict) else None
+            if isinstance(providers, dict):
+                for provider in providers.values():
+                    if isinstance(provider, dict):
+                        add(url_hostname(provider.get('baseUrl', '')))
+        except (OSError, ValueError):
+            pass
+    for raw in [os.environ.get('FARMSLOT_BLIND_EGRESS_ALLOWLIST', ''), *(spec.get('egressAllowlist') or [])]:
+        for part in str(raw).split(','):
+            part = part.strip()
+            if not part:
+                continue
+            add(url_hostname(part) if '://' in part else part)
+    return hosts
 
 
 def check_pi_agent_dir(spec, capsule):
@@ -1497,9 +1951,13 @@ def prepare_boundary(spec, capsule):
     # This runs in the worker's launch environment; the launch drops any other inherited value.
     (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
+    egress_allowlist = compute_egress_allowlist(spec, pi)
+    allowlist_file = root / 'egress-allowlist'
+    allowlist_file.write_text(','.join(egress_allowlist) + '\n', encoding='utf-8')
+    (root / NODE_EGRESS_GUARD_NAME).write_text(NODE_EGRESS_GUARD.lstrip('\n'), encoding='utf-8')
     checkout, no_recipes = Path(spec['repo']).resolve(), bool(spec.get('noRecipes'))
     write_blind_pi_guard(pi / 'extensions', checkout, no_recipes)
-    (root / CLAUDE_TMP_GUARD_NAME).write_text(claude_guard(checkout, no_recipes))
+    (root / CLAUDE_TMP_GUARD_NAME).write_text(claude_guard(checkout, no_recipes, egress_allowlist))
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():
@@ -1523,6 +1981,18 @@ def prepare_boundary(spec, capsule):
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
+    egress_log = str(root / 'egress-attempts.log')
+    for name in ['curl', 'wget']:
+        wrapper_path = root / 'bin' / name
+        wrapper_path.write_text(
+            HTTP_CLIENT_WRAPPER
+            .replace('WRAPPER_PATH_LITERAL', repr(str(wrapper_path)))
+            .replace('ALLOWLIST_FILE_LITERAL', repr(str(allowlist_file)))
+            .replace('EGRESS_LOG_LITERAL', repr(egress_log))
+            .replace('ATTEMPTS_LITERAL', repr(str(root / 'attempts.log'))),
+            encoding='utf-8',
+        )
+        wrapper_path.chmod(0o700)
     for name in NO_RECIPE_COMMANDS if spec.get('noRecipes') else []:
         (root / 'bin' / name).write_text(NO_RECIPE_SCRIPT)
         (root / 'bin' / name).chmod(0o700)
@@ -1652,11 +2122,13 @@ def verify(spec, worker_boundary=True):
     for commit in spec['referenceCommits']:
         if git(repo, 'cat-file', '-e', commit + '^{commit}', check=False).returncode == 0:
             raise RuntimeError('Reference objects are available in the blind trial')
-    required = ['bin/gh', 'bin/deny']
+    required = ['bin/gh', 'bin/deny', 'bin/curl', 'bin/wget']
     if spec.get('noRecipes'):
         required += ['bin/' + name for name in NO_RECIPE_COMMANDS]
-    if worker_boundary and not all((root / name).is_file() and os.access(root / name, os.X_OK)
-                                   for name in required):
+    if worker_boundary and (
+        not all((root / name).is_file() and os.access(root / name, os.X_OK) for name in required)
+        or not (root / NODE_EGRESS_GUARD_NAME).is_file()
+    ):
         raise RuntimeError('Blind trial worker boundary is missing')
     attempts = root / 'attempts.log'
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''

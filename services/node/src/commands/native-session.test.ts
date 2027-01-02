@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { NATIVE_HOST_EVAL_CAPSULE_VERSION } from '@farmslot/agent-runtime/native/ipc';
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
 
 import { observeNodeNativeAccount } from './native-account.js';
@@ -77,7 +78,7 @@ test('native target metadata reports its actual home and refuses an old ready ho
     homeDirectory: os.homedir(),
     supportsStandaloneDelegation: true,
     supportsWorkerCompaction: true,
-    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
     hostEvalCapsuleIncompatible: false,
   });
   assert.throws(() => service.metadata('other'), /not owned/);

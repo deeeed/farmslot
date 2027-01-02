@@ -1,0 +1,1 @@
+- Prefer a newer deployed CLI snapshot in `selected.code.bin` over a stale leftover layout-1 `<home>/code/bin/farmslot` when resolving the task-pin CLI.

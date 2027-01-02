@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 
 import { WebSocket } from 'ws';
 
+import { NATIVE_HOST_EVAL_CAPSULE_VERSION } from '@farmslot/agent-runtime/native/ipc';
 import {
   type EvalBlindTrial,
   type EvalExperimentCreateResult,
@@ -75,7 +76,7 @@ const skew = (machine: string, nativeHostSkew: boolean, facts: NodeNativeHostSta
 const BUILD = 'b'.repeat(64);
 const compatible: NodeNativeHostState = {
   nativeHostRuntimeBuild: BUILD,
-  nativeHostEvalCapsuleVersion: 1,
+  nativeHostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
   nativeHostEvalCapsuleIncompatible: false,
 };
 
@@ -145,7 +146,10 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
   await assert.rejects(start({ trialId: 'elsewhere', slotId: 'alpha-1' }), admitted);
   assert.ok((await start({ trialId: 'terminal', slotId: 'beta-1', transport: 'tmux' })).run);
   // Another eval capsule version, or a protocol the node cannot serve.
-  for (const nativeHostEvalCapsuleVersion of [1, 2]) {
+  for (const nativeHostEvalCapsuleVersion of [
+    NATIVE_HOST_EVAL_CAPSULE_VERSION,
+    NATIVE_HOST_EVAL_CAPSULE_VERSION + 1,
+  ]) {
     skew('beta', true, {
       ...compatible,
       nativeHostEvalCapsuleVersion,
@@ -153,13 +157,21 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
     });
     await assert.rejects(start({ slotId: 'beta-1' }), stale);
   }
-  // A node on another release than this gateway judges its host compatible by its own version.
-  for (const skewed of [true, false]) {
-    skew('beta', skewed, { ...compatible, nativeHostEvalCapsuleVersion: 2 });
-    await assert.rejects(start({ slotId: 'beta-1' }), {
-      code: 'EVAL_NATIVE_HOST_STALE',
-      message: /eval capsule version 2.*this gateway needs version 1/u,
-    });
+  // A node on another release than this gateway (older v1 or newer) judges its host compatible by its own version.
+  for (const mismatchedVersion of [
+    NATIVE_HOST_EVAL_CAPSULE_VERSION - 1,
+    NATIVE_HOST_EVAL_CAPSULE_VERSION + 1,
+  ]) {
+    for (const skewed of [true, false]) {
+      skew('beta', skewed, { ...compatible, nativeHostEvalCapsuleVersion: mismatchedVersion });
+      await assert.rejects(start({ slotId: 'beta-1' }), {
+        code: 'EVAL_NATIVE_HOST_STALE',
+        message: new RegExp(
+          `eval capsule version ${mismatchedVersion}.*this gateway needs version ${NATIVE_HOST_EVAL_CAPSULE_VERSION}`,
+          'u',
+        ),
+      });
+    }
   }
   // Build drift alone: admitted while the host still waits to refresh.
   skew('beta', true, compatible);
@@ -188,7 +200,7 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
     ...current,
     hostUpdatePending: true,
     hostRuntimeVersion: '0.52.0',
-    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
     hostEvalCapsuleIncompatible: false,
   }));
   await assert.rejects(start({ trialId: 'local-drifted', slotId: 'alpha-1' }), admitted);
@@ -343,7 +355,7 @@ test('a trial records the host that started its worker process', async () => {
     nativeHost: {
       workerGeneration: generation,
       hostRuntimeBuild: BUILD,
-      hostEvalCapsuleVersion: 1,
+      hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
       hostUpdatePending,
     },
   });
@@ -383,7 +395,7 @@ test('a trial records the host that started its worker process', async () => {
   await recordTrialNativeHost(seed.id, role, partial);
   assert.deepEqual(recorded(), {
     workerGeneration: 'four',
-    hostEvalCapsuleVersion: 1,
+    hostEvalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
     hostUpdatePending: false,
   });
 
@@ -416,7 +428,7 @@ test("the gateway's own native client passes the version a trial worker's host m
         safetyTier: 'sandboxed',
         environment: { set: {}, unset: [] },
       },
-      evalCapsuleVersion: 1,
+      evalCapsuleVersion: NATIVE_HOST_EVAL_CAPSULE_VERSION,
     });
-  assert.deepEqual(sent, [1, 1]);
+  assert.deepEqual(sent, [NATIVE_HOST_EVAL_CAPSULE_VERSION, NATIVE_HOST_EVAL_CAPSULE_VERSION]);
 });

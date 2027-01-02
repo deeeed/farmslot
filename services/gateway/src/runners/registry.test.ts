@@ -1723,6 +1723,26 @@ describe('buildLaunchCommand', () => {
           runner,
         );
     }
+    // Terminal Claude blind workers (fresh, dispatch_cmd, and reload) disallow WebSearch/WebFetch.
+    for (const command of commands('claude', boundary)) {
+      assert.ok(command.includes('--disallowedTools WebSearch WebFetch'), command);
+    }
+    for (const command of [
+      buildLaunchCommand(vars, 'claude', null, PROMPT, {
+        blindTrialBoundary: boundary,
+        modelQuestions: 'off',
+      }),
+      buildRunnerSessionReloadCommand(vars, 'claude', null, 'sess-1', {
+        blindTrialBoundary: boundary,
+        modelQuestions: 'off',
+      }),
+    ].map(unquoted)) {
+      assert.ok(command.includes('--disallowedTools AskUserQuestion WebSearch WebFetch'), command);
+    }
+    for (const command of commands('claude')) {
+      assert.ok(!command.includes('WebSearch'), command);
+      assert.ok(!command.includes('WebFetch'), command);
+    }
   });
 
   it('admits only the selected model provider on blind fresh launch and reload', () => {

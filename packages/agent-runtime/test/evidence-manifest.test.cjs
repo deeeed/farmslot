@@ -236,3 +236,132 @@ test('completion accepts the root media reference once its recorded file exists'
     'complete',
   );
 });
+
+test('mark 8 and mark 20 validate recipe-decision.json and evidence-manifest.json early in one pass', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'early-schema-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'artifacts'));
+  fs.mkdirSync(path.join(dir, 'inputs'));
+  const steps = Array.from(
+    { length: 21 },
+    (_, i) => `- [${i < 7 ? 'x' : ' '}] ${i + 1}. Step ${i + 1}`,
+  );
+  fs.writeFileSync(path.join(dir, 'CHECKLIST.md'), `# Worker: fix-bug\n\n${steps.join('\n')}\n`);
+  fs.writeFileSync(
+    path.join(dir, 'inputs/worker-terminal-contract.json'),
+    JSON.stringify(resolveWorkerTerminalContract(null, 'fix-bug')),
+  );
+  const run = (...args) =>
+    spawnSync(process.execPath, [cli, 'mark', dir, ...args], { encoding: 'utf8' });
+  assert.equal(run('start').status, 0);
+
+  // Step 8: invalid recipe-decision.json (claims as object array, missing recipePath, bad version/required)
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/recipe-decision.json'),
+    JSON.stringify({
+      version: '1',
+      required: 'yes',
+      reason: '',
+      actionsChecked: [],
+      claims: [{ id: 'AC-1', text: 'object instead of string' }],
+    }),
+  );
+  const before8 = snapshot(dir);
+  const mark8Refused = run('8');
+  assert.notEqual(mark8Refused.status, 0);
+  for (const expectedError of [
+    'artifacts/recipe-decision.json.version: expected 1',
+    'artifacts/recipe-decision.json.required: expected boolean',
+    'artifacts/recipe-decision.json.reason: expected non-empty string',
+    'artifacts/recipe-decision.json.actionsChecked: expected non-empty string array',
+    'artifacts/recipe-decision.json.claims: expected non-empty string array',
+  ]) {
+    assert.ok(mark8Refused.stderr.includes(expectedError), mark8Refused.stderr);
+  }
+  assert.deepEqual(snapshot(dir), before8, 'checklist and signal stay untouched on refusal');
+
+  // Fix recipe-decision.json with required: true before recipe.json exists -> mark 8 succeeds.
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/recipe-decision.json'),
+    JSON.stringify({
+      version: 1,
+      required: true,
+      reason: 'Reproduces the UI regression.',
+      actionsChecked: ['extension.read_state'],
+      claims: ['AC-1: chain metadata renders without external fetch'],
+      recipePath: 'artifacts/recipe.json',
+    }),
+  );
+  const mark8Ok = run('8');
+  assert.equal(mark8Ok.status, 0, mark8Ok.stderr);
+
+  // Advance to step 19 checked, then write invalid evidence-manifest.json + corrupt recipe-decision.json before mark 20.
+  const steps19 = Array.from(
+    { length: 21 },
+    (_, i) => `- [${i < 19 ? 'x' : ' '}] ${i + 1}. Step ${i + 1}`,
+  );
+  fs.writeFileSync(path.join(dir, 'CHECKLIST.md'), `# Worker: fix-bug\n\n${steps19.join('\n')}\n`);
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/recipe-decision.json'),
+    JSON.stringify({
+      version: 1,
+      required: true,
+      reason: 'Valid reason',
+      actionsChecked: ['extension.read_state'],
+      claims: [{ claim: 'not a string' }],
+      recipePath: 'artifacts/recipe.json',
+    }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/evidence-manifest.json'),
+    JSON.stringify({
+      version: 1,
+      videos: { before: null, preferred: 'after' },
+    }),
+  );
+  const before20 = snapshot(dir);
+  const mark20Refused = run('20');
+  assert.notEqual(mark20Refused.status, 0);
+  // Both files' schema errors are reported together in one pass.
+  for (const expectedError of [
+    'artifacts/recipe-decision.json.claims: expected non-empty string array',
+    'artifacts/evidence-manifest.json: manifest.videos.before: expected string',
+    'artifacts/evidence-manifest.json: manifest.videos.preferred: expected boolean',
+  ]) {
+    assert.ok(mark20Refused.stderr.includes(expectedError), mark20Refused.stderr);
+  }
+  assert.deepEqual(snapshot(dir), before20);
+
+  // Exact same schema issues are reported by check-task-artifact-contract.mjs at mark complete.
+  const checkerResult = spawnSync(process.execPath, [checker, dir], { encoding: 'utf8' });
+  assert.notEqual(checkerResult.status, 0);
+  for (const expectedError of [
+    'artifacts/recipe-decision.json.claims: expected non-empty string array',
+    'manifest.videos.before: expected string',
+    'manifest.videos.preferred: expected boolean',
+  ]) {
+    assert.ok(checkerResult.stderr.includes(expectedError), checkerResult.stderr);
+  }
+
+  // Fix both files -> mark 20 succeeds.
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/recipe-decision.json'),
+    JSON.stringify({
+      version: 1,
+      required: true,
+      reason: 'Valid reason',
+      actionsChecked: ['extension.read_state'],
+      claims: ['AC-1: verified'],
+      recipePath: 'artifacts/recipe.json',
+    }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'artifacts/evidence-manifest.json'),
+    JSON.stringify({
+      version: 1,
+      videos: { before: 'before.mp4', preferred: true },
+    }),
+  );
+  const mark20Ok = run('20');
+  assert.equal(mark20Ok.status, 0, mark20Ok.stderr);
+});

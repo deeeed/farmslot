@@ -54,6 +54,8 @@ test('classifyFile applies 500 LOC cap to production code, 1000 LOC to docs/data
   assert.equal(classifyFile('scripts/quality/large-files-baseline.json'), null);
   assert.equal(classifyFile('scripts/quality/function-complexity-baseline.json'), null);
   assert.equal(classifyFile('docs/reference/api.generated.md'), null);
+  assert.equal(classifyFile('docs/reference/recipe-cli.md'), null);
+  assert.equal(classifyFile('apps/docs/docs/reference/recipe-cli.md'), null);
   assert.equal(classifyFile('CHANGELOG.md'), null);
   assert.equal(classifyFile('packages/cli/CHANGELOG.md'), null);
   assert.deepEqual(classifyFile('docs/OLD-CHANGELOG.md'), { kind: 'other', threshold: 1000 });
