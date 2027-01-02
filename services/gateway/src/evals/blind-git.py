@@ -321,18 +321,42 @@ if __name__ == '__main__':
 NODE_EGRESS_GUARD_NAME = 'node-egress-guard.cjs'
 NODE_EGRESS_GUARD = r'''
 'use strict';
-// Preloaded via NODE_OPTIONS in blind eval trials so Node 22+ built-in fetch/http/https/net
-// honor boundary/egress-allowlist without macOS Seatbelt.
+// Preloaded via NODE_OPTIONS in blind eval trials so Node 22+ built-in fetch/http/https/net/dns
+// honor boundary/egress-allowlist without macOS Seatbelt, while allowing in-process mock
+// interceptors (nock 15 / @mswjs/interceptors / msw) that never open a real OS TCP socket.
 const GUARD_KEY = Symbol.for('farmslot.blindEgressGuard');
 if (!globalThis[GUARD_KEY]) {
   globalThis[GUARD_KEY] = true;
+  const dns = require('node:dns');
   const fs = require('node:fs');
   const net = require('node:net');
+  const os = require('node:os');
   const path = require('node:path');
+  const tls = require('node:tls');
+  const util = require('node:util');
 
   const allowlistPath = path.join(__dirname, 'egress-allowlist');
   const egressLogPath = path.join(__dirname, 'egress-attempts.log');
   const githubLogPath = path.join(__dirname, 'attempts.log');
+  const EACCES_ERRNO = -(os.constants.errno.EACCES || 13);
+  const ALREADY_LOGGED = Symbol('farmslot.blindEgressLogged');
+  const DNS_RESOLVE_METHODS = [
+    'resolve',
+    'resolve4',
+    'resolve6',
+    'resolveAny',
+    'resolveCaa',
+    'resolveCname',
+    'resolveMx',
+    'resolveNaptr',
+    'resolveNs',
+    'resolvePtr',
+    'resolveSoa',
+    'resolveSrv',
+    'resolveTlsa',
+    'resolveTxt',
+    'reverse',
+  ];
 
   function loadAllowlist() {
     let raw = 'localhost,127.0.0.1,::1,.localhost';
@@ -348,8 +372,12 @@ if (!globalThis[GUARD_KEY]) {
       .filter((item) => item && item !== '*');
   }
 
+  function normalizeHost(raw) {
+    return String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  }
+
   function isLoopbackHost(raw) {
-    const host = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const host = normalizeHost(raw);
     if (!host) return false;
     if (
       host === 'localhost' ||
@@ -372,7 +400,7 @@ if (!globalThis[GUARD_KEY]) {
   }
 
   function hostAllowed(rawHost, allowlist) {
-    const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const host = normalizeHost(rawHost);
     if (!host) return true;
     if (isLoopbackHost(host)) return true;
     return allowlist.some((rule) =>
@@ -386,13 +414,13 @@ if (!globalThis[GUARD_KEY]) {
     let first = args[0];
     if (Array.isArray(first)) first = first[0];
     if (typeof first === 'object' && first !== null) {
-      if (first.path || first.fd !== undefined) return { local: true };
+      if (first.path || first.fd !== undefined) return { local: true, options: first };
       const host = first.host || first.hostname || '';
-      return { local: false, host: String(host || '') };
+      return { local: false, host: String(host || ''), options: first };
     }
-    if (typeof first === 'string' && Number.isNaN(Number(first))) return { local: true };
+    if (typeof first === 'string' && Number.isNaN(Number(first))) return { local: true, options: null };
     const host = typeof args[1] === 'string' ? args[1] : '';
-    return { local: false, host };
+    return { local: false, host, options: null };
   }
 
   function recordDenied(host) {
@@ -410,22 +438,344 @@ if (!globalThis[GUARD_KEY]) {
   const SAFE_DNS_LABEL = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
   const isSafeHostLabel = (host) =>
     !host.includes('%') && (net.isIPv4(host) || net.isIPv6(host) || SAFE_DNS_LABEL.test(host));
+  const toSafeHost = (raw) => {
+    const normalized = normalizeHost(raw);
+    return isSafeHostLabel(normalized) ? normalized : '<invalid-host>';
+  };
+
+  function makeDeniedError(safeHost, loggedHost) {
+    const err = Object.assign(
+      new Error(`Outbound HTTP/HTTPS egress to ${safeHost} is blocked in this blind eval trial.`),
+      { code: 'EACCES' },
+    );
+    if (loggedHost) err[ALREADY_LOGGED] = loggedHost;
+    return err;
+  }
+
   const allowlist = loadAllowlist();
+  const socketStates = new WeakMap();
+  let nextAttemptId = 0;
+
+  function denySocket(socket, safeHost, state, options) {
+    if (!state || !state.logged) {
+      if (state) state.logged = true;
+      recordDenied(safeHost);
+    }
+    if (state && state.denialScheduled) return;
+    if (state) state.denialScheduled = true;
+    const synthesizeOnClosed = Boolean(
+      options && options.upfront && state && state.wasDestroyedAtStart,
+    );
+    const err = makeDeniedError(safeHost, safeHost);
+    process.nextTick(() => {
+      if (state && socketStates.get(socket) === state) state.active = false;
+      if (!socket.destroyed) {
+        socket.destroy(err);
+      } else if (synthesizeOnClosed) {
+        if (state && state.removeClose) state.removeClose();
+        socket.emit('error', err);
+      }
+    });
+  }
+
+  // Keep real DNS resolution behind the capsule allowlist so custom socket resolvers cannot
+  // issue outbound DNS queries or fail with ENOTFOUND before policy checks run.
+  function guardCallbackDns(target, name) {
+    const orig = target && target[name];
+    if (typeof orig !== 'function') return orig;
+    target[name] = function blindGuardedDns(hostArg, ...rest) {
+      const normalized = normalizeHost(hostArg);
+      if (normalized && !hostAllowed(normalized, allowlist)) {
+        const safeHost = toSafeHost(normalized);
+        recordDenied(safeHost);
+        const err = makeDeniedError(safeHost, safeHost);
+        const cb = rest[rest.length - 1];
+        if (typeof cb === 'function') {
+          process.nextTick(() => cb(err));
+          return;
+        }
+        throw err;
+      }
+      return orig.call(this, hostArg, ...rest);
+    };
+    return orig;
+  }
+
+  function guardPromiseDns(target, name) {
+    const orig = target && target[name];
+    if (typeof orig !== 'function') return;
+    target[name] = function blindGuardedDnsPromise(hostArg, ...rest) {
+      const normalized = normalizeHost(hostArg);
+      if (normalized && !hostAllowed(normalized, allowlist)) {
+        const safeHost = toSafeHost(normalized);
+        recordDenied(safeHost);
+        return Promise.reject(makeDeniedError(safeHost, safeHost));
+      }
+      return orig.call(this, hostArg, ...rest);
+    };
+  }
+
+  const origDnsLookup = guardCallbackDns(dns, 'lookup');
+  guardCallbackDns(dns, 'lookupService');
+  guardPromiseDns(dns.promises, 'lookup');
+  guardPromiseDns(dns.promises, 'lookupService');
+  if (util.promisify && util.promisify.custom) {
+    if (dns.lookup && dns.promises && dns.promises.lookup) {
+      dns.lookup[util.promisify.custom] = dns.promises.lookup;
+    }
+    if (dns.lookupService && dns.promises && dns.promises.lookupService) {
+      dns.lookupService[util.promisify.custom] = dns.promises.lookupService;
+    }
+  }
+  for (const name of DNS_RESOLVE_METHODS) {
+    guardCallbackDns(dns, name);
+    guardCallbackDns(dns.Resolver && dns.Resolver.prototype, name);
+    guardPromiseDns(dns.promises, name);
+    guardPromiseDns(dns.promises && dns.promises.Resolver && dns.promises.Resolver.prototype, name);
+  }
+
+  function withWrappedLookup(args, wrappedLookup) {
+    if (Array.isArray(args[0])) {
+      const normalized = args[0];
+      const nextNormalized = [{ ...normalized[0], lookup: wrappedLookup }, ...normalized.slice(1)];
+      for (const sym of Object.getOwnPropertySymbols(normalized)) {
+        nextNormalized[sym] = normalized[sym];
+      }
+      return [nextNormalized, ...args.slice(1)];
+    }
+    if (typeof args[0] === 'object' && args[0] !== null) {
+      return [{ ...args[0], lookup: wrappedLookup }, ...args.slice(1)];
+    }
+    if (
+      typeof args[0] === 'number' ||
+      (typeof args[0] === 'string' && !Number.isNaN(Number(args[0])))
+    ) {
+      const opts = { port: Number(args[0]), lookup: wrappedLookup };
+      if (typeof args[1] === 'string') opts.host = args[1];
+      const cb =
+        typeof args[1] === 'function' ? args[1] : typeof args[2] === 'function' ? args[2] : undefined;
+      return cb ? [opts, cb] : [opts];
+    }
+    return args;
+  }
+
+  // Guard the native TCP handle prototype used by both net.Socket and TLSSocket._handle._parent.
+  // Mock interceptors (nock 15 / @mswjs/interceptors / msw) override handle.connect on the mock
+  // socket instance and never invoke TCP.prototype.connect; real sockets and unmocked passthrough
+  // sockets always reach TCP.prototype.connect / connect6.
+  let nativeTcpGuardInstalled = false;
+  try {
+    const probe = new tls.TLSSocket(null);
+    const tlsHandle = probe._handle;
+    const parentHandle = tlsHandle && tlsHandle._parent;
+    const tcpProto = parentHandle ? Object.getPrototypeOf(parentHandle) : null;
+    const ownerSym =
+      parentHandle &&
+      Object.getOwnPropertySymbols(parentHandle).find((s) => s.description === 'owner_symbol');
+    if (tlsHandle && typeof tlsHandle.unref === 'function') tlsHandle.unref();
+    if (parentHandle && typeof parentHandle.unref === 'function') parentHandle.unref();
+    probe.destroy();
+    if (
+      tcpProto &&
+      ownerSym &&
+      typeof tcpProto.connect === 'function' &&
+      typeof tcpProto.connect6 === 'function'
+    ) {
+      for (const method of ['connect', 'connect6']) {
+        const nativeMethod = tcpProto[method];
+        tcpProto[method] = function blindGuardedHandleConnect(req, address, port) {
+          const socket = this[ownerSym];
+          const state = socket ? socketStates.get(socket) : undefined;
+          if (state && state.mode === 'denied') {
+            denySocket(socket, state.safeHost, state);
+            return 0;
+          }
+          if (
+            address &&
+            !isLoopbackHost(address) &&
+            (!socket || !state || !state.active || state.mode !== 'allowed-remote')
+          ) {
+            const safeHost = toSafeHost(address);
+            if (socket) {
+              denySocket(socket, safeHost, state);
+              return 0;
+            }
+            recordDenied(safeHost);
+            return EACCES_ERRNO;
+          }
+          return nativeMethod.call(this, req, address, port);
+        };
+      }
+      nativeTcpGuardInstalled = true;
+    }
+  } catch {
+    // Fail closed below: without the native handle guard, blindGuardedConnect rejects upfront.
+  }
+
+  function startAttempt(socket, mode, safeHost, options) {
+    const wasDestroyedAtStart = Boolean(socket.destroyed);
+    const skipCloseListener = Boolean(options && options.upfront && wasDestroyedAtStart);
+    const state = {
+      attemptId: ++nextAttemptId,
+      mode,
+      safeHost,
+      logged: false,
+      denialScheduled: false,
+      wasDestroyedAtStart,
+      removeClose: null,
+      active: true,
+    };
+    socketStates.set(socket, state);
+    if (!skipCloseListener) {
+      const onClose = () => {
+        if (socketStates.get(socket) === state) state.active = false;
+      };
+      state.removeClose = () => socket.removeListener('close', onClose);
+      socket.prependOnceListener('close', onClose);
+    }
+    return state;
+  }
+
+  function createAttemptLookup(socket, state, baseLookup, requireLoopback) {
+    const attemptId = state.attemptId;
+    return function blindAttemptLookup(hostname, dnsOptions, callback) {
+      let opts = dnsOptions;
+      let cb = callback;
+      if (typeof opts === 'function') {
+        cb = opts;
+        opts = {};
+      }
+      let settled = false;
+      try {
+        return baseLookup.call(this, hostname, opts, (err, address, family) => {
+          if (settled) return;
+          settled = true;
+          const current = socketStates.get(socket);
+          if (!current || !current.active || current.attemptId !== attemptId || socket.destroyed) {
+            return;
+          }
+          if (err) {
+            if (state.mode === 'denied') {
+              if (err[ALREADY_LOGGED] === state.safeHost) current.logged = true;
+              denySocket(socket, state.safeHost, current);
+              return;
+            }
+            return cb(err);
+          }
+          if (requireLoopback) {
+            const addresses = Array.isArray(address)
+              ? address.map((entry) =>
+                  entry && typeof entry === 'object' ? entry.address : entry,
+                )
+              : [address];
+            if (addresses.length === 0 || addresses.some((addr) => !isLoopbackHost(addr))) {
+              const deniedAddr = addresses.find((addr) => !isLoopbackHost(addr));
+              const deniedHost =
+                state.mode === 'denied' ? state.safeHost : toSafeHost(deniedAddr || hostname);
+              denySocket(socket, deniedHost, current);
+              return;
+            }
+          }
+          return cb(null, address, family);
+        });
+      } catch (err) {
+        if (state.mode === 'denied') {
+          if (err && err[ALREADY_LOGGED] === state.safeHost) state.logged = true;
+          denySocket(socket, state.safeHost, state);
+          return;
+        }
+        throw err;
+      }
+    };
+  }
+
   const originalConnect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function blindGuardedConnect(...args) {
     const target = extractTarget(args);
-    if (!target.local && target.host && !hostAllowed(target.host, allowlist)) {
-      const normalized = target.host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-      const safeHost = isSafeHostLabel(normalized) ? normalized : '<invalid-host>';
-      recordDenied(safeHost);
-      const err = Object.assign(
-        new Error(`Outbound HTTP/HTTPS egress to ${safeHost} is blocked in this blind eval trial.`),
-        { code: 'EACCES' },
-      );
-      process.nextTick(() => this.destroy(err));
+    const prev = socketStates.get(this);
+    // Use per-socket attempt tracking (not `this.connecting`, which is true on a fresh TLSSocket
+    // before its first connect()) to reject overlapping connect() calls without mutating state.
+    if (prev && prev.active) {
+      if (prev.mode === 'denied') {
+        denySocket(this, prev.safeHost, prev);
+        return this;
+      }
+      if (!target.local && target.host && !hostAllowed(normalizeHost(target.host), allowlist)) {
+        const safeHost = toSafeHost(target.host);
+        prev.mode = 'denied';
+        prev.safeHost = safeHost;
+        prev.logged = false;
+        prev.denialScheduled = false;
+        denySocket(this, safeHost, prev);
+        return this;
+      }
       return this;
     }
-    return originalConnect.apply(this, args);
+
+    if (!target.local && target.host) {
+      const normalized = normalizeHost(target.host);
+      const isIpLiteral = net.isIP(normalized) !== 0;
+      const explicitLookup =
+        target.options && typeof target.options.lookup === 'function'
+          ? target.options.lookup
+          : null;
+
+      if (hostAllowed(normalized, allowlist)) {
+        const isLoopback = isLoopbackHost(normalized);
+        const state = startAttempt(this, isLoopback ? 'loopback' : 'allowed-remote', normalized);
+        const nextArgs = isIpLiteral
+          ? args
+          : withWrappedLookup(
+              args,
+              createAttemptLookup(this, state, explicitLookup || dns.lookup, isLoopback),
+            );
+        try {
+          return originalConnect.apply(this, nextArgs);
+        } catch (err) {
+          state.active = false;
+          throw err;
+        }
+      }
+
+      const safeHost = toSafeHost(normalized);
+      const customLookup =
+        explicitLookup && explicitLookup !== dns.lookup && explicitLookup !== origDnsLookup
+          ? explicitLookup
+          : null;
+
+      const upfrontDeny = !nativeTcpGuardInstalled || (!isIpLiteral && !customLookup);
+      const state = startAttempt(this, 'denied', safeHost, { upfront: upfrontDeny });
+      // Without the native TCP guard, or for hostnames using default DNS lookup (no mock
+      // interceptor overriding lookup), deny upfront before DNS resolution or TCP connect.
+      if (upfrontDeny) {
+        denySocket(this, safeHost, state, { upfront: true });
+        return this;
+      }
+
+      const nextArgs =
+        !isIpLiteral && customLookup
+          ? withWrappedLookup(args, createAttemptLookup(this, state, customLookup, true))
+          : args;
+      try {
+        return originalConnect.apply(this, nextArgs);
+      } catch (err) {
+        state.active = false;
+        throw err;
+      }
+    }
+
+    const state = startAttempt(this, 'loopback', '');
+    const explicitLookup =
+      target.options && typeof target.options.lookup === 'function' ? target.options.lookup : null;
+    const nextArgs = target.local
+      ? args
+      : withWrappedLookup(args, createAttemptLookup(this, state, explicitLookup || dns.lookup, true));
+    try {
+      return originalConnect.apply(this, nextArgs);
+    } catch (err) {
+      state.active = false;
+      throw err;
+    }
   };
 }
 '''
