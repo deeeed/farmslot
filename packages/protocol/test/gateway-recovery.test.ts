@@ -7,10 +7,12 @@ import {
   GATEWAY_OUTAGE_NOTICE_MS,
   GATEWAY_PING_DEADLINE_MS,
   GATEWAY_STABLE_MS,
+  GATEWAY_WAKE_PING_DEADLINE_MS,
   gatewayAuthenticationRefused,
   GatewayRecovery,
   gatewaySignInSubmissionRefused,
 } from '../src/transport/gateway-recovery.js';
+import { SocketOpenGate } from '../src/transport/socket-open-gate.js';
 
 function fixture(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -299,4 +301,65 @@ test('only an explicit authentication refusal blocks automatic recovery', () => 
     false,
   );
   assert.equal(gatewaySignInSubmissionRefused(new Error('Connection closed')), false);
+});
+
+test('wake probes tighten the dead-socket deadline to 3s and reconnect immediately after retiring', async (t) => {
+  const { state, recovery, settle } = fixture(t);
+  state.answer = () => new Promise(() => {});
+  recovery.update('connected');
+  recovery.wake();
+  assert.equal(state.pings, 1);
+  t.mock.timers.tick(GATEWAY_WAKE_PING_DEADLINE_MS - 1);
+  await settle();
+  assert.equal(state.retires, 0);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(state.retires, 1, 'wake probe retires dead socket at the tighter 3s deadline');
+  t.mock.timers.tick(0);
+  assert.equal(state.connects, 1, 'wake retirement reconnects immediately without backoff stall');
+});
+
+test('wake tightens an already in-flight passive heartbeat probe without sending a duplicate ping', async (t) => {
+  const { state, recovery, settle } = fixture(t);
+  state.answer = () => new Promise(() => {});
+  recovery.update('connected');
+  t.mock.timers.tick(GATEWAY_HEARTBEAT_MS);
+  assert.equal(state.pings, 1);
+  t.mock.timers.tick(500);
+  recovery.wake();
+  assert.equal(state.pings, 1, 'wake joins the in-flight probe instead of sending a second ping');
+  t.mock.timers.tick(GATEWAY_WAKE_PING_DEADLINE_MS - 500 - 1);
+  await settle();
+  assert.equal(state.retires, 0);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(state.retires, 1, 'in-flight passive probe tightened to the 3s wake budget');
+});
+
+test('SocketOpenGate resolves waiters on open, is synchronous once open, and rejects cleanly on close', async () => {
+  const gate = new SocketOpenGate();
+  let opened = false;
+  const waiting = gate.wait()!.then(() => {
+    opened = true;
+  });
+  assert.equal(opened, false);
+  gate.markOpen();
+  await waiting;
+  assert.equal(opened, true);
+  assert.equal(gate.wait(), null, 'already-open gate needs no async hop');
+  gate.markClosed('Closed after open');
+  await assert.rejects(
+    gate.wait()!,
+    /Closed after open/,
+    'a socket closed after opening must reject subsequent waiters',
+  );
+
+  const closedUnused = new SocketOpenGate();
+  closedUnused.markClosed('Socket closed before auth waited');
+  await assert.rejects(closedUnused.wait()!, /Socket closed before auth waited/);
+
+  const closedWithWaiter = new SocketOpenGate();
+  const pending = closedWithWaiter.wait()!;
+  closedWithWaiter.markClosed('Aborted');
+  await assert.rejects(pending, /Aborted/);
 });

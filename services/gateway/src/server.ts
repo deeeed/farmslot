@@ -164,22 +164,17 @@ import {
 } from './server/auth-connect-reply.js';
 import { forgetClientInterest } from './server/client-interest.js';
 import type { ClientState } from './server/client-state.js';
-import {
-  type EventEmitter,
-  eventFrameText,
-  wirePayload,
-  withoutHeldList,
-} from './server/event-frame.js';
+import { type EventEmitter, wirePayload, withoutHeldList } from './server/event-frame.js';
 import {
   reconcileLocalNativeObservation,
   startLocalNativeHost,
   stopLocalNativeHostKeeper,
 } from './server/local-native-host.js';
 import { watchNodeSocket } from './server/node-heartbeat.js';
+import { clearOutboundQueue, sendEventFrame, sendOutboundFrame } from './server/outbound-queue.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
 import { sendResponse } from './server/send-response.js';
-import { eventSendOptions } from './server/wire-secrets.js';
 import {
   DEFAULT_WS_MAX_PAYLOAD_BYTES,
   isSameHost,
@@ -527,6 +522,7 @@ export function createWebSocketServer(
         state.thumbnailSubscribed = false;
         unsubscribeThumbnails();
       }
+      clearOutboundQueue(ws);
       clients.delete(ws);
     });
   });
@@ -1165,9 +1161,7 @@ function activateAfterResponse(state: ClientState, frame: RequestFrame): void {
 }
 
 function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  const text = eventFrameText(event, wirePayload(event, payload), ++eventSeq);
-  ws.send(text, eventSendOptions(event), sent && (() => sent()));
+  sendEventFrame(ws, event, payload, ++eventSeq, sent);
 }
 
 let resourcePublicationTail: Promise<void> = Promise.resolve();
@@ -1243,9 +1237,8 @@ async function deliverResourceChanges(
       const serialized = JSON.stringify(frame);
       deliveredFrames++;
       totalBytes += Buffer.byteLength(serialized);
-      ws.send(serialized, (error) => {
-        // A failed notice cannot leave a live socket silently out of sync.
-        if (error) ws.terminate();
+      sendOutboundFrame(ws, 'event', serialized, undefined, (error) => {
+        if (error) ws.terminate(); // A failed notice cannot leave a live socket silently out of sync.
       });
     } catch (error) {
       console.error(
@@ -1297,14 +1290,14 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
         notice = JSON.stringify(withoutList);
         noticeBytes = Buffer.byteLength(notice);
       }
-      ws.send(notice);
+      sendOutboundFrame(ws, 'event', notice);
       noticeCount++;
     } else {
       if (whole === undefined) {
         whole = JSON.stringify(sent);
         wholeBytes = Buffer.byteLength(whole);
       }
-      ws.send(whole);
+      sendOutboundFrame(ws, 'event', whole);
       wholeCount++;
     }
   }

@@ -1,0 +1,1 @@
+- Prioritize RPC responses, `gateway.ping` replies, and control events ahead of bulk `terminal.data` bursts via a per-socket outbound priority scheduler.

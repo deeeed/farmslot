@@ -6,6 +6,7 @@ import {
   PersonSessionClient,
   PersonSessionEndedError,
   type RequestFrame,
+  SocketOpenGate,
 } from '@farmslot/protocol';
 
 import { gatewayDeviceKeys } from './gateway-device-keys';
@@ -57,6 +58,63 @@ function refusal(value: unknown, fallback: string): Error {
   });
 }
 
+/** Creates a person-session client bound to the test socket's open gate and request map. */
+function createConnectionTestPersonClient(
+  url: string,
+  auth: GatewayAuthCredentials,
+  ws: WebSocket,
+  gate: SocketOpenGate,
+  isSettled: () => boolean,
+  registerRequest: (
+    id: string,
+    handlers: { resolve: (value: unknown) => void; reject: (error: Error) => void },
+  ) => void,
+  nextId: () => string,
+): PersonSessionClient | null {
+  if (!auth.sessionStorage) return null;
+  return new PersonSessionClient({
+    storage: auth.sessionStorage,
+    keys: gatewayDeviceKeys(url),
+    request: async (method, params) => {
+      const openWait = gate.wait();
+      if (openWait) await openWait;
+      return new Promise((resolve, reject) => {
+        if (isSettled()) {
+          reject(new Error('Gateway connection test ended.'));
+          return;
+        }
+        const id = nextId();
+        registerRequest(id, { resolve, reject });
+        ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      });
+    },
+  });
+}
+
+/** Overlaps person-session restore and HTTP DPoP refresh with opening the test WebSocket. */
+function prepareConnectionTestPersonAuth(
+  person: PersonSessionClient,
+  gate: SocketOpenGate,
+  auth: GatewayAuthCredentials,
+  onAccessToken: (token: string) => void,
+  onReady: () => void,
+  onError: (error: Error) => void,
+): void {
+  (async () => {
+    await person.restore();
+    if (person.session) onAccessToken(await person.accessToken(true));
+    else {
+      const openWait = gate.wait();
+      if (openWait) await openWait;
+      if (auth.personSessionRequired && !auth.explicitPersonSignIn)
+        throw new PersonSessionEndedError();
+    }
+    onReady();
+  })().catch((error: unknown) =>
+    onError(error instanceof Error ? error : new Error('Gateway sign-in failed.')),
+  );
+}
+
 function runGatewayConnection(
   url: string,
   auth: GatewayAuthCredentials,
@@ -79,28 +137,22 @@ function runGatewayConnection(
       { resolve: (value: unknown) => void; reject: (error: Error) => void }
     >();
     const ws = new WebSocket(url);
+    const gate = new SocketOpenGate();
     let timer = setTimeout(() => {
       finishWithError(
         new Error(`Gateway did not connect and authenticate within ${connectTimeout}ms`),
       );
     }, connectTimeout);
 
-    const person = auth.sessionStorage
-      ? new PersonSessionClient({
-          storage: auth.sessionStorage,
-          keys: gatewayDeviceKeys(url),
-          request: (method, params) =>
-            new Promise((resolve, reject) => {
-              if (settled) {
-                reject(new Error('Gateway connection test ended.'));
-                return;
-              }
-              const id = `connection-test-session-${++sessionRequestId}`;
-              sessionRequests.set(id, { resolve, reject });
-              ws.send(JSON.stringify({ type: 'req', id, method, params }));
-            }),
-        })
-      : null;
+    const person = createConnectionTestPersonClient(
+      url,
+      auth,
+      ws,
+      gate,
+      () => settled,
+      (id, handlers) => sessionRequests.set(id, handlers),
+      () => `connection-test-session-${++sessionRequestId}`,
+    );
     let signingOut = false;
     const endSessionRequests = (error: Error) => {
       for (const request of sessionRequests.values()) request.reject(error);
@@ -110,6 +162,7 @@ function runGatewayConnection(
       if (settled) return false;
       settled = true;
       clearTimeout(timer);
+      gate.markClosed('Gateway connection test ended.');
       endSessionRequests(new Error('Gateway connection test ended.'));
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
@@ -124,8 +177,10 @@ function runGatewayConnection(
 
     /** Set while an `auth.connect` is unanswered; a refused ticket is retried once with a new one. */
     let authentication: { resolve: () => void; reject: (error: Error) => void } | undefined;
-    const authenticateWith = (credential: object) =>
-      new Promise<void>((resolve, reject) => {
+    const authenticateWith = async (credential: object) => {
+      const openWait = gate.wait();
+      if (openWait) await openWait;
+      return new Promise<void>((resolve, reject) => {
         if (settled) return;
         authentication = { resolve, reject };
         const frame: RequestFrame = {
@@ -136,6 +191,7 @@ function runGatewayConnection(
         };
         ws.send(JSON.stringify(frame));
       });
+    };
     const authenticationRefused = (error: Error) => {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) finishWithError(error);
       else if (auth.explicitPersonSignIn && auth.token && person) {
@@ -164,20 +220,18 @@ function runGatewayConnection(
       ).catch(authenticationRefused);
     };
     ws.onopen = () => {
-      if (!person) {
-        sendAuthentication();
-        return;
-      }
-      (async () => {
-        await person.restore();
-        if (person.session) accessToken = await person.accessToken(true);
-        else if (auth.personSessionRequired && !auth.explicitPersonSignIn)
-          throw new PersonSessionEndedError();
-        sendAuthentication();
-      })().catch((error: unknown) =>
-        finishWithError(error instanceof Error ? error : new Error('Gateway sign-in failed.')),
-      );
+      gate.markOpen();
+      if (!person) sendAuthentication();
     };
+    if (person)
+      prepareConnectionTestPersonAuth(
+        person,
+        gate,
+        auth,
+        (token) => void (accessToken = token),
+        sendAuthentication,
+        finishWithError,
+      );
 
     ws.onmessage = (ev: MessageEvent) => {
       let parsed: unknown;

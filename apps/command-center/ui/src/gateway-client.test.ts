@@ -785,7 +785,7 @@ test('an authentication timeout retries automatically without requiring another 
   assert.equal(fake.sockets.length, 2);
 });
 
-test('browser focus, online and visible events recover the current client without a page reload', async (t) => {
+test('browser focus, online, pageshow and visible events recover the current client without a page reload', async (t) => {
   const fake = installFakeGateway(t);
   const focusTarget = new EventTarget();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: focusTarget });
@@ -799,7 +799,7 @@ test('browser focus, online and visible events recover the current client withou
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
   client.connect();
   await settle();
-  for (const signal of ['focus', 'online', 'visibilitychange']) {
+  for (const signal of ['focus', 'online', 'pageshow', 'visibilitychange']) {
     t.mock.timers.tick(1001);
     fake.restart();
     assert.equal(client.connectionState, 'disconnected');
@@ -811,10 +811,191 @@ test('browser focus, online and visible events recover the current client withou
   }
   await client.signOut();
   const before = fake.sockets.length;
+  focusTarget.dispatchEvent(new Event('pageshow'));
   focusTarget.dispatchEvent(new Event('focus'));
   t.mock.timers.tick(120_000);
   await settle();
   assert.equal(fake.sockets.length, before, 'wake never bypasses sign-out');
+});
+
+test('saved person-session auth prep overlaps with WebSocket open before sending auth.connect', async (t) => {
+  const fake = installFakeGateway(t);
+  const { CommandCenterPersonSessionStorage } = await import('./person-session-storage.js');
+  const now = Date.now();
+  const url = 'ws://localhost:1234/ws';
+  const grant = {
+    session: {
+      id: 'c'.repeat(32),
+      principalId: 'person-parallel',
+      principalGeneration: 0,
+      deviceName: 'Browser',
+      deviceKind: 'command-center' as const,
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+    refreshToken: `fsr_${'c'.repeat(32)}_${'r'.repeat(43)}`,
+    accessToken: `fsa_${'c'.repeat(32)}_${'s'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3_600_000).toISOString(),
+  };
+  await new CommandCenterPersonSessionStorage([url]).save({
+    session: grant.session,
+    refreshToken: grant.refreshToken,
+  });
+
+  // Intercept WebSocket to delay `open` while checking that storage/restore starts immediately.
+  const NativeFakeSocket = globalThis.WebSocket;
+  let openNow: (() => void) | null = null;
+  let restoreStartedBeforeOpen = false;
+  class DelayedOpenSocket extends EventTarget {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    binaryType = 'arraybuffer';
+    sent: Array<{ id: string; method: string; params?: unknown }> = [];
+    constructor(readonly socketUrl: string) {
+      super();
+      openNow = () => {
+        this.readyState = 1;
+        this.dispatchEvent(new Event('open'));
+      };
+    }
+    send(text: string) {
+      assert.equal(this.readyState, 1, 'no auth frame may be written before open');
+      const frame = JSON.parse(text) as { id: string; method: string; params?: unknown };
+      this.sent.push(frame);
+      if (frame.method === 'auth.session.refresh') {
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: grant }),
+            }),
+          ),
+        );
+      } else if (frame.method === 'auth.connect') {
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({
+                type: 'res',
+                id: frame.id,
+                ok: true,
+                payload: {
+                  ok: true,
+                  authMode: 'token',
+                  principal: {
+                    id: 'person-parallel',
+                    generation: 0,
+                    subjectKind: 'person',
+                    displayName: 'Parallel',
+                    roles: [],
+                  },
+                  capabilities: { workspaceAccess: 'farm' },
+                },
+              }),
+            }),
+          ),
+        );
+      }
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  const origLoad = CommandCenterPersonSessionStorage.prototype.load;
+  t.mock.method(
+    CommandCenterPersonSessionStorage.prototype,
+    'load',
+    async function (this: InstanceType<typeof CommandCenterPersonSessionStorage>) {
+      if (openNow && !restoreStartedBeforeOpen) restoreStartedBeforeOpen = true;
+      return origLoad.call(this);
+    },
+  );
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: DelayedOpenSocket });
+  t.after(() => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: NativeFakeSocket });
+  });
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient(url);
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  client.connect();
+  await settle();
+  assert.equal(restoreStartedBeforeOpen, true, 'person session restore ran while WS was opening');
+  assert.equal(client.connectionState, 'connecting');
+  openNow!();
+  await settle();
+  await settle();
+  assert.equal(client.connectionState, 'connected');
+  assert.equal(client.authenticatedPrincipalId, 'person-parallel');
+  assert.ok(fake);
+});
+
+test('key-bound person session without WebCrypto transitions directly to auth_required while CONNECTING', async (t) => {
+  installFakeGateway(t);
+  const { CommandCenterPersonSessionStorage } = await import('./person-session-storage.js');
+  const now = Date.now();
+  const url = 'ws://localhost:1234/ws';
+  const grant = {
+    session: {
+      id: 'd'.repeat(32),
+      principalId: 'person-bound-no-crypto',
+      principalGeneration: 0,
+      deviceName: 'Browser',
+      deviceKind: 'command-center' as const,
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+      keyBound: true,
+    },
+    refreshToken: `fsr_${'d'.repeat(32)}_${'r'.repeat(43)}`,
+  };
+  await new CommandCenterPersonSessionStorage([url]).save(grant);
+
+  const origCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const origWs = globalThis.WebSocket;
+  let socketCount = 0;
+  class NeverOpensSocket extends EventTarget {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    binaryType = 'arraybuffer';
+    constructor() {
+      super();
+      socketCount++;
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: NeverOpensSocket });
+  t.after(() => {
+    if (origCrypto) Object.defineProperty(globalThis, 'crypto', origCrypto);
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: origWs });
+  });
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient(url);
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  client.connect();
+  await settle();
+  await settle();
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_DPOP_UNAVAILABLE');
+  assert.equal(client.recoveryEnabled, false);
+  assert.equal(socketCount, 1, 'terminal AUTH_DPOP_UNAVAILABLE never retries');
 });
 
 test('verified implicit sign-in persists its selected endpoint for later UI restarts', async (t) => {
