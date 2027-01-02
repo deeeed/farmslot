@@ -131,6 +131,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'eval.experiment.create': { classification: 'admin' },
   'eval.suite.cap.get': { classification: 'admin' },
   'eval.suite.cap.update': { classification: 'admin' },
+  'eval.trial.debrief': { classification: 'admin' },
   'eval.trial.result.get': { classification: 'admin' },
   'eval.trial.start': { classification: 'admin' },
   'family.observability.get': {

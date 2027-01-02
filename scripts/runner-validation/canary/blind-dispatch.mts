@@ -142,6 +142,7 @@ export async function runBlindDispatch(options: BlindDispatchOptions): Promise<v
       ...worker,
       effort: 'low',
       review: false,
+      postFreezeDebrief: false,
       slotId,
       allowedSlots: [slotId],
       trialId: 'dispatch-smoke',

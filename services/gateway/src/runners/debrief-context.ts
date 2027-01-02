@@ -11,10 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import { confinedArchiveTranscript, SESSION_ARCHIVE_MAX_BYTES } from './session-archive.js';
-import {
-  getRunnerSessionHistoryProvider,
-  runnerHistorySessionFilePath,
-} from './worker-session-history.js';
+import { runnerHistorySessionFilePath } from './worker-session-history.js';
 
 export interface DebriefModelRoute {
   provider: string;
@@ -23,8 +20,7 @@ export interface DebriefModelRoute {
 
 interface DebriefConversation {
   sha256: string;
-  lines: string[];
-  /** The whole archived session the excerpt lines come from. */
+  /** The whole archived session. */
   transcript: string;
   route?: DebriefModelRoute;
 }
@@ -65,29 +61,6 @@ export function codexDebriefRoute(lines: readonly string[]): DebriefModelRoute |
         : undefined;
   }
   return undefined;
-}
-
-export function projectPiDebriefText(lines: readonly string[]): { role: string; text: string }[] {
-  return lines.flatMap((line) => {
-    const row = record(line);
-    const message = row?.message;
-    if (row?.type !== 'message' || !isRecord(message)) return [];
-    const role = message.role;
-    if (role !== 'user' && role !== 'assistant') return [];
-    const text =
-      typeof message.content === 'string'
-        ? message.content
-        : Array.isArray(message.content)
-          ? message.content
-              .flatMap((block: unknown) =>
-                isRecord(block) && block.type === 'text' && typeof block.text === 'string'
-                  ? [block.text]
-                  : [],
-              )
-              .join('\n')
-          : '';
-    return text.trim() ? [{ role, text }] : [];
-  });
 }
 
 /** A regular file's bytes, never more than its size when opened; links and devices are refused. */
@@ -156,15 +129,6 @@ export async function readRetainedDebriefConversation(
   )
     return undefined;
   const transcript = await readArchivedTranscript(run.id, context.id, archive);
-  const lines = transcript.split('\n');
-  const provider = getRunnerSessionHistoryProvider(journal.runner);
-  const definition = getRunnerDefinition(journal.runner);
-  const route = definition.debriefModelRoute?.(lines);
-  const tail = lines.slice(-64).filter((line) => line.length <= 12_000);
-  const messages = definition.debriefText?.(tail) ?? provider?.project(tail).messages ?? [];
-  const excerpts = messages
-    .filter(({ text }) => text)
-    .slice(-8)
-    .map(({ role, text }) => JSON.stringify({ role, text: text.slice(-900) }));
-  return { sha256: archive.sha256, lines: excerpts, transcript, ...(route && { route }) };
+  const route = getRunnerDefinition(journal.runner).debriefModelRoute?.(transcript.split('\n'));
+  return { sha256: archive.sha256, transcript, ...(route && { route }) };
 }

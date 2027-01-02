@@ -18,6 +18,7 @@ export const EvalMethods = {
   coveragePreflight: Methods.EVAL_COVERAGE_PREFLIGHT,
   experimentCreate: Methods.EVAL_EXPERIMENT_CREATE,
   trialStart: Methods.EVAL_TRIAL_START,
+  trialDebrief: Methods.EVAL_TRIAL_DEBRIEF,
   trialResultGet: Methods.EVAL_TRIAL_RESULT_GET,
   suiteCapGet: Methods.EVAL_SUITE_CAP_GET,
   suiteCapUpdate: Methods.EVAL_SUITE_CAP_UPDATE,
@@ -139,7 +140,7 @@ export interface EvalTrialStartParams {
    * Record a read-only debrief of the worker's transcript as a `debrief` run interview once the
    * trial's package is final and its slot released. A judged trial's package waits for the
    * verdict; a `review:false` trial is graded elsewhere and is not waited for. Defaults to
-   * false; never part of the candidate's identity, grade or timing.
+   * true; `false` opts out. Never part of the candidate's identity, grade or timing.
    */
   postFreezeDebrief?: boolean;
 }
@@ -168,6 +169,24 @@ export interface EvalTrialStartResult {
   taskPath?: string;
   artifactDir?: string;
 }
+
+/** The trial by its run, or by a trial id that names one run only. */
+export type EvalTrialDebriefParams =
+  | { runId: string; trialId?: never }
+  | { trialId: string; runId?: never };
+
+/**
+ * `queued` means the debrief runs behind the reply; calling again reports its outcome. Each end of
+ * a trial gets one attempt, so a repeated call never starts a second one.
+ */
+export type EvalTrialDebriefResult = { runId: string } & (
+  | { status: 'queued' }
+  /** `file` is the run interview that holds the debrief. */
+  | { status: 'recorded'; file: string }
+  /** The slot is not released yet; nothing was queued. */
+  | { status: 'waiting'; slotId: string }
+  | { status: 'skipped'; reason: string }
+);
 
 export interface EvalTrialResultGetParams {
   runId: string;

@@ -224,6 +224,7 @@ try {
       transport: 'native',
       isolation,
       review: false,
+      postFreezeDebrief: false,
       slotId,
       allowedSlots: [slotId],
       trialId,

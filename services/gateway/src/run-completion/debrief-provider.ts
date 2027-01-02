@@ -8,15 +8,21 @@ import type { DebriefModelRoute } from '../runners/debrief-context.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 
-import { buildTranscriptDigest } from './transcript-digest.js';
+import { buildTranscriptDigest, TRANSCRIPT_DIGEST_MAX_BYTES } from './transcript-digest.js';
 
 const USAGE_ROLE = 'task-debrief';
 const TIMEOUT_MS = 180_000;
 /** Reasoning tokens count against the cap: a reasoning model can spend thousands before its answer. */
 const API_MAX_TOKENS = 16_000;
+/** Room for the frozen prompt, which may hold 64 KiB, and the answer schema. */
+const QUESTION_TOKENS = 24_000;
+/** Below the usual three to four, because commands, paths and hashes split into more tokens. */
+const DIGEST_BYTES_PER_TOKEN = 2.5;
+/** A model too small for the budget still gets about what the former short excerpt held. */
+const MIN_DIGEST_BYTES = 8_000;
 
 export type DebriefProvider =
-  | ({ kind: 'api' } & DebriefModelRoute)
+  | ({ kind: 'api'; contextWindow: number } & DebriefModelRoute)
   | { kind: 'claude-cli'; model: string };
 
 export class DebriefDeadlineError extends Error {
@@ -62,37 +68,39 @@ export async function resolveDebriefProvider(
     return model ? { kind: 'claude-cli', model } : undefined;
   }
   const models = await piModels();
-  return models.getModel(route.provider, route.model) && (await resolveAuth(route.provider))
-    ? { kind: 'api', ...route }
+  const model = models.getModel(route.provider, route.model);
+  return model && (await resolveAuth(route.provider))
+    ? { kind: 'api', ...route, contextWindow: model.contextWindow }
     : undefined;
 }
 
+/** The digest size that leaves the model room for the question and its answer. */
+function digestMaxBytes(provider: DebriefProvider): number {
+  if (provider.kind === 'claude-cli') return TRANSCRIPT_DIGEST_MAX_BYTES;
+  const tokens = provider.contextWindow - API_MAX_TOKENS - QUESTION_TOKENS;
+  return Math.min(
+    TRANSCRIPT_DIGEST_MAX_BYTES,
+    Math.max(MIN_DIGEST_BYTES, Math.floor(tokens * DIGEST_BYTES_PER_TOKEN)),
+  );
+}
+
 /**
- * The conversation a provider is sent. The API keeps its short excerpt; the CLI gets the bounded
- * digest of the whole transcript, which marks what it shortens and keeps failed results.
+ * The conversation a provider is sent: the digest of the whole transcript, with its tool calls and
+ * their results, cut to fit the model. It marks what it shortens and keeps failed results.
  */
-export function debriefConversation(
-  provider: DebriefProvider,
-  conversation: { lines: readonly string[]; transcript: string },
-): string {
-  return provider.kind === 'api'
-    ? conversation.lines.join('\n')
-    : buildTranscriptDigest([conversation.transcript]).text;
+export function debriefConversation(provider: DebriefProvider, transcript: string): string {
+  return buildTranscriptDigest([transcript], digestMaxBytes(provider)).text;
 }
 
 /** The whole question: the frozen prompt, the limits its answer is validated against, the evidence. */
-export function debriefQuestion(
-  provider: DebriefProvider,
-  prompt: string,
-  quotedConversation: string,
-): string {
+export function debriefQuestion(prompt: string, quotedConversation: string): string {
   return [
     prompt,
     `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
     // Models count characters loosely and otherwise write right up to a limit.
     'Keep every string below 80% of its maxLength: one character over a limit rejects the whole reply.',
     'When observations were requested, each candidate cites at least one of their IDs, without repeats, and only IDs answered as explained or disputed. When none was requested, answers is an empty array, and candidates are still welcome, each with an empty observationIds array.',
-    `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
+    `Quoted retained conversation (transcript digest):\n${quotedConversation}`,
   ].join('\n\n');
 }
 

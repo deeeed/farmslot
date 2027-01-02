@@ -7,7 +7,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { loadSlotVars } from '../../core/config.js';
-import type { DebriefModelRoute, projectPiDebriefText } from '../debrief-context.js';
+import type { DebriefModelRoute } from '../debrief-context.js';
 import type { RunnerModelCatalogSource } from '../model-catalog.js';
 import type {
   ObservabilityScope,
@@ -183,7 +183,6 @@ export type RunnerLaunchPaths = Partial<
 
 export interface RunnerDefinition {
   /** Exact provider/model route recoverable from a retained session. */
-  debriefText?: typeof projectPiDebriefText;
   debriefModelRoute?: (lines: readonly string[]) => DebriefModelRoute | undefined;
   /** Configuration and endpoint variables that affect a retained native reviewer. */
   reviewResumeEnvironment?: (environment: NodeJS.ProcessEnv) => readonly string[];

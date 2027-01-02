@@ -436,6 +436,7 @@ export const Methods = {
   ANALYTICS_BACKFILL: 'analytics.backfill',
   EVAL_EXPERIMENT_CREATE: 'eval.experiment.create',
   EVAL_TRIAL_START: 'eval.trial.start',
+  EVAL_TRIAL_DEBRIEF: 'eval.trial.debrief',
   EVAL_TRIAL_RESULT_GET: 'eval.trial.result.get',
   EVAL_COVERAGE_PREFLIGHT: 'eval.coverage.preflight',
   EVAL_BENCH_GET: 'eval.bench.get',

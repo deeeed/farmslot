@@ -150,6 +150,7 @@ function blocksOf(record: Record<string, unknown>): { role: string; blocks: Bloc
         {
           kind: 'result',
           id: optional(message.toolCallId),
+          name: optional(message.toolName),
           body: textOf(message.content),
           failed: message.isError === true,
         },
@@ -240,7 +241,7 @@ class SectionReader {
     let label = `T${this.turn} ${role} ${block.kind}`;
     if (block.kind === 'call') label = `T${this.turn} CALL ${block.name ?? 'tool'}`;
     if (block.kind === 'result')
-      label = `RESULT ${this.tools.get(block.id ?? '') ?? 'tool'}${block.failed ? ' FAILED' : ''}`;
+      label = `RESULT ${this.tools.get(block.id ?? '') ?? block.name ?? 'tool'}${block.failed ? ' FAILED' : ''}`;
     this.sections.push({
       text: `[${label} ${where}]\n${text}`,
       failed: block.failed === true,

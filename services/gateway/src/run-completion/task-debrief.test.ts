@@ -88,7 +88,10 @@ mock.module('./retained-artifacts.js', {
   },
 });
 
-let archivedTranscript = '';
+let archivedTranscript = JSON.stringify({
+  type: 'message',
+  message: { role: 'assistant', content: 'Completed clean task.' },
+});
 const realDebriefContext = await import('../runners/debrief-context.js');
 mock.module('../runners/debrief-context.js', {
   namedExports: {
@@ -96,7 +99,6 @@ mock.module('../runners/debrief-context.js', {
     readRetainedDebriefConversation: async () => ({
       sha256: 'b'.repeat(64),
       ...(debriefRoute ? { route: debriefRoute } : {}),
-      lines: ['{"role":"assistant","text":"Completed clean task."}'],
       transcript: archivedTranscript,
     }),
   },
@@ -116,7 +118,9 @@ mock.module('../llm/index.js', {
     ...realLlm,
     piModels: async () => ({
       getModel: (provider: string, model: string) =>
-        provider === 'openai' && model === 'gpt-5-codex' ? { id: model } : undefined,
+        provider === 'openai' && model === 'gpt-5-codex'
+          ? { id: model, contextWindow: 400_000 }
+          : undefined,
     }),
     callLLM: async (params: { provider: string; model: string; userPrompt: string }) => {
       llmCalls.push({

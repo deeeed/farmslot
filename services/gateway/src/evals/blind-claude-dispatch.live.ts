@@ -306,6 +306,7 @@ test(
         isolation: 'capsule',
         transport: 'tmux',
         review: false,
+        postFreezeDebrief: false,
         runner: 'claude',
         model: 'haiku',
         safetyTier: 'dangerous',

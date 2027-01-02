@@ -82,6 +82,43 @@ test('Claude, Pi and Codex transcripts yield the call, its failure and the time 
   assert.match(codex.text, /\[T1 CALL exec L1\]\nyarn test\n\n\[RESULT exec L2\]\nboom/u);
 });
 
+test('a Pi session keeps its failed calls, their retry and the time each took', () => {
+  const row = (second: number, message: object) => ({
+    type: 'message',
+    id: `row-${second}`,
+    timestamp: at(second),
+    message,
+  });
+  const call = (id: string, name: string, args: object) => ({
+    role: 'assistant',
+    content: [{ type: 'toolCall', id, name, arguments: args }],
+  });
+  const result = (toolCallId: string, toolName: string, text: string, isError: boolean) => ({
+    role: 'toolResult',
+    toolCallId,
+    toolName,
+    content: [{ type: 'text', text }],
+    isError,
+  });
+  const { text, unreadableLines } = buildTranscriptDigest([
+    jsonl([
+      { type: 'session', version: 3, id: 'session-1', timestamp: at(0), cwd: '/work' },
+      { type: 'model_change', id: 'm', provider: 'localsparks', modelId: 'deepseek' },
+      row(1, call('a', 'bash', { command: 'yarn test' })),
+      row(13, result('a', 'bash', 'Exit code 1: EPERM', true)),
+      row(14, call('b', 'bash', { command: 'yarn test' })),
+      row(20, result('b', 'bash', 'ok', false)),
+      row(21, result('gone', 'read', 'ENOENT', true)),
+    ]),
+  ]);
+  assert.equal(unreadableLines, 0);
+  assert.match(text, /\[T1 CALL bash L3\]\n\{"command":"yarn test"\}/u);
+  assert.match(text, /\[RESULT bash FAILED L4, \+12\.0s\]\nExit code 1: EPERM/u);
+  assert.match(text, /\[T2 CALL bash L5, \+1\.0s\]/u, 'the retry is its own turn');
+  assert.match(text, /\[RESULT bash L6, \+6\.0s\]\nok/u);
+  assert.match(text, /\[RESULT read FAILED L7/u, 'a result without its call still names its tool');
+});
+
 test('a digest over the cap marks the omission, keeps failed results and reports its full size', () => {
   const records = Array.from({ length: 200 }, (_, i) => [
     claudeCall(`t${i}`, `step ${i} ${'c'.repeat(200)}`),

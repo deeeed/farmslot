@@ -396,7 +396,7 @@ async function awaitAnswer(
   const quoted =
     conversation &&
     provider &&
-    scrubDebriefText(debriefConversation(provider, conversation), options);
+    scrubDebriefText(debriefConversation(provider, conversation.transcript), options);
   if (!provider || !quoted)
     return settleTaskDebrief(
       request,
@@ -417,10 +417,7 @@ async function awaitAnswer(
   if (dispatch?.taskDebrief?.status !== 'submitted')
     throw new Error('Task debrief dispatch intent was superseded.');
   try {
-    const text = await askDebriefProvider(
-      provider,
-      debriefQuestion(provider, request.prompt, quoted),
-    );
+    const text = await askDebriefProvider(provider, debriefQuestion(request.prompt, quoted));
     if (Buffer.byteLength(text) > 128 * 1024)
       return settleTaskDebrief(request, 'failed', 'The worker answer exceeded the response limit.');
     const value: unknown = JSON.parse(text);

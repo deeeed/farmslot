@@ -201,6 +201,7 @@ for (const [name, actual, expected] of [
       benchComparisonGet: Methods.EVAL_BENCH_COMPARISON_GET,
       experimentCreate: Methods.EVAL_EXPERIMENT_CREATE,
       trialStart: Methods.EVAL_TRIAL_START,
+      trialDebrief: Methods.EVAL_TRIAL_DEBRIEF,
       trialResultGet: Methods.EVAL_TRIAL_RESULT_GET,
       suiteCapGet: Methods.EVAL_SUITE_CAP_GET,
       suiteCapUpdate: Methods.EVAL_SUITE_CAP_UPDATE,

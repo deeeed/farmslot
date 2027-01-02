@@ -49,6 +49,7 @@ const { withRunSessionUsageContext } = await import('../runtime/run-session-usag
 const { getRun, updateRun } = await import('../runs/store.js');
 const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief } =
   await import('./post-freeze-debrief.js');
+const { routeRunMethod } = await import('../server/run-route.js');
 const { frozenTrial } = await import('./post-freeze-debrief.test-support.js');
 
 const experimentOf = (runId: string) => getRun(runId)!.engineState!.evalExperiment!;
@@ -360,4 +361,101 @@ test('a start resumes a recent debrief that never reached its provider call', as
   resumePostFreezeDebriefs();
   await requestPostFreezeDebrief(run.id);
   assert.equal((await interviews()).length, 1);
+});
+
+const debriefRpc = async (params: unknown) => {
+  const routed = await routeRunMethod('eval.trial.debrief', params, {
+    emit: () => {},
+    broadcast: () => {},
+    callerConnected: () => true,
+  });
+  assert.ok(routed.handled);
+  return routed.value;
+};
+
+test('eval.trial.debrief debriefs a finished trial that never asked, once, and changes nothing else', async (t) => {
+  slot = { current_run_id: null, handoff_run_id: null, cleanup_run_id: 'pending' };
+  const { run, interviews } = await frozenTrial(t, { slotId: 'slot-1' });
+  const { id: runId } = run;
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    return ANSWER;
+  };
+  assert.deepEqual(await debriefRpc({ runId }), {
+    runId,
+    status: 'skipped',
+    reason: 'the run is still completing',
+  });
+  updateRun(runId, { status: 'done', completedAt: new Date().toISOString() });
+  assert.deepEqual(await debriefRpc({ runId }), {
+    runId,
+    status: 'skipped',
+    reason: 'its package is not final',
+  });
+  await finalizeEvalResultPackageForRun(getRun(runId)!);
+  slot = { ...slot, cleanup_run_id: runId };
+  assert.deepEqual(await debriefRpc({ runId }), { runId, status: 'waiting', slotId: 'slot-1' });
+  assert.equal(calls, 0);
+  slot = { current_run_id: 'next', handoff_run_id: null };
+
+  const { packagePath, trialId, blind } = experimentOf(runId);
+  const files = [packagePath, blind!.firstOutput!.diffPath];
+  const read = () => Promise.all(files.map((file) => readFile(file, 'utf8')));
+  const before = [structuredClone(getRun(runId)), structuredClone(slot), await read()];
+  // An automatic request still queued for the same trial must not swallow the operator's.
+  const automatic = requestPostFreezeDebrief(runId);
+  assert.deepEqual(await debriefRpc({ runId }), { runId, status: 'queued' });
+  await automatic;
+  await requestPostFreezeDebrief('unknown-run');
+  assert.deepEqual([getRun(runId), slot, await read()], before);
+  assert.equal((await interviews()).length, 1);
+  for (const params of [{ runId }, { trialId }])
+    assert.deepEqual(await debriefRpc(params), {
+      runId,
+      status: 'recorded',
+      file: '001-debrief.md',
+    });
+  await requestPostFreezeDebrief('unknown-run');
+  assert.equal(calls, 1);
+});
+
+test('eval.trial.debrief does not repeat a failed attempt and refuses what it cannot debrief', async (t) => {
+  const trial = async () => {
+    const { run } = await frozenTrial(t);
+    updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+    await finalizeEvalResultPackageForRun(getRun(run.id)!);
+    return run.id;
+  };
+  const errors = t.mock.method(console, 'error', () => {});
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    throw new Error('usage limit reached');
+  };
+  const runId = await trial();
+  assert.deepEqual(await debriefRpc({ runId }), { runId, status: 'queued' });
+  await requestPostFreezeDebrief('unknown-run');
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /failed: usage limit reached/u);
+  assert.deepEqual(await debriefRpc({ runId }), {
+    runId,
+    status: 'skipped',
+    reason: 'its debrief was already attempted',
+  });
+  assert.equal(calls, 1);
+
+  const unretained = await trial();
+  updateRun(unretained, {
+    agentContexts: getRun(unretained)!.agentContexts!.map((context) => ({
+      ...context,
+      runnerSessionArchive: undefined,
+    })),
+  });
+  await assert.rejects(debriefRpc({ runId: unretained }), /No worker transcript was retained/u);
+  const { trialId } = experimentOf(runId);
+  assert.equal(experimentOf(unretained).trialId, trialId);
+  await assert.rejects(debriefRpc({ trialId }), /names several runs/u);
+  for (const params of [undefined, {}, { runId: ' ' }, { runId, trialId }, { run: runId }])
+    await assert.rejects(debriefRpc(params), { code: 'EVAL_TRIAL_DEBRIEF_INVALID' });
+  await assert.rejects(debriefRpc({ runId: 'unknown-run' }), /run not found/u);
 });

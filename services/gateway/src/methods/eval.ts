@@ -961,7 +961,7 @@ async function startTrial(
     evalExperiment: {
       ...reviewOverride,
       ...libraries,
-      ...(params.postFreezeDebrief ? { postFreezeDebrief: true as const } : {}),
+      ...(params.postFreezeDebrief === false ? {} : { postFreezeDebrief: true as const }),
       ...((params.candidateTemplatePath || reviewInput) && templateResolution.executionTemplate
         ? {
             candidateTemplate: {
