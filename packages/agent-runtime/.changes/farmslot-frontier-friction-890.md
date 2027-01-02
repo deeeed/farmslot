@@ -1,0 +1,6 @@
+- `./mark N --detach` runs a step's `[DETERMINISTIC]` command in the background and `./mark status N` reads it (exit 0 marked, 1 not marked, 3 running), so a worker's shell timeout cannot kill a long local check.
+- Marking a deterministic step prints the ESLint warnings of its log, by rule and count.
+- `./mark N` refuses `Rerun proof or record no-rerun` while the source changed after the selected recipe run and no newer `artifacts/no-rerun.md` covers the change.
+- Each numbered mark warns about an earlier `[PROOF]` file edited after its step was marked.
+- `artifact-check` refuses an `evidence-manifest.json` whose `after` or `standalone` capture comes from another recipe run than the selected one or one named in `no-rerun.md`.
+- `TASK.md` writes the `recipe-quality feedback`, `ac` and `artifact-check` commands with double-quoted paths.

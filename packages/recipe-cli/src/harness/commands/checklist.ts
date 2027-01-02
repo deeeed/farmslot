@@ -237,10 +237,14 @@ function terminalSignalStatus(taskDir: string, overrides: ChecklistTargetOverrid
 function preserveTerminalSignal(
   taskDir: string,
   step: string | undefined,
+  forwarded: string[],
   overrides: ChecklistTargetOverrides,
 ): number | null {
   const stepNumber = numericMarkStep(step);
   if (step !== 'start' && stepNumber === null) return null;
+  // The mark script applies the same rule in the background process that runs the step's command;
+  // answering here would run that command in the foreground.
+  if (forwarded.includes('--detach')) return null;
 
   const status = terminalSignalStatus(taskDir, overrides);
   if (!status) return null;
@@ -365,7 +369,7 @@ export async function handleChecklist(
       return EXIT.usage;
     }
   }
-  const preserved = preserveTerminalSignal(resolvedTaskDir, step, targetOverrides);
+  const preserved = preserveTerminalSignal(resolvedTaskDir, step, forwarded, targetOverrides);
   if (preserved !== null) return preserved;
   const gates = options.stepGates ?? [];
   if (step === 'sub' && forwarded[2] === 'complete') {

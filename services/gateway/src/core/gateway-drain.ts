@@ -2,8 +2,9 @@
 //
 // A drain holds new disruptive pipeline steps (prepare, dispatch, review, complete and
 // finalize/publish: complete resets the slot and can mutate the PR)
-// gateway-wide or for one machine, and counts the ones still in flight. Monitoring runs,
-// queued runs and Chat sessions never enter the census. Every drain carries a TTL so a
+// gateway-wide or for one machine, and counts the ones still in flight, with the slot releases
+// of runs that already ended and the eval debrief being asked for. Monitoring runs, queued runs
+// and Chat sessions never enter the census. Every drain carries a TTL so a
 // caller that crashed mid-deploy cannot leave admissions closed.
 import { randomUUID } from 'node:crypto';
 
@@ -15,6 +16,7 @@ import {
   PipelineSteps as S,
 } from '@farmslot/protocol';
 
+import { loadSlotVars } from './config.js';
 import { GatewayMethodError } from './method-error.js';
 
 const DEFAULT_TTL_SEC = 900;
@@ -161,8 +163,18 @@ export function cancelGatewayDrain(holdId?: string): GatewayDrainStatusResult {
   return gatewayDrainStatus();
 }
 
+/** One row per run, step and machine: a release inside its run's own teardown is one wait. */
+function drainBlockers(): DrainBlocker[] {
+  const rows = new Map<string, DrainBlocker>();
+  for (const blocker of inflight.values()) {
+    const key = JSON.stringify([blocker.runId, blocker.step, blocker.machine]);
+    if (!rows.has(key)) rows.set(key, blocker);
+  }
+  return [...rows.values()];
+}
+
 export function gatewayDrainStatus(): GatewayDrainStatusResult {
-  const blocking = [...inflight.values()];
+  const blocking = drainBlockers();
   return { ...stateOf(gatewayHold), drained: blocking.length === 0, blocking };
 }
 
@@ -228,7 +240,7 @@ export function clearMachineDrainForNodeProcess(machine: string, pid: number): v
 }
 
 export function machineDrainBlockers(machine: string): DrainBlocker[] {
-  return [...inflight.values()].filter((blocker) => blocker.machine === machine);
+  return drainBlockers().filter((blocker) => blocker.machine === machine);
 }
 
 function admissionHoldReason(machine: string | undefined): string | null {
@@ -265,14 +277,52 @@ export async function admitDisruptiveStep(
     await waitForWake(admission.runId, admission.machine).woken;
     if (!admission.stillWanted()) return null;
   }
-  const token = ++nextToken;
-  inflight.set(token, {
+  return countInFlight({
     runId: admission.runId,
     step: admission.step,
     ...(admission.machine ? { machine: admission.machine } : {}),
     startedAt: new Date().toISOString(),
   });
+}
+
+function countInFlight(blocker: DrainBlocker): () => void {
+  const token = ++nextToken;
+  inflight.set(token, blocker);
   return () => {
     inflight.delete(token);
   };
+}
+
+export const SLOT_RELEASE_WORK = 'slot-release';
+
+/**
+ * Count an ended run's slot teardown until it settles, so a restart waits for it. It is never
+ * held: the run is over, and a slot left half released is what a drain is there to prevent.
+ */
+export async function whileSlotReleases<T>(
+  runId: string,
+  slotId: string,
+  release: () => Promise<T>,
+): Promise<T> {
+  const blocker: DrainBlocker = {
+    runId,
+    step: SLOT_RELEASE_WORK,
+    startedAt: new Date().toISOString(),
+  };
+  const settled = countInFlight(blocker);
+  // Counted for its node too: a draining daemon refuses the commands a release still needs. Read
+  // beside the release, which must start at once.
+  void loadSlotVars(slotId).then(
+    ({ machine }) => {
+      blocker.machine = machine;
+    },
+    (error: unknown) =>
+      // The release reports its own slot failure; a gateway drain still counts it.
+      console.warn(`[drain] release of ${slotId} has no known node: ${(error as Error).message}`),
+  );
+  try {
+    return await release();
+  } finally {
+    settled();
+  }
 }

@@ -1,6 +1,7 @@
 // Opt-in isolated proof: what a refused COMPLETE does to the slot of a blind trial, of a trial
 // whose evidence cannot be copied, of an ordinary run, and of a trial whose recording does not
-// fit the local spool while its archive volume is unmounted. Real engine, store, RPC, Git and
+// fit the local spool while its archive volume is unmounted; and that a trial whose REVIEW fails
+// keeps its slot, so replaying REVIEW still judges the same frozen output. Real engine, store, RPC, Git and
 // tmux panes (its own server) on a disposable root; no model.
 //
 // Run from services/gateway:
@@ -21,7 +22,13 @@ import { createNativeProofFixture } from '../runtime/native-proof-fixture.live-s
 
 const PROJECT = 'trial-refusal-proof';
 // The last case moves the store to the capped spool, so it stays last.
-const CASES = ['trial', 'trial-without-evidence', 'ordinary', 'trial-over-quota'] as const;
+const CASES = [
+  'trial',
+  'trial-without-evidence',
+  'ordinary',
+  'trial-review-failed',
+  'trial-over-quota',
+] as const;
 const NOTES = 'What the worker found.\n';
 const WORKER_START_MS = 15_000;
 
@@ -92,7 +99,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
       default_branch: 'main',
       paths: { runtime_dir: '.agent', artifact_dir: '.task' },
       hooks: {},
-      review: { enabled: false },
+      review: { enabled: true, runner: 'codex', model: 'gpt-5.5', effort: 'high' },
     }),
   );
   await writeFile(
@@ -130,10 +137,13 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
     }),
   );
   const fixture = await createNativeProofFixture(t, root);
-  const { createRun, updateRun } = await import('../runs/store.js');
+  const { createRun, getRun, updateRun } = await import('../runs/store.js');
   const { readSlotRow, updateSlotStatus } = await import('../core/index.js');
   const { getOrchestratorTaskRoot } = await import('../core/config.js');
   const { initRunEngine, startRun } = await import('./orchestrator.js');
+  const { resolveWorkerTerminalContract } = await import('../tasks/worker-terminal-contract.js');
+  const { freezeBlindTrialFirstOutput } = await import('../evals/blind-trial.js');
+  const { freezeEvalWorkerFacts } = await import('./eval-worker-facts.js');
   const { readOptionalRetainedRunText } = await import('../run-completion/retained-artifacts.js');
   const { writeResultPackageManifest } = await import('../evals/package-store.js');
   const { makeEvalResultPackage } = await import('./test-fixtures.js');
@@ -157,7 +167,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
       project: PROJECT,
       flowType: 'dev',
       mode: 'autonomous',
-      ticketOrPr: `FIXTURE-${slotId}`,
+      ticketOrPr: `fixture/${slotId}#1`,
       slotId,
       runner: 'pi',
       model: 'fixture',
@@ -172,6 +182,18 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
     const task = path.join(getOrchestratorTaskRoot(PROJECT), 'dev', run.id, 'TASK.md');
     await mkdir(path.dirname(task), { recursive: true });
     await writeFile(task, '# Refused completion fixture\n');
+    await mkdir(path.join(path.dirname(task), 'inputs'));
+    await writeFile(
+      path.join(path.dirname(task), 'inputs/worker-terminal-contract.json'),
+      JSON.stringify({
+        ...resolveWorkerTerminalContract(null, 'dev', { mode: 'autonomous' }),
+        recordedEvidenceContractVersion: 1,
+      }),
+    );
+    await writeFile(
+      path.join(path.dirname(task), 'inputs/handoff.json'),
+      JSON.stringify({ attemptId: run.id, project: PROJECT, flow: 'dev' }),
+    );
     const packagePath = path.join(root, 'evals', slotId, 'artifacts/packages/candidate.json');
     await writeResultPackageManifest(
       packagePath,
@@ -194,7 +216,10 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
                 packagePath,
                 candidateStrategyFingerprint: 'fixture',
                 trialId: slotId,
-                review: false as const,
+                // A reviewer that cannot launch: its runner does not support the model.
+                ...(slotId === 'trial-review-failed'
+                  ? { reviewRunner: 'codex', reviewModel: 'opus' }
+                  : { review: false as const }),
                 blind: {
                   version: 1 as const,
                   executionPolicy: 'normal-slot' as const,
@@ -211,7 +236,10 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
         : {}),
       steps: FLOW_STEPS.dev.map((name, at) => ({
         name,
-        status: at < FLOW_STEPS.dev.indexOf('complete') ? 'done' : 'pending',
+        status:
+          at < FLOW_STEPS.dev.indexOf(slotId === 'trial-review-failed' ? 'review' : 'complete')
+            ? 'done'
+            : 'pending',
       })),
     });
     // The worker is still open in its pane when COMPLETE is refused, as a dispatch leaves it.
@@ -237,7 +265,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
           runId: run.id,
           role: 'primary',
           label: 'Primary',
-          status: 'working',
+          status: slotId === 'trial-review-failed' ? 'complete' : 'working',
           slotId,
           runner: 'pi',
           target: { session: slotId, window: 'dev', paneId, target: `${slotId}:dev` },
@@ -267,7 +295,32 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
         );
       }
     }
+    // The worker's turn ended and its output was frozen; its process is still open.
+    if (slotId === 'trial-review-failed') {
+      await freezeBlindTrialFirstOutput(run.id);
+      await freezeEvalWorkerFacts(getRun(run.id)!, {
+        readEvalWorkerProgress: async () => ({ kind: 'idle' }),
+      });
+    }
     await startRun(run.id);
+    if (slotId === 'trial-review-failed') {
+      const { run: failed } = await fixture.client.call<{ run: Run }>(Methods.RUN_GET, {
+        runId: run.id,
+      });
+      const frozen = failed.engineState?.evalExperiment?.blind?.firstOutput;
+      assert.ok(frozen, failed.error ?? 'the first output was not frozen');
+      // The worker writes on after the freeze; the replay must not pick that up.
+      await writeFile(path.join(repo, 'source.ts'), 'export const answer = 3;\n');
+      await fixture.client.call(Methods.RUN_REPLAY_STEP, { runId: run.id, stepName: 'review' });
+      // The fixture leaves engine starts to the test.
+      await startRun(run.id);
+      const { run: replayed } = await fixture.client.call<{ run: Run }>(Methods.RUN_GET, {
+        runId: run.id,
+      });
+      assert.ok((replayed.engineState?.generation ?? 0) > (failed.engineState?.generation ?? 0));
+      assert.equal(replayed.error, failed.error, 'the replay reached the reviewer again');
+      assert.deepEqual(replayed.engineState?.evalExperiment?.blind?.firstOutput, frozen);
+    }
     const { run: refused } = await fixture.client.call<{ run: Run }>(Methods.RUN_GET, {
       runId: run.id,
     });
@@ -309,7 +362,15 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
     NOTES,
     'the report was copied; the recording was not',
   );
-  for (const slotId of ['trial-without-evidence', 'ordinary', 'trial-over-quota'] as const) {
+  const judged = rows['trial-review-failed'];
+  assert.match(String(judged.error), /'codex' does not support model 'opus'/);
+  assert.match(String(judged.firstOutput), /\+export const answer = 2;/);
+  for (const slotId of [
+    'trial-without-evidence',
+    'ordinary',
+    'trial-review-failed',
+    'trial-over-quota',
+  ] as const) {
     const held = rows[slotId];
     assert.equal(held.holdsSlot, true, slotId);
     assert.equal(held.owner, held.runId, slotId);

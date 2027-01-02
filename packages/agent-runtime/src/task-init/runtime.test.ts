@@ -14,6 +14,7 @@ import {
   ensureTaskRuntime,
   refreshTaskAcceptanceInputs,
 } from './index.js';
+import { installedTaskCommands } from './runtime-command.js';
 
 test('a producer-built handoff without criteria can gain criteria on refresh', () => {
   const handoff = buildHandoffMetadata({
@@ -352,6 +353,11 @@ test('Farm-only shape guidance uses its supplied task helper and never changes s
     document,
     /node \/retained\/runtime\/farmslot-agent\.mjs recipe-quality feedback --task "\.task\/proof"/,
   );
+  // Double quotes, so a path written with a variable still expands in the worker's shell.
+  const retained = installedTaskCommands(() => '$FARMSLOT_HOME/task pins/farmslot-agent.mjs');
+  const entry = 'node "$FARMSLOT_HOME/task pins/farmslot-agent.mjs"';
+  assert.equal(retained.RECIPE_QUALITY_FEEDBACK_CMD, `${entry} recipe-quality feedback`);
+  assert.equal(retained.AC_CMD, `${entry} ac`);
   assert.match(document, /Without that gate, completion still refuses/);
   assert.match(document, /leave a passing recipe as it is, whatever those scores say/);
   assert.match(document, /Rerun proof only for a registered worker AC it reports missing/);

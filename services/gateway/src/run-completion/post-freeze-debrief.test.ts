@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
@@ -466,6 +467,44 @@ test('a slot row that vanishes during the call neither loses the answer nor pays
   assert.equal((await interviews()).length, 1);
 });
 
+test('eval.trial.debrief reports text that redaction refuses as failed, and never queues it again', async (t) => {
+  const key = ['-----BEGIN RSA', 'PRIVATE KEY-----'].join(' ');
+  const errors = t.mock.method(console, 'error', () => {});
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    return `${ANSWER}\n${key}\n`;
+  };
+  const refusedAnswer = await endedTrial(t);
+  const refusedPrompt = await endedTrial(t, undefined, { verdict: 'pass', issues: [key] });
+  for (const [{ run, interviews }, reason] of [
+    [refusedPrompt, 'The debrief prompt did not clear redaction.'],
+    [refusedAnswer, 'The debrief answer did not clear redaction.'],
+  ] as const) {
+    const { id: runId } = run;
+    const before = structuredClone(getRun(runId));
+    assert.deepEqual(await debriefRpc({ runId }), { runId, status: 'queued' });
+    await requestPostFreezeDebrief('unknown-run');
+    for (let again = 0; again < 2; again += 1)
+      assert.deepEqual(await debriefRpc({ runId }), { runId, status: 'failed', reason });
+    assert.deepEqual(await interviews(), []);
+    assert.deepEqual(getRun(runId), before);
+  }
+  assert.equal(calls, 1, 'a refused prompt is never sent');
+  assert.equal(errors.mock.calls.length, 2);
+  // The provider's own words are redacted before they are kept.
+  const { run } = await endedTrial(t);
+  answer = async () => {
+    throw new Error(`cannot read ${homedir()}/.claude\n${key}`);
+  };
+  await requestPostFreezeDebrief(run.id);
+  assert.deepEqual(await debriefRpc({ runId: run.id }), {
+    runId: run.id,
+    status: 'failed',
+    reason: 'The debrief failed and its error text did not clear redaction.',
+  });
+});
+
 test('eval.trial.debrief does not repeat a failed attempt and refuses what it cannot debrief', async (t) => {
   const trial = async () => {
     const { run } = await frozenTrial(t);
@@ -485,8 +524,8 @@ test('eval.trial.debrief does not repeat a failed attempt and refuses what it ca
   assert.match(String(errors.mock.calls[0]?.arguments[0]), /failed: usage limit reached/u);
   assert.deepEqual(await debriefRpc({ runId }), {
     runId,
-    status: 'skipped',
-    reason: 'its debrief was already attempted',
+    status: 'failed',
+    reason: 'usage limit reached',
   });
   assert.equal(calls, 1);
 

@@ -25,8 +25,7 @@ import { modelApi } from './claude-model-api.test-support.js';
 import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
-const REF_REFUSED =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
+const REF_REFUSED = 'Operation not permitted: *-ref checkouts are blocked in blind evals, and `';
 
 type Trial = ReturnType<typeof trial>;
 

@@ -121,16 +121,22 @@ export function isArchivableRun(
   return isTerminalRunStatus(run.status) || isSettledBlockedRun(run);
 }
 
-/** The failed COMPLETE or FINALIZE step that recorded a refused completion prerequisite. */
+/**
+ * The failed step whose run keeps its worker and slot: a COMPLETE or FINALIZE that recorded a
+ * refused completion prerequisite, or the REVIEW of an eval trial whose frozen first output can
+ * still be judged by replaying it.
+ */
 export function refusedCompletionStep(
   run: Pick<Run, 'status'> & Partial<Pick<Run, 'steps'>>,
 ): RunStep | undefined {
   if (run.status !== 'failed' && run.status !== 'needs-decision') return undefined;
   return run.steps?.find(
     (step) =>
-      (step.name === PipelineSteps.COMPLETE || step.name === PipelineSteps.FINALIZE) &&
       step.status === 'failed' &&
-      step.outputs?.gatePrerequisiteRefusal !== undefined,
+      (step.name === PipelineSteps.REVIEW
+        ? run.status === 'failed' && step.outputs?.frozenReviewRefusal !== undefined
+        : (step.name === PipelineSteps.COMPLETE || step.name === PipelineSteps.FINALIZE) &&
+          step.outputs?.gatePrerequisiteRefusal !== undefined),
   );
 }
 

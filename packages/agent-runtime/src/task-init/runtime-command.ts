@@ -30,7 +30,7 @@ export function installedTaskCommands(mapPath?: (file: string) => string): {
   BRANCH_UPDATE_SCRIPT: string;
 } {
   const file = path.join(packageRoot, 'bin/farmslot-agent.mjs');
-  const entry = `node ${mapPath ? quoteTaskPath(mapPath(file)) : quoteMarkCommandWord(file)}`;
+  const entry = `node ${quoteMarkCommandWord(mapPath ? mapPath(file) : file)}`;
   const branchScript = path.join(packageRoot, 'scripts/branch-update.mjs');
   return {
     AC_CMD: `${entry} ac`,

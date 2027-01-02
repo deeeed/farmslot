@@ -14,13 +14,14 @@ const {
   resolveWorkerTerminalArtifactPath,
   shouldAssertRecipeAttemptSelected,
   shouldEnforceRecipeContract,
-  deterministicChecks,
 } = require('./worker-terminal-contract.cjs');
 const {
   parseTaskDirMarkArgs,
   terminalContractInputForChecklist,
 } = require('./checklist-target.cjs');
 const proofArtifacts = require('./proof-artifacts.cjs');
+const deterministicMark = require('./deterministic-mark.cjs');
+const { rerunRefusal } = require('./evidence-selection.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 const { endUnattendedRunOnRefusal } = require('./unattended-refusal.cjs');
 const {
@@ -47,7 +48,7 @@ const {
 } = require('./subtask-unit.cjs');
 
 const START_COMMANDS = new Set(['start']);
-const OPERATOR_COMMANDS = new Set(['wait', 'resume']);
+const OPERATOR_COMMANDS = new Set(['wait', 'resume', 'status']);
 const TERMINAL_COMMANDS = new Set(['complete', 'no-change', 'blocked']);
 const NO_CHANGE_REPORT = path.join('artifacts', 'no-change-report.md');
 const LEARNINGS_ARTIFACT = path.join('artifacts', 'learnings.md');
@@ -90,6 +91,8 @@ function printHelp() {
       '  ./mark N --reason "<what you found>" records a note on a step you did do — a judgement call',
       '  worth keeping, such as an exit-early step whose check found the bug still reproduces. The step',
       '  stays done; only --skip waives one, and the two cannot be given together.',
+      "  ./mark N --detach runs a step's [DETERMINISTIC] command in the background, so a limit on one shell",
+      '  call cannot kill it; ./mark status N reads it: exit 0 marked, 1 not marked, 3 still running.',
       'Existing evidence manifests are validated before progress or success marks, with field errors on refusal.',
       'Operator: ./mark wait --who "name" --reason "..."; ./mark resume clears the wait without marking a row.',
       'Child units: ./mark sub start <id> --step N --from <path|inline:text>, then ./mark sub <id> <rows> | complete [--report PATH] [--mark-last | --rows <rows>] | blocked --reason "..." | status.',
@@ -154,6 +157,15 @@ function resolveMarkInvocation(rawArgs) {
 
 const args = process.argv.slice(2);
 const { taskPath, signalPath, stepRaw, rest } = resolveMarkInvocation(args);
+
+const detachedExit = deterministicMark.detachedMarkExit({
+  taskPath,
+  signalPath,
+  stepRaw,
+  rest,
+  script: __filename,
+});
+if (detachedExit !== null) process.exit(detachedExit);
 
 const opts = {};
 for (let i = 0; i < rest.length; i += 1) {
@@ -632,8 +644,8 @@ function buildSignalUpdate(
 }
 
 function resolveTarget(taskPath, stepNumber, markLast) {
-  const original = fs.readFileSync(taskPath, 'utf8');
-  const parsed = parseChecklist(original);
+  let original = fs.readFileSync(taskPath, 'utf8');
+  let parsed = parseChecklist(original);
   let item = null;
   if (stepNumber != null) {
     item = parsed.items.find((entry) => entry.stepNumber === stepNumber) ?? null;
@@ -645,7 +657,6 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     const unchecked = parsed.items.filter((entry) => !entry.checked);
     item = unchecked.length ? unchecked[unchecked.length - 1] : null;
   }
-  let updated = original;
   if (item) {
     // Also covers `--mark-last`: the parent must not tick a box whose child is
     // still open, whichever way the row was chosen.
@@ -688,7 +699,9 @@ function resolveTarget(taskPath, stepNumber, markLast) {
       // none. Re-marking an already-checked row stays idempotent: completion,
       // not this path, judges evidence that went away.
       if (skipReason === null) {
-        const pending = proofArtifacts.pending(dir, checklist, item.stepNumber, contract);
+        const pending =
+          proofArtifacts.pending(dir, checklist, item.stepNumber, contract) ??
+          rerunRefusal(dir, item);
         if (pending) {
           console.error(pending);
           process.exit(1);
@@ -698,14 +711,20 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     try {
       // A deterministic step cannot be optional, so a skip never reaches a
       // declared command: this runs for the step that declares one, or nothing.
-      deterministicChecks.execute(dir, checklist, item.stepNumber);
+      if (deterministicMark.execute(dir, checklist, item.stepNumber))
+        ({ original, parsed, item } = deterministicMark.rereadAfterCommand(
+          taskPath,
+          signalPath,
+          item,
+          !terminalCommand,
+        ));
     } catch (error) {
       console.error(error.message);
       process.exit(1);
     }
     const nextLines = [...parsed.lines];
     markStepInLines(nextLines, item);
-    updated = nextLines.join('\n');
+    const updated = nextLines.join('\n');
     if (updated !== original) atomicWrite(taskPath, updated);
   }
   return item
@@ -873,7 +892,16 @@ function assertEvidenceManifests() {
 if (stepNumber != null || terminalCommand === 'complete' || terminalCommand === 'no-change') {
   assertEvidenceManifests();
 }
-if (stepNumber != null) warnLearnings(taskDir);
+if (stepNumber != null) {
+  warnLearnings(taskDir);
+  proofArtifacts.warnLateProof({
+    taskDir,
+    checklist: path.basename(taskPath),
+    contract: loadTerminalContract(taskDir, taskPath),
+    signalFile: path.basename(signalPath),
+    exceptStep: stepNumber,
+  });
+}
 
 /**
  * A step owned by a child unit belongs to that child until it is settled

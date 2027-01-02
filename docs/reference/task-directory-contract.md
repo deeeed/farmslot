@@ -264,11 +264,15 @@ or resolve publication gates.
 
 `<project>/project.json` may set `ci.local_check` to a nonempty portable shell command. The built-in project uses `yarn ci:local`; the repository quality job calls the same script. Its guard list is shared, formatting is scoped to changed files when Git supplies a base, and tests requiring a tmux server remain CI-only.
 
-The shared task writer freezes each declaration under the `deterministicChecks` field in `<task>/inputs/worker-terminal-contract.json`, with `checklist`, `stepNumber`, `reference` and the resolved `command`. Task-init callers supply command references through their existing `vars`. Missing command references or malformed declarations refuse initialization. No new mark flags or top-level SDK functions are added.
+The shared task writer freezes each declaration under the `deterministicChecks` field in `<task>/inputs/worker-terminal-contract.json`, with `checklist`, `stepNumber`, `reference` and the resolved `command`. Task-init callers supply command references through their existing `vars`. Missing command references or malformed declarations refuse initialization. No top-level SDK functions are added.
 
 Implementation checklists MUST declare `[DETERMINISTIC: ci.local_check]` for code validation.
 Workers MUST call `./mark N` and inspect failures rather than selecting or launching
-commands. The frozen script MUST select changed files and affected tests rather
+commands. A command that can outlast one shell call (Claude Code ends a Bash call after 600
+seconds) SHOULD run as `./mark N --detach`, which returns at once; `./mark status N` then reads
+it and exits `0` when the step is marked, `1` when it is not and `3` while the command runs.
+A mark of a deterministic step prints the ESLint warnings of its log by rule, with their
+counts. The frozen script MUST select changed files and affected tests rather
 than a full suite. Reviewers MUST only read existing CI results, receipts and logs.
 The retired `CI_PARITY_STEP` placeholder MUST NOT be used.
 
@@ -281,7 +285,17 @@ MUST re-mark the step to restate the claim over repaired evidence. A declared pa
 MUST resolve inside the task directory; one that resolves elsewhere through a
 symlink MUST be refused. Completion MUST inspect only the declarations of the
 checklist that is completing. A step without a declaration keeps its existing
-behaviour (ADR-064 Amendment 5).
+behaviour (ADR-064 Amendment 5). Every later `./mark N` warns on stderr about an
+earlier step whose declared proof changed after its mark, so it is repaired before completion.
+
+`./mark N` MUST refuse the row labelled `Rerun proof or record no-rerun` while the source
+changed after the selected recipe run started (a newer commit, or an edited file) and no
+affirmative `artifacts/no-rerun.md` is at least as new as that change.
+
+Outside QA, completion MUST refuse an `evidence-manifest.json` whose `after`, `standalone` or
+`videos.after` capture sits in another `artifacts/recipe-runs/<run>` than the selected one,
+unless an affirmative no-rerun decision names that run. A `before` capture and files outside
+`recipe-runs/` (frames cut from a video, manual captures) are not checked.
 
 Steps MUST be claimed in order: `./mark N` MUST be refused while any earlier step
 is unchecked, deterministic steps included, and completion MUST refuse a checklist

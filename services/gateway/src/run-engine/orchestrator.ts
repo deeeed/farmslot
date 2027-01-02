@@ -128,6 +128,7 @@ import { normalizeEvalReplayForTaskWrite } from './eval-replay-normalization.js'
 import { cleanupSlotAfterRunFailure } from './failed-run-slot-cleanup.js';
 import { executeFinalizeStep } from './finalize-step.js';
 import { executeFindSlotStep } from './find-slot-step.js';
+import { frozenReviewRefusal, withoutTeardown } from './frozen-review-hold.js';
 import { teardownGateHeldAgentsIfNeeded } from './gate-held-lifecycle.js';
 import {
   buildNoChangeGateInputs,
@@ -351,6 +352,8 @@ async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void>
   requireSlotReleased(run, await releaseCompletedRunSlot(run));
 }
 
+const keepRunSlot = () => withoutTeardown(terminalCollaborators(Events.RUN_UPDATED, null));
+
 const refusedCompletion = createRefusedCompletion({
   transition: routeAndRecordTerminalTransition,
   takeRelease: (runId, generation) => takePendingTerminalSlotRelease(runId, generation),
@@ -359,11 +362,7 @@ const refusedCompletion = createRefusedCompletion({
       Events.RUN_UPDATED,
       terminalSlotCleanup(release, failedRunSlotCleanupEffect('refused trial completion')),
     ),
-  keepSlot: () => ({
-    ...terminalCollaborators(Events.RUN_UPDATED, null),
-    cleanupEvalHarness: null,
-    cleanupWorkspace: null,
-  }),
+  keepSlot: keepRunSlot,
   waitForSlotNode: async (slotId) => {
     const machine = await absentExecutionNode(slotId);
     if (machine) await waitForExecutionNode(machine);
@@ -1210,8 +1209,10 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
       const partialIO = stepPartialIO.get(runId);
       stepPartialIO.delete(runId);
       const { failedCommand, failedPhase, failureKind } = failure;
+      const frozenReview = frozenReviewRefusal(getRun(runId), stepName);
       const failureOutputs = {
         ...partialIO?.outputs,
+        ...frozenReview,
         ...(failedCommand ? { failedCommand } : {}),
         ...(failedLogPath ? { failedLogPath } : {}),
         ...(failedPhase ? { failedPhase } : {}),
@@ -1256,7 +1257,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
       // This run never owned the slot, so it owes no teardown — and a release a
       // step recorded is not its to perform either. Dropped explicitly so it
       // cannot leak to a later generation.
-      if (claimRefused) takePendingTerminalSlotRelease(runId, myGen);
+      if (claimRefused || frozenReview) takePendingTerminalSlotRelease(runId, myGen);
       const failureCleanup = claimRefused
         ? null
         : terminalSlotCleanup(
@@ -1288,7 +1289,9 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
             durationMs: Date.now() - new Date(failedRun.createdAt).getTime(),
           },
         },
-        collaborators: terminalCollaborators(Events.RUN_UPDATED, failureCleanup),
+        collaborators: frozenReview
+          ? keepRunSlot()
+          : terminalCollaborators(Events.RUN_UPDATED, failureCleanup),
       });
       return;
     }

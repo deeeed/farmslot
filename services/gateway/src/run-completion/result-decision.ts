@@ -13,6 +13,7 @@ import {
   isStaleReceiptSendBackHold,
   pendingResultDecision,
   PipelineSteps,
+  refusedCompletionStep,
   RESULT_DECISION_ACTION_LABELS,
   type ResultDecisionActionId,
   type ResultDecisionActionState,
@@ -62,8 +63,12 @@ export class ResultDecisionHoldError extends Error {
   }
 }
 
-/** The ADR-065 Amendment 7 predicate, with this run's push or commit requirement. */
+/**
+ * The ADR-065 Amendment 7 predicate, with this run's push or commit requirement. A trial held
+ * with its frozen output waits for a REVIEW replay, not for a person's decision.
+ */
 export function runDeliveredResult(run: Run): boolean {
+  if (refusedCompletionStep(run)?.name === PipelineSteps.REVIEW) return false;
   return hasDeliveredResult(run, completionVerificationMode(run));
 }
 

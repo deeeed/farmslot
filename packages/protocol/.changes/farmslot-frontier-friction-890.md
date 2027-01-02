@@ -1,0 +1,2 @@
+- `eval.trial.debrief` can answer `failed` with a reason.
+- `refusedCompletionStep` also returns the failed review of an eval trial that holds its frozen output.

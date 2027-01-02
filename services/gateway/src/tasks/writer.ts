@@ -464,7 +464,7 @@ const INTERACTIVE_DEV_CHECKLIST = [
   'Write artifacts/approach.md — affected files, implementation plan, validation plan',
   'HUMAN GATE — present the approach and wait for the operator',
   'Implement the approved change',
-  'Changed-file CI [DETERMINISTIC: ci.local_check] — call ./mark 5; the engine runs its frozen command. Read failures and fix them; do not launch validation yourself',
+  'Changed-file CI [DETERMINISTIC: ci.local_check] — call ./mark 5; the engine runs its frozen command. If it may outlast your shell call, use ./mark 5 --detach and ./mark status 5. Read failures and fix them; do not launch validation yourself',
   'HUMAN GATE — present the diff and validation for review',
   'Write artifacts/report.md and artifacts/learnings.md',
   'After explicit publication approval, create/push the PR and hand off with mark complete; otherwise wait for the operator completion action',

@@ -185,6 +185,8 @@ export type EvalTrialDebriefResult = { runId: string } & (
   | { status: 'recorded'; file: string }
   /** The slot is not released yet; nothing was queued. */
   | { status: 'waiting'; slotId: string }
+  /** The attempt ended without an interview and is not repeated. `reason` cleared redaction. */
+  | { status: 'failed'; reason: string }
   | { status: 'skipped'; reason: string }
 );
 

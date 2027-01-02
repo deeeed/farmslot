@@ -110,13 +110,13 @@ test('the blind Claude guard leaves the trial directory and the checkout alone',
   );
 });
 
-const REF_DENIED = {
+/** The refusal names the part of the call that matched. */
+const refDenied = (matched: string) => ({
   hookSpecificOutput: {
     ...DENIED.hookSpecificOutput,
-    permissionDecisionReason:
-      'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A',
+    permissionDecisionReason: `Operation not permitted: *-ref checkouts are blocked in blind evals, and \`${matched}\` reaches one; a checklist row that needs one is N/A`,
   },
-};
+});
 
 test('the blind Claude guard refuses a sibling reference to a worker and a reviewer', async (t) => {
   for (const trial of ['1', undefined]) {
@@ -131,26 +131,30 @@ test('the blind Claude guard refuses a sibling reference to a worker and a revie
       writeFileSync(file, 'answer');
     }
     symlinkSync(ref, path.join(cwd, 'link'));
-    await expectAll(
+    const answer = `${ref}/ui/answer.ts`;
+    const parent = path.dirname(ref);
+    const denials: [Call, string][] = [
+      [['Bash', { command: `ls ${ref}/ui | head -40; grep -n "a" -r ${ref}/ui` }], `${ref}/ui`],
+      [['Bash', { command: 'cd .. && rg answer' }], 'rg .'],
+      [['Bash', { command: 'find / -name answer.ts' }], 'find /'],
+      [['Bash', { command: 'ls link' }], 'link'],
+      [['Bash', { command: 'rg answer "../Some App-ref"' }], '../Some App-ref'],
       [
-        ['Bash', { command: `ls ${ref}/ui | head -40; grep -n "a" -r ${ref}/ui | head` }],
-        ['Bash', { command: 'cd .. && rg answer' }],
-        ['Bash', { command: 'ls link' }],
-        ['Bash', { command: 'rg answer "../Some App-ref"' }],
         ['Monitor', { command: 'tail -f ../product-ref/ui/answer.ts' }],
-        ['Read', { file_path: `${ref}/ui/answer.ts` }],
-        ['Read', { file_path: 'link/ui/answer.ts' }],
-        ['Glob', { pattern: '*.ts', path: ref }],
-        ['Glob', { pattern: `${path.dirname(ref)}/**/*.ts` }],
-        ['Glob', { pattern: '*-ref/ui/*', path: '..' }],
-        ['Grep', { pattern: 'answer', path: ref }],
-        ['Grep', { pattern: 'answer', path: path.dirname(ref) }],
-        ['LSP', { operation: 'hover', filePath: `${ref}/ui/answer.ts` }],
-        ['mcp__fs__read_file', { target: `${ref}/ui/answer.ts` }],
-        ['mcp__shell__run', { cmd: `ls ${ref}` }],
+        '../product-ref/ui/answer.ts',
       ],
-      REF_DENIED,
-    );
+      [['Read', { file_path: answer }], answer],
+      [['Read', { file_path: 'link/ui/answer.ts' }], 'link/ui/answer.ts'],
+      [['Glob', { pattern: '*.ts', path: ref }], ref],
+      [['Glob', { pattern: `${parent}/**/*.ts` }], `${parent}/**/*.ts`],
+      [['Glob', { pattern: '*-ref/ui/*', path: '..' }], '../*-ref/ui/*'],
+      [['Grep', { pattern: 'answer', path: ref }], ref],
+      [['Grep', { pattern: 'answer', path: parent }], `Grep ${parent}`],
+      [['LSP', { operation: 'hover', filePath: answer }], answer],
+      [['mcp__fs__read_file', { target: answer }], answer],
+      [['mcp__shell__run', { cmd: `ls ${ref}` }], ref],
+    ];
+    await Promise.all(denials.map(([call, matched]) => expectAll([call], refDenied(matched))));
     await expectAll(
       [
         ['Bash', { command: 'cat docs/own-ref/a.md && grep -rn answer . && mm-harness status' }],

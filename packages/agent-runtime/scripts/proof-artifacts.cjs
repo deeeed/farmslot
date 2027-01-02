@@ -18,7 +18,7 @@ const path = require('node:path');
 const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
 const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
-const { deterministicChecks } = require('./worker-terminal-contract.cjs');
+const deterministicMark = require('./deterministic-mark.cjs');
 const { openSubtaskUnits, subtaskOwningStep } = require('./subtask-unit.cjs');
 
 /** How an absent declared path reads in a refusal. */
@@ -293,7 +293,7 @@ function remarkTerminalStep({
     // Bound to this exact pair: a role switch can repoint the task's default before it runs.
     const start = `${resume} --checklist ${checklist} --signal ${signalFile}`;
     const validated =
-      status === 'complete' && deterministicChecks.execute(taskDir, checklist, stepNumber);
+      status === 'complete' && deterministicMark.execute(taskDir, checklist, stepNumber);
     const signalPath = path.join(taskDir, signalFile);
     if (
       claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile) &&
@@ -335,6 +335,7 @@ function proofArtifactFindings(taskDir, checklist, contract, signalFile) {
     if (!evidence.present) {
       findings.push({
         recoverable: false,
+        stepNumber: step.stepNumber,
         issue:
           `${checklist} step ${step.stepNumber} is checked but its declared proof ${step.path} is ` +
           `${EVIDENCE_ABSENCE[evidence.reason] ?? 'missing'}`,
@@ -345,6 +346,7 @@ function proofArtifactFindings(taskDir, checklist, contract, signalFile) {
     if (late) {
       findings.push({
         recoverable: true,
+        stepNumber: step.stepNumber,
         issue:
           `${checklist} step ${step.stepNumber}: its declared proof ${step.path} was written ` +
           `${new Date(late.evidence.mtimeMs).toISOString()}, after the step was marked ` +
@@ -353,6 +355,21 @@ function proofArtifactFindings(taskDir, checklist, contract, signalFile) {
     }
   }
   return findings;
+}
+
+/** Proof edited after its step was marked is refused at completion; say so while it is cheap. */
+function warnLateProof({ taskDir, checklist, contract, signalFile, exceptStep }) {
+  let findings;
+  try {
+    findings = proofArtifactFindings(taskDir, checklist, contract, signalFile);
+  } catch (error) {
+    // Not a pass: completion reads the same declarations and refuses with this cause.
+    console.error(`warning: declared proof could not be checked (${error.message})`);
+    return;
+  }
+  for (const { issue, stepNumber } of findings)
+    if (stepNumber !== exceptStep)
+      console.error(`warning: ${issue} (${path.join(taskDir, 'mark')} ${stepNumber})`);
 }
 
 function proofArtifactIssues(...args) {
@@ -393,4 +410,5 @@ module.exports = {
   remarkTerminalStep,
   subtaskOwnerRefusal,
   outOfOrderMarks,
+  warnLateProof,
 };

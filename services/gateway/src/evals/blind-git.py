@@ -511,8 +511,9 @@ const fileRefused = (file, cwd) => typeof file === 'string' && isHostTmp(toolPat
 # Refuses tool calls that reach a sibling `*-ref` checkout, which may hold the reference answer.
 # Bash is matched as text here too. CHECKOUT is the trial's own checkout, whose files stay readable.
 REF_GUARD = r'''
-const REF_REFUSAL =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
+// Names what matched, from the call itself: a refused `find /` mentions no reference checkout.
+const refRefusal = (matched) =>
+  `Operation not permitted: *-ref checkouts are blocked in blind evals, and \`${matched.slice(0, 200)}\` reaches one; a checklist row that needs one is N/A`;
 const OWN = real(CHECKOUT);
 
 /** The `*-ref` directory a path goes through, unless it holds or is in the checkout or $TMPDIR. */
@@ -564,10 +565,11 @@ function globReaches(target) {
   });
 }
 
+/** The path itself when it reaches a reference, else undefined. */
 function referenceFile(file, cwd) {
-  if (typeof file !== 'string') return false;
+  if (typeof file !== 'string') return undefined;
   const target = toolPath(file, cwd);
-  return Boolean(referenceOf(target)) || globReaches(target);
+  return referenceOf(target) || globReaches(target) ? file : undefined;
 }
 
 const SIBLING_NAMES = SIBLINGS.map(
@@ -622,9 +624,12 @@ const LONG_VALUE =
   /^--(?:regexp|file|i?glob|type(?:-not)?|include|exclude(?:-dir)?|extension|max-(?:count|depth)|(?:after-|before-)?context)$/;
 const searchName = (word) => path.basename(word).replace(/^[ef](?=grep$)/, '');
 
+const searchAt = (operands) =>
+  operands.findIndex((word) => Object.hasOwn(SEARCHES, searchName(word)));
+
 /** Where a recursive search in this command starts: its operands, without a search pattern. */
 function searchRoots(operands) {
-  const at = operands.findIndex((word) => Object.hasOwn(SEARCHES, searchName(word)));
+  const at = searchAt(operands);
   if (at < 0) return [];
   const name = searchName(operands[at]);
   let recursive = !['grep', 'cp', 'ls'].includes(name);
@@ -655,8 +660,9 @@ function searchRoots(operands) {
   return roots.length ? roots : ['.'];
 }
 
+/** The word, or the search and its root, that reaches a reference, else undefined. */
 function referenceCommand(command, start) {
-  if (typeof command !== 'string') return false;
+  if (typeof command !== 'string') return undefined;
   let cwd = start;
   const variable = (text, name, fallback, plain) =>
     (name ?? plain) === 'PWD' ? cwd : (process.env[name ?? plain] ?? fallback ?? text);
@@ -674,16 +680,19 @@ function referenceCommand(command, start) {
       // No longer path exists.
       if (!word || word.length > 1024) continue;
       const named = /[/*?[{]|-ref|^\.\.$/i.test(word) || isLink(toolPath(word, cwd));
-      if (named && referenceWord(word, cwd)) return true;
+      if (named && referenceWord(word, cwd)) return word;
     }
-    if (searchRoots(operands).some((root) => holdsReference(toolPath(root, cwd)))) return true;
+    const root = searchRoots(operands).find((at) => holdsReference(toolPath(at, cwd)));
+    if (root !== undefined) return `${searchName(operands[searchAt(operands)])} ${root}`;
     // `bash -c "cd .. && rg x"`
     const script = operands.findIndex((word) => /^-[a-z]*c$/.test(word));
-    if (script > 0 && /\s/.test(operands[script + 1] ?? ''))
-      if (referenceCommand(operands[script + 1], cwd)) return true;
+    if (script > 0 && /\s/.test(operands[script + 1] ?? '')) {
+      const nested = referenceCommand(operands[script + 1], cwd);
+      if (nested) return nested;
+    }
     if (['cd', 'pushd'].includes(operands[0])) cwd = toolPath(operands[1] ?? '~', cwd);
   }
-  return false;
+  return undefined;
 }
 '''
 
@@ -699,26 +708,24 @@ function refused(event, cwd) {
   );
 }
 
-function referenceRefused(event, cwd) {
+function referenceMatch(event, cwd) {
   const { command, path: file } = event.input ?? {};
   if (event.toolName === 'bash') return referenceCommand(command, cwd);
   if (['grep', 'find'].includes(event.toolName) && holdsReference(toolPath(file ?? '.', cwd)))
-    return true;
-  return (
-    ['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName) &&
-    referenceFile(file, cwd)
-  );
+    return `${event.toolName} ${file ?? '.'}`;
+  return ['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName)
+    ? referenceFile(file, cwd)
+    : undefined;
 }
 
 export default function blindTmpGuard(pi) {
   pi.on('tool_call', (event, ctx) =>
     refused(event, ctx?.cwd ?? process.cwd()) ? { block: true, reason: REFUSAL } : undefined,
   );
-  pi.on('tool_call', (event, ctx) =>
-    referenceRefused(event, ctx?.cwd ?? process.cwd())
-      ? { block: true, reason: REF_REFUSAL }
-      : undefined,
-  );
+  pi.on('tool_call', (event, ctx) => {
+    const matched = referenceMatch(event, ctx?.cwd ?? process.cwd());
+    return matched ? { block: true, reason: refRefusal(matched) } : undefined;
+  });
   // Pi reads AGENTS.md or CLAUDE.md from every parent directory up to `/`. Only the checkout's
   // own instructions are the trial's.
   pi.on('before_agent_start', ({ systemPromptOptions: options }) => {
@@ -749,14 +756,26 @@ const collect = (value, key) => {
     for (const [name, item] of Object.entries(value)) collect(item, name);
 };
 if (tool.startsWith('mcp__')) collect(input, '');
-const reachesReference = () =>
-  commands.some((command) => referenceCommand(command, cwd)) ||
-  files.some((file) => referenceFile(file, cwd)) ||
-  (tool === 'Glob' && referenceFile(path.join(input.path ?? '', input.pattern ?? ''), cwd)) ||
-  (tool === 'Grep' && holdsReference(toolPath(input.path ?? '.', cwd)));
+const firstMatch = (values, matchOf) => {
+  for (const value of values) {
+    const matched = matchOf(value, cwd);
+    if (matched) return matched;
+  }
+  return undefined;
+};
+const referenceMatch = () =>
+  firstMatch(commands, referenceCommand) ??
+  firstMatch(files, referenceFile) ??
+  (tool === 'Glob'
+    ? referenceFile(path.join(input.path ?? '', input.pattern ?? ''), cwd)
+    : undefined) ??
+  (tool === 'Grep' && holdsReference(toolPath(input.path ?? '.', cwd))
+    ? `Grep ${input.path ?? '.'}`
+    : undefined);
 let reason;
+let matched;
 if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd))) reason = REFUSAL;
-else if (reachesReference()) reason = REF_REFUSAL;
+else if ((matched = referenceMatch())) reason = refRefusal(matched);
 if (reason)
   console.log(
     JSON.stringify({

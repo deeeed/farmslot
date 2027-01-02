@@ -5,12 +5,7 @@ import {
   type ReviewValidationDepth,
   type Run,
 } from '@farmslot/protocol';
-import {
-  executionModelFromSelection,
-  resolveReviewMode,
-  runnerDefersOmittedEffort,
-  workerModelFromSelection,
-} from '@farmslot/review-dispatch';
+import { resolveReviewMode } from '@farmslot/review-dispatch';
 
 import { loadSlotVars } from '../../core/config.js';
 import { EVAL_REVIEW_SCOPE } from '../../evals/fix-turn.js';
@@ -27,6 +22,8 @@ import { debugReviewLog } from '../snapshots.js';
 import { getReviewConfig, resolveWorkerTaskDir } from '../templates.js';
 
 import {
+  requestedReviewEffort,
+  resolveReviewEffort,
   resolveReviewMaxRetries,
   resolveReviewRunnerModel,
   shouldSkipForDisabledReviewConfig,
@@ -74,18 +71,12 @@ function resolveEffortAndReviewId(opts: {
 }): { effort: string | null; reviewId: string | undefined } {
   const { run, runId, evalJudge, reviewRunner, model, mode, requestedEffort, explicitReviewId } =
     opts;
-  const effortSelection = {
+  const effort = resolveReviewEffort({
     runner: reviewRunner,
     model,
-    effort: requestedEffort ?? null,
+    effort: requestedEffort,
     mode,
-  };
-  // Warm keeps the recorded effort. An omitted Claude or Pi effort stays omitted here so
-  // recovery can read the admitted context and Pi resolves against the execution node's catalog.
-  const effort =
-    mode === 'warm' || runnerDefersOmittedEffort(reviewRunner)
-      ? (workerModelFromSelection(effortSelection).effort ?? null)
-      : (executionModelFromSelection(effortSelection).effort ?? null);
+  });
   const primaryContext = run.reviewContext ?? run.prWork?.review?.options.reviewContext;
   const reviewId = evalJudge
     ? `eval-first-output-${runId}`
@@ -165,7 +156,6 @@ export async function prepareReviewExecutionPlan(
   }
 
   const config = await getReviewConfig(run.project);
-  const requestedEffort = options.effort === undefined ? (config.effort ?? null) : options.effort;
   if (
     run.engineState?.evalExperiment?.review === false ||
     shouldSkipForDisabledReviewConfig(config, { ...options, evalJudge }, run)
@@ -184,6 +174,7 @@ export async function prepareReviewExecutionPlan(
     ...(trial?.reviewRunner ? { reviewRunner: trial.reviewRunner } : {}),
     ...(trial?.reviewModel ? { model: trial.reviewModel } : {}),
   });
+  const requestedEffort = requestedReviewEffort(config, options, reviewRunner);
   const maxRetries = resolveReviewMaxRetries({
     publicationReview: options.publicationReview,
     configuredMaxRetries: config.max_retries,
