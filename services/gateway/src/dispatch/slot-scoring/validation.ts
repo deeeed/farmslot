@@ -35,6 +35,9 @@ export interface SlotSelectionOptions {
   capabilityCatalogs?: SlotCapabilityCatalogs;
   allowedSlots?: string[] | null;
   targetBranch?: string | null;
+  /** Requested base commit SHA (or startRef) for warm-build slot affinity. */
+  baseSha?: string | null;
+  startRef?: string | null;
   releasableBranchHolderIds?: ReadonlySet<string>;
   familyId?: string | null;
   lane?: string | null;
@@ -84,6 +87,7 @@ export function slotSelectionOptionsFor(
     ...plan.params,
     priorQa: plan.priorQa ?? fallback.priorQa,
     targetBranch: plan.params.targetBranch ?? fallback.targetBranch,
+    baseSha: plan.params.baseSha ?? fallback.baseSha,
     requiredPrepareProfile: plan.params.prepareProfile ?? null,
     skipPrepare: plan.params.skipPrepare,
     projectConfigs: plan.projectConfigs,
@@ -175,6 +179,9 @@ export function validateSlotForDispatch(
   slots: readonly SlotStatus[],
   options?: {
     targetBranch?: string | null;
+    /** Requested base commit SHA (or startRef) for warm-build slot affinity. */
+    baseSha?: string | null;
+    startRef?: string | null;
     releasableBranchHolderIds?: ReadonlySet<string>;
     requiredPrepareProfile?: string | null;
     allowWorking?: boolean;

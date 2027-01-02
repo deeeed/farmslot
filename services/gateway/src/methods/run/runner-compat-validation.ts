@@ -1,5 +1,13 @@
-import type { RunCreateParams } from '@farmslot/protocol';
+import {
+  DEFAULT_DEV_INTERACTIVE_PROFILE,
+  type FlowType,
+  isLightweightInteractiveDevRun,
+  pipelineReviewOffReason,
+  type RunCreateParams,
+} from '@farmslot/protocol';
+import { assertReviewSelection, resolveReviewDispatchDefaults } from '@farmslot/review-dispatch';
 
+import type { loadProjectConfig } from '../../fleet/state.js';
 import {
   assertSupportedRunnerSpelling,
   normalizeRunner,
@@ -7,6 +15,28 @@ import {
   runnerSupportsEffort,
   runnerSupportsModel,
 } from '../../runners/registry.js';
+
+type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
+
+/** Synchronously validate a review selection against the shared review-dispatch contract. */
+export function validateReviewSelection(selection: {
+  runner: string;
+  model?: string | null;
+  effort?: string | null;
+  mode?: string | null;
+}): void {
+  const normalizedRunner = normalizeRunner(selection.runner);
+  const rawModel = selection.model?.trim();
+  const model = rawModel && rawModel !== 'unknown' ? rawModel : null;
+  const rawEffort = selection.effort?.trim();
+  const effort = rawEffort && rawEffort.toLowerCase() !== 'auto' ? rawEffort : null;
+  assertReviewSelection({
+    runner: normalizedRunner,
+    model,
+    effort,
+    mode: selection.mode ?? 'cold',
+  });
+}
 
 export function assertRunnerEffortCompatible(input: {
   label: string;
@@ -52,7 +82,78 @@ export function validateReviewSequenceCompatibility(
       remediation:
         'omit effort or pick a compatible value in the dispatch UI or fix the call site.',
     });
+    validateReviewSelection({
+      runner: entryRunner,
+      model: entry.model,
+      effort: entry.effort,
+      mode: entry.mode,
+    });
   }
+}
+
+const AUTOMATIC_REVIEW_FLOWS: ReadonlySet<FlowType> = new Set(['dev', 'fix-bug', 'update-branch']);
+
+function definedReviewFields(
+  review: NonNullable<ProjectConfig>['review'] | undefined,
+): NonNullable<ProjectConfig>['review'] | undefined {
+  if (!review) return undefined;
+  const defined: NonNullable<NonNullable<ProjectConfig>['review']> = {
+    ...(review.runner !== undefined ? { runner: review.runner } : {}),
+    ...(review.model !== undefined ? { model: review.model } : {}),
+    ...(review.effort !== undefined ? { effort: review.effort } : {}),
+    ...(review.mode !== undefined ? { mode: review.mode } : {}),
+  };
+  return Object.keys(defined).length > 0 ? defined : undefined;
+}
+
+/** Shift-left validation of the project's effective review selection when a run will invoke it. */
+export function validateProjectReviewConfigSelection(
+  projectConfig: ProjectConfig,
+  params: Pick<
+    RunCreateParams,
+    | 'flowType'
+    | 'mode'
+    | 'devInteractiveProfile'
+    | 'completionPolicy'
+    | 'pipelineReview'
+    | 'reviewSequence'
+  >,
+): void {
+  // Only automatic-review flows (dev, fix-bug, update-branch) consume project.review /
+  // defaults['review-pr'] as an automatic reviewer. review-pr has no automatic REVIEW step
+  // and its worker runner is resolved by explicit param > slot runner > flow default.
+  if (params.reviewSequence?.length) return;
+  if (!AUTOMATIC_REVIEW_FLOWS.has(params.flowType)) return;
+  if (params.pipelineReview === 'none' || pipelineReviewOffReason(params)) return;
+  const effectiveProfile =
+    params.flowType === 'dev' && params.mode === 'interactive'
+      ? (params.devInteractiveProfile ?? DEFAULT_DEV_INTERACTIVE_PROFILE)
+      : params.devInteractiveProfile;
+  if (
+    isLightweightInteractiveDevRun({
+      flowType: params.flowType,
+      mode: params.mode,
+      devInteractiveProfile: effectiveProfile,
+    })
+  )
+    return;
+  const review = definedReviewFields(projectConfig?.review);
+  if (!review && !projectConfig?.defaults?.['review-pr']) return;
+  const effective = resolveReviewDispatchDefaults(
+    {
+      name: projectConfig?.name ?? '',
+      defaults: projectConfig?.defaults,
+      ...(review ? { review } : {}),
+    },
+    'review-pr',
+  );
+  if (!effective.runner || effective.runner === 'same') return;
+  validateReviewSelection({
+    runner: effective.runner,
+    model: effective.model ?? null,
+    effort: effective.effort ?? null,
+    mode: effective.mode ?? 'cold',
+  });
 }
 
 export function assertWorkerReplayCompatibility(

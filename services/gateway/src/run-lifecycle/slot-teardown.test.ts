@@ -580,6 +580,7 @@ const { defaultCancelCollaborators } = await import('./cancel-transition.js');
 const { reclaimCancelledSlot, cancelledSlotReplayRefusal } =
   await import('./cancelled-slot-reclaim.js');
 const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
+const { clearConsecutivePidBlock } = await import('./cleanup-hold.js');
 
 const { makeRun: makeCleanupRun } = await import('../run-engine/test-fixtures.js');
 const run = makeCleanupRun({
@@ -591,6 +592,7 @@ const run = makeCleanupRun({
 const reaps = () => commands.filter((cmd) => cmd.includes(`identityfile='${IDENTITY}'`));
 
 beforeEach(() => {
+  clearConsecutivePidBlock();
   expectRecipeCollectionBeforeReady = false;
   recipeBucketsPresent = false;
   recipeCollections = 0;
@@ -2832,4 +2834,60 @@ test('a slot another run is taking over keeps its node commands', async () => {
   } finally {
     node.disconnect();
   }
+});
+
+test('retrying a PID-held slot skips redundant shutdownSlotResource calls and emits one health alert at N=3', async (t) => {
+  run.status = 'done';
+  configuredResources = slotRuntimeResources();
+  slotProcesses = [
+    {
+      pid: 13064,
+      ppid: 1,
+      pgid: 13064,
+      args: 'pymobiledevice3 syslog live',
+      cwd: '/slot',
+      alive: true,
+    },
+  ];
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+
+  // Initial release tears down slot resources once and puts the slot in held/occupied for PID 13064.
+  assert.equal((await releaseCompletedRunSlot(run)).released, false);
+  assert.deepEqual(stoppedResources, ['ios-sim', 'browser', 'dev-server']);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.phase, 'occupied');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID);
+  assert.match(String(slotRow?.held_reason), /Process 13064 still uses the slot repository/);
+
+  // Retries 2, 3, and 4 while PID 13064 still holds /slot perform ZERO resource shutdowns.
+  stoppedResources = [];
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), false); // consecutive block #2
+  assert.equal(warnings.filter((line) => line.includes('[slot.health-alert]')).length, 0);
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), false); // consecutive block #3 -> emits alert
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), false); // consecutive block #4 -> no duplicate
+  assert.deepEqual(
+    stoppedResources,
+    [],
+    '0 redundant shutdownSlotResource calls while same PID holds repo',
+  );
+
+  const alerts = warnings
+    .filter((line) => line.startsWith('[slot.health-alert] '))
+    .map(
+      (line) => JSON.parse(line.slice('[slot.health-alert] '.length)) as Record<string, unknown>,
+    );
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0]?.event, 'slot.occupied-pid-blocked');
+  assert.equal(alerts[0]?.slotId, SLOT_ID);
+  assert.equal(alerts[0]?.runId, RUN_ID);
+  assert.equal(alerts[0]?.pid, '13064');
+  assert.equal(alerts[0]?.consecutiveBlocks, 3);
+
+  // Once PID 13064 exits, the next retry proceeds through teardown and releases the slot.
+  slotProcesses = [];
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+  assert.equal(slotRow?.lifecycle, 'ready');
 });

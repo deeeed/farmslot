@@ -202,6 +202,7 @@ import {
   tempScrubLines,
   tempScrubReceipt,
   tempScrubSummary,
+  verifyTempTrashReaped,
 } from './temp-scrub.js';
 import { assertPublishedPrepareBranchContained } from './unmerged-work.js';
 
@@ -2229,12 +2230,12 @@ async function slotPrepareInner(
 
   await persistReadiness();
 
-  // Keep the cached slot.branch truthful: prepare just put HEAD on `branch`, so
-  // persist it. Otherwise the cache only refreshes on a full deep slot-check and
-  // drifts after a cheap warm switch (state-on-write).
-  if (branch) {
-    await updateSlotStatus(params.slotId, { branch });
-  }
+  if (tempScrub) await verifyTempTrashReaped(vars, signal);
+  const preparedBaseSha = resolvedStartRef?.resolvedSha ?? resolvedStackBase?.resolvedSha ?? null;
+  await updateSlotStatus(params.slotId, {
+    ...(branch ? { branch } : {}),
+    last_prepared_base_sha: preparedBaseSha,
+  });
 
   return {
     prepared: true,

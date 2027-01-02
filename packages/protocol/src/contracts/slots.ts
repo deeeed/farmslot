@@ -95,6 +95,11 @@ export interface SlotStatus {
    * commit to tell one detached slot from another.
    */
   headSha?: string;
+  /**
+   * Base commit SHA last prepared on this slot (e.g. from `startRef` or `stackBase`).
+   * Used for warm build/cache affinity when scoring free slots.
+   */
+  lastPreparedBaseSha?: string;
   /** Pool tmux/session id — used to resolve slot_tracking_branch templates. */
   session?: string;
   /** Slot checkout path from pool config. */

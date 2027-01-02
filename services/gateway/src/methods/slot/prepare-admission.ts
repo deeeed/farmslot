@@ -3,6 +3,7 @@ import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { getProjectField, type ProjectVars, type SlotVars } from '../../core/index.js';
 import { isBlindReviewRun } from '../../evals/trial-policy.js';
+import { assertTrialLibrariesDeclaredForSlot } from '../../evals/trial-recipe-libraries.js';
 import { checkPrepareDevice } from '../../prepare/prepare-device.js';
 import {
   assertExecutionReadiness,
@@ -67,6 +68,9 @@ export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<voi
   const projectJson = projectVars?.projectJson ?? {};
   const blindReview = preparesBlindReview(params);
   const run = params.runId && opts?.requireRunOwnership ? getRun(params.runId) : undefined;
+  if (run && assertTrialLibrariesDeclaredForSlot(run, vars, projectJson)) {
+    stream.step('readiness', 'Recipe library declarations match trial selection');
+  }
   if (run && needsExecutionReadiness(run))
     await assertExecutionReadiness({
       run,

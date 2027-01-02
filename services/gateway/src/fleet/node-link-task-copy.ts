@@ -24,6 +24,138 @@ import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { invokeNodeLinkAttempt } from './node-link-attempt.js';
 import { nodeLinkOffline } from './node-transport-errors.js';
 
+const EXISTING_FILES_PY = [
+  'import os, stat, sys',
+  'base = os.path.realpath(sys.argv[1])',
+  'rel_target = sys.argv[2]',
+  'cur = base',
+  'for part in [p for p in rel_target.split(os.sep) if p and p != "."]:',
+  '    cur = os.path.join(cur, part)',
+  '    if os.path.islink(cur):',
+  '        sys.exit(0)',
+  '    if not os.path.exists(cur):',
+  '        sys.exit(0)',
+  'if not os.path.isdir(cur):',
+  '    sys.exit(0)',
+  'real_cur = os.path.realpath(cur)',
+  'if real_cur != base and not real_cur.startswith(base + os.sep):',
+  '    sys.exit(0)',
+  'for parent, dirs, files in os.walk(cur):',
+  '    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(parent, d))]',
+  '    for name in files:',
+  '        full = os.path.join(parent, name)',
+  '        try:',
+  '            st = os.lstat(full)',
+  '        except OSError:',
+  '            continue',
+  '        if stat.S_ISREG(st.st_mode):',
+  '            sys.stdout.write(os.path.relpath(full, cur) + "\\0")',
+].join('\n');
+
+const EXISTING_FILES_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+const EXISTING_FILES_TIMEOUT_MS = 15_000;
+
+async function walkTaskTree(opts: {
+  taskDir: string;
+  excludeRelativePaths: readonly string[];
+  listExistingFiles: (prefix: string) => Promise<Set<string> | undefined>;
+  upload: (source: string, file: string, createOnly: boolean) => Promise<void>;
+  directory: string;
+  prefix: string;
+  createOnly: boolean;
+  ancestors?: string[];
+  existingFiles?: Set<string>;
+  beforeUpload?: () => Promise<void>;
+}): Promise<void> {
+  const ancestors = opts.ancestors ?? [];
+  const canonical = await realpath(opts.directory);
+  if (ancestors.includes(canonical) || ancestors.length >= 12)
+    throw new NodeLinkFailure(
+      'POLICY_REFUSED',
+      'Task source directory has a cycle or exceeds the depth limit.',
+    );
+  const sourceRoot = await realpath(opts.taskDir);
+  if (canonical !== sourceRoot && !canonical.startsWith(sourceRoot + path.sep))
+    throw new NodeLinkFailure('POLICY_REFUSED', 'Task source link leaves the admitted tree.');
+  const existing =
+    ancestors.length === 0 && opts.createOnly
+      ? (opts.existingFiles ?? (await opts.listExistingFiles(opts.prefix)))
+      : opts.existingFiles;
+  for (const entry of await readdir(opts.directory, { withFileTypes: true })) {
+    const source = path.join(opts.directory, entry.name);
+    const file = path.join(opts.prefix, entry.name);
+    if (isWorkerMirrorEntry(entry.name) || opts.excludeRelativePaths.includes(file)) continue;
+    if (entry.isDirectory()) {
+      await walkTaskTree({
+        ...opts,
+        directory: source,
+        prefix: file,
+        ancestors: [...ancestors, canonical],
+        existingFiles: existing,
+      });
+    } else if (entry.isFile()) {
+      if (opts.createOnly && existing?.has(file)) continue;
+      if (opts.beforeUpload) await opts.beforeUpload();
+      await opts.upload(source, file, opts.createOnly);
+    } else {
+      throw new NodeLinkFailure(
+        'POLICY_REFUSED',
+        'Task source contains an unsupported link or entry.',
+      );
+    }
+  }
+}
+
+async function listExistingRemoteFiles(
+  call: (request: NodeLinkOperationRequest, readOnly?: boolean) => Promise<unknown>,
+  root: string,
+  targetRelPath: string,
+  prefix: string,
+): Promise<Set<string> | undefined> {
+  try {
+    const result = await call(
+      {
+        operation: 'process.run',
+        input: {
+          argv: ['python3', '-c', EXISTING_FILES_PY, root, targetRelPath],
+          cwd: root,
+          timeoutMs: EXISTING_FILES_TIMEOUT_MS,
+          maxOutputBytes: EXISTING_FILES_MAX_OUTPUT_BYTES,
+          environment: 'service',
+        },
+      },
+      true,
+    );
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      !('exitCode' in result) ||
+      result.exitCode !== 0 ||
+      !('stdout' in result) ||
+      typeof result.stdout !== 'string' ||
+      ('truncated' in result && result.truncated === true)
+    )
+      return undefined;
+    const existing = new Set<string>();
+    for (const entry of result.stdout.split('\0')) {
+      if (!entry) continue;
+      existing.add(path.join(prefix, entry));
+    }
+    return existing;
+  } catch (error) {
+    // Authority, policy, and offline failures must still abort staging; only fall back to
+    // per-file createOnly uploads when the read-only inventory probe itself is unavailable.
+    if (
+      error instanceof NodeLinkFailure &&
+      ['STALE_AUTHORITY', 'POLICY_REFUSED', 'NODE_OFFLINE', 'NODE_NOT_ENROLLED'].includes(
+        error.code,
+      )
+    )
+      throw error;
+    return undefined;
+  }
+}
+
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const rowFence = (row: Readonly<Record<string, unknown>>) =>
   JSON.stringify([
@@ -134,7 +266,8 @@ export async function createNodeLinkTaskStager(
         commandId,
         target: { nodeId: vars.machine, resourceId: vars.slotId },
         authority,
-        root,
+        ...(request.operation.startsWith('file.') ? { root } : {}),
+        ...(readOnly ? { mode: 'ephemeral' as const } : {}),
         assertCurrent,
       }),
     );
@@ -146,6 +279,8 @@ export async function createNodeLinkTaskStager(
     return receipt.result;
   };
   const destination = (file: string) => path.join(relative, file);
+  const listExistingFiles = (prefix: string) =>
+    listExistingRemoteFiles(call, root, destination(prefix), prefix);
   const upload = async (source: string, file: string, createOnly: boolean) => {
     const info = await lstat(source);
     if (!info.isFile())
@@ -251,35 +386,27 @@ export async function createNodeLinkTaskStager(
       await handle.close();
     }
   };
-  const walk = async (
+  const walk = (
     directory: string,
     prefix: string,
     createOnly: boolean,
     ancestors: string[] = [],
-  ) => {
-    const canonical = await realpath(directory);
-    if (ancestors.includes(canonical) || ancestors.length >= 12)
-      throw new NodeLinkFailure(
-        'POLICY_REFUSED',
-        'Task source directory has a cycle or exceeds the depth limit.',
-      );
-    const sourceRoot = await realpath(taskDir);
-    if (canonical !== sourceRoot && !canonical.startsWith(sourceRoot + path.sep))
-      throw new NodeLinkFailure('POLICY_REFUSED', 'Task source link leaves the admitted tree.');
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const source = path.join(directory, entry.name),
-        file = path.join(prefix, entry.name);
-      if (isWorkerMirrorEntry(entry.name) || excludeRelativePaths.includes(file)) continue;
-      if (entry.isDirectory()) await walk(source, file, createOnly, [...ancestors, canonical]);
-      else if (entry.isFile()) await upload(source, file, createOnly);
-      else
-        throw new NodeLinkFailure(
-          'POLICY_REFUSED',
-          'Task source contains an unsupported link or entry.',
-        );
-    }
-  };
-  return { call, upload, walk, root, relative };
+    existingFiles?: Set<string>,
+    beforeUpload?: () => Promise<void>,
+  ) =>
+    walkTaskTree({
+      taskDir,
+      excludeRelativePaths,
+      listExistingFiles,
+      upload,
+      directory,
+      prefix,
+      createOnly,
+      ancestors,
+      existingFiles,
+      beforeUpload,
+    });
+  return { call, upload, walk, listExistingFiles, root, relative };
 }
 
 export async function copyTaskThroughNodeLink(
@@ -295,8 +422,16 @@ export async function copyTaskThroughNodeLink(
     taskDir,
     workerTask,
   );
-  await call({ operation: 'file.mkdir', input: { root, relPath: relative } });
-  if (!artifactsOnly) await upload(path.join(taskDir, 'TASK.md'), 'TASK.md', false);
+  let targetDirCreated = false;
+  const ensureTargetDir = async () => {
+    if (targetDirCreated) return;
+    await call({ operation: 'file.mkdir', input: { root, relPath: relative } });
+    targetDirCreated = true;
+  };
+  if (!artifactsOnly) {
+    await ensureTargetDir();
+    await upload(path.join(taskDir, 'TASK.md'), 'TASK.md', false);
+  }
   for (const subdir of artifactsOnly ? ['artifacts'] : ['assets', 'inputs', 'artifacts']) {
     try {
       await lstat(path.join(taskDir, subdir));
@@ -304,7 +439,14 @@ export async function copyTaskThroughNodeLink(
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
       throw error;
     }
-    await walk(path.join(taskDir, subdir), subdir, subdir === 'artifacts');
+    await walk(
+      path.join(taskDir, subdir),
+      subdir,
+      subdir === 'artifacts',
+      [],
+      undefined,
+      ensureTargetDir,
+    );
   }
   if (!artifactsOnly) {
     // Publish the executable marker last, after all documents and immutable inputs.

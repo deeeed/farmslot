@@ -373,3 +373,58 @@ test('a version manager shim whose pinned Node is not installed is a missing Nod
   // Node starts, so a probe that fails for another reason keeps its own exit status.
   await assert.rejects(probe('[ "$1" = --version ] && echo v26.15.1 || exit 3'), { code: 3 });
 });
+
+test('.nvmrc lts/* and named LTS aliases verify matching LTS Node builds and reject non-LTS', () => {
+  const ltsObs = (range: string, version: string): ToolchainObservation => ({
+    packageManager: 'yarn',
+    requirements: [
+      { tool: 'node', range, source: '.nvmrc' },
+      { tool: 'yarn', range: '^4.14.1', source: 'engines.yarn' },
+    ],
+    tools: {
+      node: { version },
+      packageManager: { version: '4.14.1' },
+      packageManagerNode: { version },
+      ruby: {},
+    },
+  });
+
+  assert.equal(checkToolchainObservation(ltsObs('lts/*', 'v22.23.5'), 'core-1').status, 'verified');
+  assert.equal(checkToolchainObservation(ltsObs('lts/*', 'v24.13.0'), 'core-1').status, 'verified');
+  assert.equal(
+    checkToolchainObservation(ltsObs('lts/* # default lts', 'v22.15.0'), 'core-1').status,
+    'verified',
+  );
+  assert.equal(
+    checkToolchainObservation(ltsObs('lts/jod', 'v22.15.0'), 'core-1').status,
+    'verified',
+  );
+  assert.equal(
+    checkToolchainObservation(ltsObs('lts/krypton', 'v24.13.0'), 'core-1').status,
+    'verified',
+  );
+  assert.equal(checkToolchainObservation(ltsObs('node', 'v23.5.0'), 'core-1').status, 'verified');
+
+  // Odd non-LTS major or mismatched codename fails as mismatch (not unverified).
+  const oddResult = checkToolchainObservation(ltsObs('lts/*', 'v23.5.0'), 'core-1');
+  assert.equal(oddResult.status, 'mismatch');
+  assert.match(oddResult.detail, /resolved v23\.5\.0; expected lts\/\* from \.nvmrc/);
+
+  const wrongCodename = checkToolchainObservation(ltsObs('lts/jod', 'v20.18.0'), 'core-1');
+  assert.equal(wrongCodename.status, 'mismatch');
+  assert.match(wrongCodename.detail, /resolved v20\.18\.0; expected lts\/jod from \.nvmrc/);
+
+  // Pre-LTS Current builds (e.g. v22.0.0 before Jod entered LTS at v22.11.0) are rejected.
+  assert.equal(checkToolchainObservation(ltsObs('lts/*', 'v22.0.0'), 'core-1').status, 'mismatch');
+  assert.equal(
+    checkToolchainObservation(ltsObs('lts/jod', 'v22.0.0'), 'core-1').status,
+    'mismatch',
+  );
+  // Explicit release.lts metadata from the live Node probe is authoritative when present.
+  const explicitNonLts = ltsObs('lts/*', 'v22.15.0');
+  explicitNonLts.tools.node.lts = null;
+  assert.equal(checkToolchainObservation(explicitNonLts, 'core-1').status, 'mismatch');
+  const explicitLts = ltsObs('lts/jod', 'v22.15.0');
+  explicitLts.tools.node.lts = 'Jod';
+  assert.equal(checkToolchainObservation(explicitLts, 'core-1').status, 'verified');
+});

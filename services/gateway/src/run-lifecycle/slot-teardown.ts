@@ -211,6 +211,7 @@ async function inspectSlotOwnership(
 export interface SlotTeardownInspectionOptions {
   /** Observe an interrupted fence without stopping any worker or managed process. */
   inspectReleaseFence?: true;
+  readOnly?: true;
   /** The run's background processes were already signalled: name what is left. */
   backgroundReaped?: true;
 }
@@ -369,8 +370,8 @@ export async function slotTeardownBlocker(
       // conversation, but a live or unknown worker still blocks cleanup unless
       // it is provably this closed run's own worker, which closing ends (F315).
       const live = await probeRunnerDescendantPid(vars, panePid);
-      if (options.inspectReleaseFence && live.state !== 'absent')
-        return `Unrecorded pane ${paneId} is not quiescent; interrupted release stays fenced`;
+      if ((options.inspectReleaseFence || options.readOnly) && live.state !== 'absent')
+        return `Unrecorded pane ${paneId} is not quiescent; ${options.readOnly ? 'cleanup deferred' : 'interrupted release stays fenced'}`;
       const left =
         live.state === 'present'
           ? await exitClosedRunUnrecordedWorker(vars, run, { session, paneId, panePid })
@@ -432,7 +433,8 @@ export async function slotTeardownBlocker(
   }
   // Pane ownership and shell quiescence must be proven before stopping a
   // managed daemon: an unrecorded worker for another task may share this home.
-  const mayStop = isTerminalRunStatus(run.status) && !options.inspectReleaseFence;
+  const mayStop =
+    isTerminalRunStatus(run.status) && !options.inspectReleaseFence && !options.readOnly;
   const stillOwned = async () => {
     const row = await readSlotRow(slotId);
     return (

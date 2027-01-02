@@ -13,8 +13,44 @@ import { slotMountConfirmed } from '../fleet/slot-storage.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 import { getRunWithArchived, runRecordAbsent } from '../runs/store.js';
 
-import { cleanupHoldRunId, holdAwaitingMount } from './cleanup-hold.js';
+import {
+  cleanupHoldRunId,
+  clearConsecutivePidBlock,
+  holdAwaitingMount,
+  type OccupiedHoldBackoffState,
+  occupiedHoldDemandRecheckAt,
+  occupiedHoldStates,
+  resetOccupiedHoldBackoff,
+} from './cleanup-hold.js';
 import { reclaimRunlessHold, retryOccupiedRunSlot } from './slot-teardown.js';
+
+export { resetOccupiedHoldBackoff };
+
+export const OCCUPIED_HOLD_BACKOFF_MIN_MS = 5 * 60_000;
+export const OCCUPIED_HOLD_BACKOFF_MAX_MS = 60 * 60_000;
+export const DEMAND_RECHECK_MIN_MS = 10_000;
+
+function occupiedHoldKey(runId: string | undefined, heldReason: string | null): string {
+  return `${runId ?? ''}\0${heldReason ?? ''}`;
+}
+
+/**
+ * Guarded demand-driven recheck for a pinned waiter blocked on a cleanup hold.
+ * Throttled to once per `DEMAND_RECHECK_MIN_MS` per slot so waiting claims clear
+ * promptly when a blocking PID exits without reintroducing per-tick teardown storms.
+ */
+export async function requestOccupiedHoldRecheck(
+  slotId: string,
+  now: () => number = Date.now,
+): Promise<boolean> {
+  const nowMs = now();
+  const state = occupiedHoldStates.get(slotId);
+  if (!state || nowMs >= state.nextAttemptAt) return false;
+  const last = occupiedHoldDemandRecheckAt.get(slotId);
+  if (last !== undefined && nowMs - last < DEMAND_RECHECK_MIN_MS) return false;
+  occupiedHoldDemandRecheckAt.set(slotId, nowMs);
+  return reconcileOccupiedHold(slotId, now, { force: true });
+}
 
 export type StaleHoldRunStatus = 'done' | 'failed' | 'cancelled' | 'missing';
 
@@ -79,9 +115,51 @@ function recordStaleHoldReclaimed(hold: StaleTerminalHold): void {
  * ready and audited; any other hold keeps the guarded cleanup retry it always had. Every
  * release acts only on the hold this pass inspected.
  */
-export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
+function isOccupiedHoldRow(
+  row: Readonly<Record<string, unknown>> | null | undefined,
+): row is Readonly<Record<string, unknown>> {
+  return Boolean(row && row.lifecycle === 'held' && row.phase === 'occupied');
+}
+
+function holdRowKey(row: Readonly<Record<string, unknown>>): string {
+  return occupiedHoldKey(
+    cleanupHoldRunId(row),
+    typeof row.held_reason === 'string' ? row.held_reason : null,
+  );
+}
+
+async function advanceOccupiedHoldBackoff(
+  slotId: string,
+  key: string,
+  state: OccupiedHoldBackoffState,
+  now: () => number,
+): Promise<void> {
+  const after = await readSlotRow(slotId);
+  if (!isOccupiedHoldRow(after) || holdRowKey(after) !== key) {
+    occupiedHoldStates.delete(slotId);
+    return;
+  }
+  const nextBackoffMs = Math.min(
+    OCCUPIED_HOLD_BACKOFF_MAX_MS,
+    Math.max(OCCUPIED_HOLD_BACKOFF_MIN_MS, state.backoffMs * 2),
+  );
+  occupiedHoldStates.set(slotId, {
+    key,
+    backoffMs: nextBackoffMs,
+    nextAttemptAt: now() + nextBackoffMs,
+  });
+}
+
+export async function reconcileOccupiedHold(
+  slotId: string,
+  now: () => number = Date.now,
+  options: { force?: boolean } = {},
+): Promise<boolean> {
   let row = await readSlotRow(slotId);
-  if (!row) return false;
+  if (!isOccupiedHoldRow(row)) {
+    occupiedHoldStates.delete(slotId);
+    return false;
+  }
   // A cleanup deferred by its volume stays held, across restarts, until the volume is reported
   // mounted; a node that cannot report volumes never confirms it.
   if (holdAwaitingMount(row)) {
@@ -90,21 +168,41 @@ export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
     await updateSlotStatusIf(slotId, (slot) => slot[SLOT_CLEANUP_AWAITING_MOUNT] === awaiting, {
       [SLOT_CLEANUP_AWAITING_MOUNT]: null,
     });
+    occupiedHoldStates.delete(slotId);
     row = await readSlotRow(slotId);
-    if (!row) return false;
+    if (!isOccupiedHoldRow(row)) return false;
   }
+  const key = holdRowKey(row);
+  const nowMs = now();
+  let state = occupiedHoldStates.get(slotId);
+  if (!state || state.key !== key) {
+    // New hold or changed heldReason: retry immediately on this pass, then back off if unchanged.
+    state = { key, nextAttemptAt: nowMs, backoffMs: 0 };
+    occupiedHoldStates.set(slotId, state);
+  }
+  if (!options.force && nowMs < state.nextAttemptAt) return false;
+
   const runId = cleanupHoldRunId(row);
   const run = runId ? await getRunWithArchived(runId) : undefined;
   const hold = staleTerminalHold(slotId, row, run);
+  let released: boolean;
   if (hold?.runStatus === 'missing') {
     // A lookup miss is not absence (an unreadable archive record is skipped), and with no
     // run only a fresh census of the checkout can show nothing still uses it.
-    const reset =
+    released =
       (await runRecordAbsent(hold.runId)) && (await reclaimRunlessHold(slotId, row, hold.runId));
-    if (reset) recordStaleHoldReclaimed(hold);
-    return reset;
+    if (released) recordStaleHoldReclaimed(hold);
+  } else {
+    released = await retryOccupiedRunSlot(slotId, hold?.runId);
+    if (released && hold) recordStaleHoldReclaimed(hold);
   }
-  const released = await retryOccupiedRunSlot(slotId, hold?.runId);
-  if (released && hold) recordStaleHoldReclaimed(hold);
-  return released;
+  if (released) {
+    occupiedHoldStates.delete(slotId);
+    clearConsecutivePidBlock(slotId);
+    return true;
+  }
+  // Forced demand probes preserve the background backoff schedule so 10s waiter probes
+  // do not prematurely escalate background backoff to 60m.
+  if (!options.force) await advanceOccupiedHoldBackoff(slotId, key, state, now);
+  return false;
 }

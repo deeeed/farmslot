@@ -374,6 +374,7 @@ interface PreviousSlotStatus {
   slot_epoch?: unknown;
   handoff_run_id?: unknown;
   readiness?: ReadinessRecord | null;
+  last_prepared_base_sha?: string | null;
   releasing_since?: unknown;
   release_gateway_instance?: unknown;
   cleanup_release_token?: unknown;
@@ -878,6 +879,7 @@ export function buildRefreshSlotRow(r: SlotCheckResult, prev: PreviousSlotStatus
     // Written by prepare, read from the slot runtime dir; a probe refresh knows
     // nothing about it and must not erase it.
     ...(prev.readiness !== undefined ? { readiness: prev.readiness } : {}),
+    ...(prev.last_prepared_base_sha ? { last_prepared_base_sha: prev.last_prepared_base_sha } : {}),
     // Preserve teardown bookkeeping written next to the phase it describes.
     ...(phase === SLOT_PHASE_RELEASING
       ? {

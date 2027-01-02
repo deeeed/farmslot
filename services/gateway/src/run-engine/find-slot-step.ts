@@ -152,7 +152,11 @@ import { precheckTaskDirCollision } from '../tasks/writer.js';
 
 import { appBindingMismatch, boundApp, type ProjectAppDefaults } from './app-binding.js';
 import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './decision-replay.js';
-import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
+import {
+  assertNativeRunForSlot,
+  resolveRunBaseSha,
+  runExplicitRunnerModel,
+} from './dispatch-policy.js';
 import { whileDrainAdmits } from './drain-admission.js';
 import { BlockedRunError } from './errors.js';
 import { assertSlotDevice, findMissingDevices } from './find-slot-devices.js';
@@ -1100,6 +1104,36 @@ async function reclaimCancelledSlotForSelection(
   return true;
 }
 
+interface PreviewWhenSlotClaimableDeps {
+  readRow?: (slotId: string) => Promise<Readonly<Record<string, unknown>> | null>;
+  runLookup?: (id: string) => Pick<Run, 'status' | 'engineState'> | undefined;
+  listSlotRuns?: () => Promise<SlotHistoryRun[]>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
+  timeoutMs?: number;
+  reclaimCancelled?: typeof reclaimCancelledSlot;
+  wrapWait?: <W>(wait: () => Promise<W>) => Promise<W>;
+  /** An in-process prepare, recovery or upkeep still holds the slot's prepare guard. */
+  preparing?: (slotId: string) => boolean;
+  /** The slot is the run's own pin, so it may wait for the previous run's cleanup. */
+  waitForCleanupHold?: boolean;
+  cleanupHoldRun?: CleanupHoldLookup;
+  cleanupHoldTimeoutMs?: number;
+  /** Demand-driven recheck for a pinned waiter blocked on a backed-off cleanup hold. */
+  recheckCleanupHold?: (slotId: string) => Promise<boolean>;
+}
+
+function demandCleanupRecheckFor(
+  deps: PreviewWhenSlotClaimableDeps,
+): (slotId: string) => Promise<boolean> {
+  if (deps.recheckCleanupHold) return deps.recheckCleanupHold;
+  if (deps.readRow) return async () => false;
+  return async (slotId: string) => {
+    const { requestOccupiedHoldRecheck } = await import('../run-lifecycle/stale-hold-reclaim.js');
+    return requestOccupiedHoldRecheck(slotId);
+  };
+}
+
 /**
  * Guard an already chosen slot before preview. A release gets a bounded queue wait, and so
  * does a pinned slot whose finished run's cleanup waits on a process still exiting.
@@ -1112,22 +1146,7 @@ export async function previewWhenSlotClaimable<T>(
   generation: number,
   slotId: string | undefined,
   preview: () => Promise<T>,
-  deps: {
-    readRow?: (slotId: string) => Promise<Readonly<Record<string, unknown>> | null>;
-    runLookup?: (id: string) => Pick<Run, 'status' | 'engineState'> | undefined;
-    listSlotRuns?: () => Promise<SlotHistoryRun[]>;
-    now?: () => number;
-    sleep?: (ms: number) => Promise<unknown>;
-    timeoutMs?: number;
-    reclaimCancelled?: typeof reclaimCancelledSlot;
-    wrapWait?: <W>(wait: () => Promise<W>) => Promise<W>;
-    /** An in-process prepare, recovery or upkeep still holds the slot's prepare guard. */
-    preparing?: (slotId: string) => boolean;
-    /** The slot is the run's own pin, so it may wait for the previous run's cleanup. */
-    waitForCleanupHold?: boolean;
-    cleanupHoldRun?: CleanupHoldLookup;
-    cleanupHoldTimeoutMs?: number;
-  } = {},
+  deps: PreviewWhenSlotClaimableDeps = {},
 ): Promise<T> {
   if (!slotId) return preview();
   const {
@@ -1144,6 +1163,7 @@ export async function previewWhenSlotClaimable<T>(
     cleanupHoldRun = getRunWithArchived,
     cleanupHoldTimeoutMs = CLEANUP_HOLD_WAIT_MS,
   } = deps;
+  const recheckCleanupHold = demandCleanupRecheckFor(deps);
   const assertRunUnchanged = () => {
     if (runSupersededSince(runLookup(runId), generation)) throw runChangedError(runId, slotId);
   };
@@ -1198,6 +1218,7 @@ export async function previewWhenSlotClaimable<T>(
               `${await describeSlotClaimBlocker(slotId, current, listSlotRuns)}; still held after ${minutes}m`,
             );
           }
+          await recheckCleanupHold(slotId);
         } else if (now() >= deadline) {
           const minutes = Math.round(timeoutMs / 60_000);
           throw slotClaimRefusedError(
@@ -1862,6 +1883,7 @@ async function findSlotAttempt(
     automaticLoads,
     pinnedSlotSelection: automaticLoadPinned,
     targetBranch,
+    baseSha: resolveRunBaseSha(run),
     releasableBranchHolderIds,
     requiredPrepareProfile,
     skipPrepare,

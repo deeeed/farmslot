@@ -70,6 +70,7 @@ export function makeRun(overrides: Partial<Run> = {}): Run {
     repeatReviewContext: overrides.repeatReviewContext,
     safetyTier: overrides.safetyTier,
     startRef: overrides.startRef,
+    preWorkBaseSha: overrides.preWorkBaseSha,
     worktreeHeadAtDispatch: overrides.worktreeHeadAtDispatch,
     completedAt: overrides.completedAt,
     error: overrides.error,

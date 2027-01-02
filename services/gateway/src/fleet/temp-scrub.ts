@@ -4,6 +4,9 @@ import { shellQuote } from '../core/tmux.js';
 import { flowDir } from '../intelligence/engine.js';
 
 import { FLOW_TYPES } from './slot-storage-cleanup.js';
+import { buildPyTrashReapLines, TEMP_TRASH_DIR } from './temp-scrub-trash.js';
+
+export { TEMP_TRASH_DIR };
 
 const SCRUB_TIMEOUT_MS = 120_000;
 /** The layout these commands own: only there is everything in temp/ a run's or the farm's. */
@@ -76,6 +79,8 @@ export const PY_REMOVE = [
   '    shutil.rmtree(path, onerror=lambda op, name, exc: retry_removal(op, name, exc[1]))',
 ];
 
+const PY_TRASH_REAP = buildPyTrashReapLines();
+
 /**
  * Delete everything under the slot's `temp/` except the checkout-relative `keep` paths and
  * their ancestors. Task dirs under `taskRoot` and the flow folders left empty are removed one
@@ -99,7 +104,7 @@ export function buildTempScrubCommand(input: {
     [
       `__fs_config=${shellQuote(JSON.stringify(config))}`,
       'python3 - "$__fs_config" <<\'PY\'',
-      'import json, os, shutil, stat, subprocess, sys',
+      'import json, os, shutil, stat, subprocess, sys, uuid',
       'cfg = json.loads(sys.argv[1])',
       'repo = os.path.realpath(cfg["repo"])',
       'temp = os.path.join(repo, "temp")',
@@ -112,6 +117,7 @@ export function buildTempScrubCommand(input: {
       '    return any(k.startswith(path + os.sep) for k in keep)',
       ...PY_CHECKOUT,
       ...PY_REMOVE,
+      ...PY_TRASH_REAP,
       'def git(*args):',
       '    return subprocess.run(["git"] + list(args), env=env, capture_output=True, text=True)',
       'def kept_or_outside(where):',
@@ -171,7 +177,7 @@ export function buildTempScrubCommand(input: {
       '            remove_checkout(path)',
       '            return',
       '        if all(remove_checkout(inner) for inner in checkouts_inside(path)):',
-      '            remove_tree(path)',
+      '            remove_scrubbed_dir(path)',
       '            emit("removed", path, "dir")',
       '    else:',
       '        remove_entry(os.unlink, path)',
@@ -179,7 +185,7 @@ export function buildTempScrubCommand(input: {
       'def scrub(parent):',
       '    for name in sorted(os.listdir(parent)):',
       '        path = os.path.join(parent, name)',
-      '        if path in keep:',
+      '        if path in keep or path == trash_root:',
       '            continue',
       '        try:',
       '            if os.path.islink(path) and keeps_below(path):',
@@ -199,7 +205,9 @@ export function buildTempScrubCommand(input: {
       '    if os.path.islink(temp) or not os.path.isdir(temp):',
       '        emit("refused", temp, "temp/ is not a plain directory in the checkout")',
       '    else:',
+      '        prepare_trash_root()',
       '        scrub(temp)',
+      '        finish_trash_reap()',
       'PY',
     ].join('\n'),
   );

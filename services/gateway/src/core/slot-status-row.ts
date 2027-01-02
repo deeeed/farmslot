@@ -28,6 +28,7 @@ export interface FarmStatusSlotRow {
   fixtures?: string;
   branch?: string | null;
   head_sha?: string | null;
+  last_prepared_base_sha?: string | null;
   session?: string;
   repo?: string;
   linked_worktree?: boolean;

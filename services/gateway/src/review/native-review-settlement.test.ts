@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
@@ -712,9 +712,9 @@ async function nativeRun(t: TestContext) {
   return run;
 }
 
-const review = (runId: string, runner = 'claude') =>
+const review = (runId: string, runner = 'claude', overrideVars = vars) =>
   runNativeReviewAgent({
-    vars,
+    vars: overrideVars,
     runner,
     model: 'opus',
     taskDir: 'tasks/review',
@@ -780,6 +780,101 @@ test('a present marker with a lost runtime receipt restores retained artifacts b
   await review(run.id);
   assert.deepEqual(restoredTasks.slice(before), [run.id]);
   assert.equal(provenancePresent, true);
+});
+
+test('an unreleased run with output.artifactBundle skips redundant task copy when slot artifacts are intact', async (t) => {
+  ending = 'verdict';
+  markerPresent = true;
+  provenancePresent = true;
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), 'native-review-stage-'));
+  t.after(() => rm(repoRoot, { recursive: true, force: true }));
+  const localVars = { ...vars, remoteRepo: repoRoot };
+  const artifactsDir = path.join(repoRoot, 'tasks/review/artifacts');
+  await mkdir(artifactsDir, { recursive: true });
+  await writeFile(path.join(artifactsDir, 'harness-provenance.json'), '{"ok":true}\n');
+  await writeFile(path.join(artifactsDir, 'report.md'), '# report\n');
+
+  const run = await nativeRun(t);
+  const bundle = {
+    storeId: 'store',
+    bundleDigest: 'a'.repeat(64),
+    taskKey: run.id,
+    manifestDigest: 'b'.repeat(64),
+  };
+  const makeOutput = (taskKey: string, manifestPaths: string[], bundleDigest = 'a'.repeat(64)) => ({
+    capturedAt: '2027-01-02T00:00:00Z',
+    workerFinished: true,
+    artifactManifest: manifestPaths.map((p, idx) => ({
+      path: p,
+      purpose: idx === 0 ? ('provenance' as const) : ('report' as const),
+      sizeBytes: 10,
+      sha256: 'a'.repeat(64),
+    })),
+    manifestDigest: 'b'.repeat(64),
+    artifactBundle: {
+      storeId: 'store',
+      bundleDigest,
+      taskKey,
+      manifestDigest: 'b'.repeat(64),
+    },
+  });
+
+  // Normal capture sets BOTH artifactBundle and output.artifactBundle; canonical regular files
+  // on the local checkout must skip copyTaskFilesToSlot.
+  updateRun(run.id, {
+    artifactBundle: bundle,
+    output: makeOutput(run.id, ['artifacts/harness-provenance.json', 'artifacts/report.md']),
+  });
+  const beforeIntact = restoredTasks.length;
+  await review(run.id, 'claude', localVars);
+  assert.deepEqual(
+    restoredTasks.slice(beforeIntact),
+    [],
+    'intact live slot artifacts must not trigger redundant copyTaskFilesToSlot',
+  );
+
+  // Missing manifest file on the real local checkout triggers staging restoration.
+  const runMissing = await nativeRun(t);
+  updateRun(runMissing.id, {
+    artifactBundle: { ...bundle, taskKey: runMissing.id },
+    output: makeOutput(runMissing.id, ['artifacts/missing.md']),
+  });
+  const beforeMissing = restoredTasks.length;
+  await review(runMissing.id, 'claude', localVars);
+  assert.deepEqual(restoredTasks.slice(beforeMissing), [runMissing.id]);
+
+  // Symlink at a manifest path must NOT satisfy canonical regular-file check.
+  await writeFile(path.join(repoRoot, 'outside.md'), 'outside\n');
+  await symlink(path.join(repoRoot, 'outside.md'), path.join(artifactsDir, 'linked.md'));
+  const runSymlink = await nativeRun(t);
+  updateRun(runSymlink.id, {
+    artifactBundle: { ...bundle, taskKey: runSymlink.id },
+    output: makeOutput(runSymlink.id, ['artifacts/linked.md']),
+  });
+  const beforeSymlink = restoredTasks.length;
+  await review(runSymlink.id, 'claude', localVars);
+  assert.deepEqual(restoredTasks.slice(beforeSymlink), [runSymlink.id]);
+
+  // Directory at a manifest path must NOT satisfy canonical regular-file check.
+  await mkdir(path.join(artifactsDir, 'dir-not-file'), { recursive: true });
+  const runDir = await nativeRun(t);
+  updateRun(runDir.id, {
+    artifactBundle: { ...bundle, taskKey: runDir.id },
+    output: makeOutput(runDir.id, ['artifacts/dir-not-file']),
+  });
+  const beforeDir = restoredTasks.length;
+  await review(runDir.id, 'claude', localVars);
+  assert.deepEqual(restoredTasks.slice(beforeDir), [runDir.id]);
+
+  // If run.artifactBundle advanced past output.artifactBundle, fall back to staging.
+  const runAdvanced = await nativeRun(t);
+  updateRun(runAdvanced.id, {
+    artifactBundle: { ...bundle, bundleDigest: 'e'.repeat(64), taskKey: runAdvanced.id },
+    output: makeOutput(runAdvanced.id, ['artifacts/report.md']),
+  });
+  const beforeAdvanced = restoredTasks.length;
+  await review(runAdvanced.id, 'claude', localVars);
+  assert.deepEqual(restoredTasks.slice(beforeAdvanced), [runAdvanced.id]);
 });
 
 test('a missing retained marker refuses review before spending an attempt', async (t) => {

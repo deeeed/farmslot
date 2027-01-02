@@ -188,6 +188,38 @@ const boundLibraries = (run: TrialRun): BoundTaskLibraries | undefined =>
   run?.taskFile ? boundTaskLibraries(path.dirname(run.taskFile)) : undefined;
 
 /**
+ * Shift-left declaration equality check run during prepare's `<1s` readiness step (before
+ * git/deps/preflight). Fails immediately when the slot's effective project configuration no
+ * longer matches the recipe libraries admitted at trial start.
+ */
+export function assertTrialLibrariesDeclaredForSlot(
+  run: Partial<Pick<Run, 'engineState' | 'domain'>> | null | undefined,
+  vars: Pick<SlotVars, 'domain'>,
+  projectJson: RawProjectJson,
+): boolean {
+  const selection = run?.engineState?.evalExperiment?.recipeLibraries;
+  if (!selection || !selection.requested.length) return false;
+  const domain =
+    resolveEffectiveDomain(run.domain, vars.domain) ?? projectJson.default_domain ?? undefined;
+  const declared = declaredRecipeLibraries(projectJson, domain);
+  const declaredByName = new Map(declared.map((source) => [source.name, source]));
+  const missing = selection.requested.filter((name) => !declaredByName.has(name));
+  if (missing.length)
+    throw new Error(
+      `The node's project is missing recipe ${missing.length === 1 ? 'library' : 'libraries'} ${missing.join(', ')} required by the trial's selection (${selection.requested.join(', ')}) for domain ${domain ?? 'none'}.`,
+    );
+  const changed = selection.resolved.find(({ name, kind, declarationSha256 }) => {
+    const current = declaredByName.get(name);
+    return !current || current.kind !== kind || current.declarationSha256 !== declarationSha256;
+  });
+  if (changed)
+    throw new Error(
+      `The node's project declares recipe library ${changed.name} differently from the trial's start; update its project configuration or start a new trial.`,
+    );
+  return true;
+}
+
+/**
  * Refuse a task whose binding differs from the trial's selection. The trial's effective domain is
  * final only on its slot, and a node could resolve the project differently from the gateway.
  */

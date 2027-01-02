@@ -412,3 +412,223 @@ test('scratch cleanup restores the retained parent mode after unlinking a symlin
   assert.equal(lstatSync(temp).mode & 0o777, 0o555);
   assert.ok(existsSync(path.join(repo, 'outside/file')));
 });
+
+test('old task dirs are atomically moved into temp/.trash and reaped asynchronously in the background', async (t) => {
+  const { parent, repo } = await slotWith([
+    'temp/farmslot/deps.lock-hash',
+    'temp/tasks/feat/old-task-1/TASK.md',
+    'temp/tasks/feat/old-task-1/artifacts/frame-1.png',
+    'temp/tasks/feat/old-task-1/artifacts/frame-2.png',
+    'temp/tasks/feat/current-task/TASK.md',
+    'temp/.trash/stale-leftover/old.txt',
+  ]);
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  // Nested checkout inside an old task dir is still checked and removed cleanly before trashing.
+  await git(repo, 'init', '-q', path.join(repo, 'temp/tasks/feat/old-task-1/nested-clone'));
+
+  const result = await scrub(repo, ['temp/farmslot', 'temp/tasks/feat/current-task']);
+
+  assert.deepEqual(result.refused, []);
+  assert.equal(existsSync(path.join(repo, 'temp/tasks/feat/old-task-1')), false);
+  assert.equal(existsSync(path.join(repo, 'temp/tasks/feat/current-task/TASK.md')), true);
+  assert.equal(existsSync(path.join(repo, 'temp/farmslot/deps.lock-hash')), true);
+  assert.ok(
+    result.removed.some(
+      ({ path: p, kind }) => p === 'temp/tasks/feat/old-task-1/nested-clone' && kind === 'clone',
+    ),
+  );
+  assert.ok(
+    result.removed.some(
+      ({ path: p, kind }) => p === 'temp/tasks/feat/old-task-1' && kind === 'dir',
+    ),
+  );
+  assert.ok(
+    !result.removed.some(({ path: p }) => p.startsWith('temp/.trash')),
+    'internal temp/.trash staging dir is never reported as a task removal',
+  );
+
+  // Wait briefly for the detached background reaper to finish removing temp/.trash.
+  const deadline = Date.now() + 3_000;
+  while (existsSync(path.join(repo, 'temp/.trash')) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash')),
+    false,
+    'background reaper cleans up temp/.trash asynchronously',
+  );
+});
+
+test('temp/.trash refuses symlinks, preexisting repos with external worktrees, and surfaces prior reap errors', async (t) => {
+  // 1. Symlinked temp/.trash is refused and never redirects renames outside the checkout.
+  const symCase = await slotWith(['temp/tasks/feat/t1/TASK.md', 'outside/keep.txt']);
+  t.after(() => rm(symCase.parent, { recursive: true, force: true }));
+  await symlink(path.join(symCase.repo, 'outside'), path.join(symCase.repo, 'temp/.trash'));
+  const symRes = await scrub(symCase.repo, []);
+  assert.ok(
+    symRes.refused.some((r) => r.path === 'temp/.trash' && /not a plain directory/.test(r.reason)),
+  );
+  assert.equal(existsSync(path.join(symCase.repo, 'outside/keep.txt')), true);
+
+  // 2. Preexisting git repo inside temp/.trash owning an external worktree is refused, not blindly deleted.
+  const wtCase = await slotWith(['temp/tasks/feat/t2/TASK.md']);
+  t.after(() => rm(wtCase.parent, { recursive: true, force: true }));
+  const rogueRepo = path.join(wtCase.repo, 'temp/.trash/rogue-repo');
+  await mkdir(path.dirname(rogueRepo), { recursive: true });
+  await git(wtCase.parent, 'init', '-q', '-b', 'main', rogueRepo);
+  await git(rogueRepo, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const externalWt = path.join(wtCase.parent, 'external-wt');
+  await git(rogueRepo, 'worktree', 'add', '-q', '-b', 'ext', externalWt);
+  const wtRes = await scrub(wtCase.repo, []);
+  assert.ok(
+    wtRes.refused.some(
+      (r) => r.path === 'temp/.trash/rogue-repo' && /unexpected Git checkout/.test(r.reason),
+    ),
+  );
+  assert.equal(existsSync(path.join(externalWt, '.git')), true);
+
+  // 3. Prior background reap error sentinel is surfaced as refused once, then consumed so retry recovers.
+  const errCase = await slotWith(['temp/.trash/.reap-error']);
+  t.after(() => rm(errCase.parent, { recursive: true, force: true }));
+  await writeFile(path.join(errCase.repo, 'temp/.trash/.reap-error'), 'uuid1: EACCES');
+  const errRes = await scrub(errCase.repo, []);
+  assert.ok(
+    errRes.refused.some(
+      (r) => r.path === 'temp/.trash' && /prior background reap failed.*EACCES/.test(r.reason),
+    ),
+  );
+  const retryRes = await scrub(errCase.repo, []);
+  assert.deepEqual(
+    retryRes.refused,
+    [],
+    'consuming .reap-error allows subsequent scrub to recover',
+  );
+
+  // 4. Bare git repo rooted directly at temp/.trash owning an external worktree is refused without mutation.
+  const bareTrashCase = await slotWith([]);
+  t.after(() => rm(bareTrashCase.parent, { recursive: true, force: true }));
+  const bareTrash = path.join(bareTrashCase.repo, 'temp/.trash');
+  await git(bareTrashCase.parent, 'init', '-q', '--bare', '-b', 'main', bareTrash);
+  const seed = path.join(bareTrashCase.parent, 'seed');
+  await git(bareTrashCase.parent, 'clone', '-q', bareTrash, seed);
+  await git(seed, 'commit', '-q', '--allow-empty', '-m', 'init');
+  await git(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  const bareExtWt = path.join(bareTrashCase.parent, 'bare-ext-wt');
+  await git(bareTrash, 'worktree', 'add', '-q', '-b', 'ext2', bareExtWt, 'main');
+  const bareRes = await scrub(bareTrashCase.repo, []);
+  assert.ok(
+    bareRes.refused.some(
+      (r) => r.path === 'temp/.trash' && /unexpected Git checkout/.test(r.reason),
+    ),
+  );
+  assert.equal(existsSync(path.join(bareExtWt, '.git')), true);
+});
+
+test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and refuses unexpected checkouts without mutation', async (t) => {
+  const { parent, repo } = await slotWith([
+    'temp/.trash/victim/sub/answer.txt',
+    'decoy/victim/sub/keep.txt',
+    'temp/tasks/feat/ro-task/ro-dir/file.txt',
+  ]);
+  const roDir = path.join(repo, 'temp/tasks/feat/ro-task/ro-dir');
+  const roFile = path.join(roDir, 'file.txt');
+  const origSub = path.join(repo, 'temp/.trash/victim/sub');
+  const trashRepo = path.join(repo, 'temp/.trash/unexpected-repo');
+  const decoyRepo = path.join(repo, 'decoy/unexpected-repo');
+  await git(parent, 'init', '-q', trashRepo);
+  await git(parent, 'init', '-q', decoyRepo);
+  await writeFile(path.join(decoyRepo, 'keep.txt'), 'decoy-checkout\n');
+  t.after(async () => {
+    for (const p of [roDir, origSub, path.join(repo, 'temp/.trash-moved/victim/sub')]) {
+      if (existsSync(p)) await chmod(p, 0o755);
+    }
+    await rm(parent, { recursive: true, force: true });
+  });
+
+  // Make the original entry inside .trash read-only so permission-retry via pinned fd is exercised.
+  await chmod(path.join(origSub, 'answer.txt'), 0o444);
+  await chmod(origSub, 0o555);
+
+  // Execute the real prepare_trash_root logic from buildTempScrubCommand, injecting a swap of
+  // temp/.trash -> temp/.trash-moved and decoy -> temp/.trash right after enumerating fd.
+  const baseCmd = buildTempScrubCommand({ repo, keep: [], taskRoot: 'temp/tasks' });
+  const pyStart = baseCmd.indexOf('import json,');
+  const pyEnd = baseCmd.lastIndexOf('\nPY');
+  const pyBody = baseCmd.slice(pyStart, pyEnd);
+  assert.ok(
+    pyBody.includes('for name in sorted(os.listdir(fd)):'),
+    'expected FD-pinned trash enumeration loop in buildTempScrubCommand',
+  );
+  const injectedPy = pyBody.replace(
+    '    for name in sorted(os.listdir(fd)):',
+    [
+      '    _names = sorted(os.listdir(fd))',
+      '    os.rename(trash_root, os.path.join(temp, ".trash-moved"))',
+      '    os.rename(os.path.join(repo, "decoy"), trash_root)',
+      '    for name in _names:',
+    ].join('\n'),
+  );
+  // Stop after prepare_trash_root() so we assert its exact FD-pinned + checkout-refusal behavior.
+  const prepareOnlyPy = injectedPy.replace(
+    '        scrub(temp)\n        finish_trash_reap()',
+    '        pass',
+  );
+  const swapOut = (
+    await execFileAsync(
+      'python3',
+      ['-c', prepareOnlyPy, JSON.stringify({ repo, keep: [], taskRoot: 'temp/tasks' })],
+      { env: gitEnv },
+    )
+  ).stdout;
+  const swapRes = parseTempScrubOutput(swapOut);
+
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash/victim/sub/keep.txt')),
+    true,
+    'decoy plain dir swapped into temp/.trash after enumeration must remain untouched',
+  );
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash/unexpected-repo/keep.txt')),
+    true,
+    'decoy checkout swapped into temp/.trash after enumeration must remain untouched',
+  );
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash-moved/victim')),
+    false,
+    'original read-only entry inside the pinned fd must be deleted and not survive under the renamed dir',
+  );
+  assert.ok(
+    swapRes.refused.some(
+      (r) => r.path === 'temp/.trash/unexpected-repo' && /unexpected Git checkout/.test(r.reason),
+    ),
+    'unexpected checkout inside pinned trash is refused before mutation',
+  );
+
+  // Also verify prepare_trash_root and spawn_trash_reaper never call remove_tree or remove_checkout,
+  // and cleanly reap a read-only old task directory asynchronously.
+  await rm(path.join(repo, 'temp/.trash'), { recursive: true, force: true });
+  await rm(path.join(repo, 'temp/.trash-moved'), { recursive: true, force: true });
+  await chmod(roFile, 0o444);
+  await chmod(roDir, 0o555);
+  const trashHelperSection = baseCmd.slice(
+    baseCmd.indexOf('def prepare_trash_root():'),
+    baseCmd.indexOf('def remove_scrubbed_dir(path):'),
+  );
+  assert.equal(
+    trashHelperSection.includes('remove_tree('),
+    false,
+    'prepare_trash_root and spawn_trash_reaper must not call path-based remove_tree',
+  );
+  assert.equal(
+    trashHelperSection.includes('remove_checkout('),
+    false,
+    'prepare_trash_root and spawn_trash_reaper must not call path-based remove_checkout',
+  );
+  const roRes = parseTempScrubOutput(await run(baseCmd));
+  assert.deepEqual(roRes.refused, []);
+  const deadline = Date.now() + 3_000;
+  while (existsSync(path.join(repo, 'temp/.trash')) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(existsSync(path.join(repo, 'temp/.trash')), false);
+});
