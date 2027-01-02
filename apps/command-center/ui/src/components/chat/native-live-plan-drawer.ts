@@ -133,7 +133,8 @@ const DRAWER_STYLE = html`<style>
  * Live Plan drawer (MANUAL-000245): the Lead's WorkGraph, its ADR-079 session tree and their
  * runs in four sections. Every input is an existing WebSocket-fed client cache (app state for
  * graphs, runs and backlog; shared reads for sessions, PR monitors and pinned cards), so the view
- * re-renders on events, and each minute for idle times; it never polls. It only navigates: gates are answered where they live.
+ * re-renders on events, and each minute for idle times; it never polls. It only navigates: gates
+ * are answered where they live.
  */
 @customElement('native-live-plan-drawer')
 export class NativeLivePlanDrawer extends LitElement {
@@ -212,7 +213,7 @@ export class NativeLivePlanDrawer extends LitElement {
     const { sessionId, graphs, sessions, runs, backlog } = this;
     const monitors = this.monitorsQuery.state.data?.monitors;
     const graphCards = this.cardsGraphId ? this.cardsQuery.state.data?.cards : undefined;
-    const nowMs = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
+    const nowMs = Date.now();
     const startOfDayMs = livePlanStartOfDay(nowMs);
     const inputs = [
       sessionId,
@@ -222,7 +223,7 @@ export class NativeLivePlanDrawer extends LitElement {
       backlog,
       monitors,
       graphCards,
-      nowMs,
+      Math.floor(nowMs / MINUTE_MS),
     ] as const;
     if (this.farm?.inputs.every((input, index) => input === inputs[index])) return this.farm;
     const graph = livePlanGraphForSession(graphs, sessionId);

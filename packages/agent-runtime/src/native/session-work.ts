@@ -37,7 +37,7 @@ const TARGET_WATCHES = new Set([COMMITS, CONFIG, OWN_CONFIG]);
 
 type WorkRow = Pick<
   NativeSessionInfo,
-  'id' | 'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore'
+  'id' | 'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore' | 'lastTurnEndedAt'
 >;
 
 /** Where one live session's units are. */
@@ -77,6 +77,8 @@ class WatchedWorktree {
   private pending?: Promise<void>;
   /** When everything was last read; a single unit's change does not count. */
   private checkedAt = -Infinity;
+  /** When the last complete read of the root began: it has all that was written before. */
+  private rootReadAt = -Infinity;
   private closed = false;
 
   constructor(
@@ -84,9 +86,13 @@ class WatchedWorktree {
     private readonly changed: () => void,
   ) {}
 
-  /** Waits only for the first read; later ones answer at once and refresh behind. */
-  async current(): Promise<WorktreeUnits | undefined> {
+  /**
+   * Waits only for the first read, and for one that has all that was written before `since`; any
+   * other answers at once and refreshes behind.
+   */
+  async current(since?: number): Promise<WorktreeUnits | undefined> {
     if (this.checkedAt === -Infinity) await this.refresh();
+    if (since !== undefined && this.rootReadAt <= since) await this.recheck(ROOT);
     else if (Date.now() - this.checkedAt > TTL_MS) {
       this.due.add(ROOT).add(TARGET);
       void this.refresh();
@@ -95,8 +101,12 @@ class WatchedWorktree {
   }
 
   /** Reads HEAD again, for a caller that saw another one than the proofs were checked against. */
-  async recheckTarget(): Promise<void> {
-    this.due.add(TARGET);
+  recheckTarget(): Promise<void> {
+    return this.recheck(TARGET);
+  }
+
+  private async recheck(key: string): Promise<void> {
+    this.due.add(key);
     // A read under way took its list of what to read before this.
     if (this.pending) await this.pending;
     await this.refresh();
@@ -112,7 +122,11 @@ class WatchedWorktree {
     if (this.pending) return this.pending;
     const { due } = this;
     this.due = new Set();
+    const startedAt = Date.now();
     this.pending = this.read(due)
+      .then(() => {
+        if (due.has(ROOT)) this.rootReadAt = startedAt;
+      })
       .catch((error: unknown) => {
         // The chat's row must not depend on its units. The next event or list reads them again.
         console.warn(`[session-work] units not read: ${String(error)}`);
@@ -278,18 +292,30 @@ export class SessionWorkObserver {
       if (live.has(key) || !worktree.scopes.delete(scope) || worktree.scopes.size) continue;
       this.release(key, worktree);
     }
-    return Promise.all(rows.map((row) => this.row(row, scope, ownStore)));
+    return Promise.all(rows.map((row) => this.withWork(row, scope, ownStore)));
   }
 
-  /** One session's row, as `list` gives it. */
+  /**
+   * One session's row, as `list` gives it. Between turns it has all the last turn wrote: what a
+   * parent hears about that turn depends on it. Only the first read after a turn waits for that.
+   */
   async row<T extends WorkRow>(
     row: T,
     scope: string,
-    ownStore = worktreeStoreId(),
+  ): Promise<T & { observableWork?: NativeSessionObservableWork }> {
+    const ended = row.state === 'idle' && row.lastTurnEndedAt;
+    return this.withWork(row, scope, worktreeStoreId(), ended ? Date.parse(ended) : undefined);
+  }
+
+  private async withWork<T extends WorkRow>(
+    row: T,
+    scope: string,
+    ownStore: string,
+    since?: number,
   ): Promise<T & { observableWork?: NativeSessionObservableWork }> {
     const source = sourceOf(row, ownStore);
     if (!source) return row;
-    const units = await this.follow(source, scope).current();
+    const units = await this.follow(source, scope).current(since);
     const observableWork = units?.summary(source.since);
     return observableWork ? { ...row, observableWork } : row;
   }

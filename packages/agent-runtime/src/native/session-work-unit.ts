@@ -101,13 +101,22 @@ export function displayText(value: string, max: number): string {
   return characters.length > max ? `${characters.slice(0, max - 1).join('')}…` : line;
 }
 
+const unitTitle = (title: string): string =>
+  displayText(title, NATIVE_SESSION_OBSERVABLE_WORK_CAPS.title) || 'Untitled work';
+
 function summarize(
-  { id, title, state, seq, at, plan, steps, ask, proof }: WorkSnapshot,
+  { id, title, state, seq, at, plan, steps, ask, asks, proof }: WorkSnapshot,
   check: ProofCheck | undefined,
-  { unitCount, revision = check?.revision }: { unitCount?: number; revision?: string } = {},
+  {
+    unitCount,
+    revision = check?.revision,
+    ended,
+  }: { unitCount?: number; revision?: string; ended?: WorkSnapshot } = {},
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
   const open = ask && ask.reply === undefined ? displayText(ask.text, caps.ask) : '';
+  // Kept until its owner resolves it, so a reply does not make it another question.
+  const question = state === 'blocked' && asks?.find(({ status }) => status === 'open')?.id;
   const freshness = check?.freshness ?? 'unverified';
   const named = steps?.map(({ id: stepId, title: stepTitle, status }, index) => ({
     id: stepId,
@@ -119,12 +128,23 @@ function summarize(
     : plan?.current && displayText(plan.current, caps.currentStep);
   return normalizeNativeSessionObservableWork({
     id,
-    title: displayText(title, caps.title) || 'Untitled work',
+    title: unitTitle(title),
     state,
     ...(plan ? { done: plan.done, total: plan.total } : {}),
     ...(current ? { currentStep: current } : {}),
     ...(named ? { steps: named } : {}),
     ...(open ? { ask: { text: open } } : {}),
+    ...(question ? { question } : {}),
+    ...(ended
+      ? {
+          ended: {
+            id: ended.id,
+            title: unitTitle(ended.title),
+            state: ended.state,
+            updatedAt: ended.at,
+          },
+        }
+      : {}),
     verifiedPass: freshness === 'verified',
     ...(proof ? { freshness } : {}),
     ...(revision ? { headSha: revision.slice(0, 12) } : {}),
@@ -437,7 +457,10 @@ export class WorktreeUnits {
   ): ShownUnit | undefined {
     const unitCount = this.doneSince(since);
     const revision = check?.revision ?? this.target?.revision;
-    const summary = summarize(snapshot, check, { unitCount, revision });
+    const ended = isTerminalWorkState(snapshot.state)
+      ? undefined
+      : this.finished().find(({ at }) => at >= since);
+    const summary = summarize(snapshot, check, { unitCount, revision, ended });
     return summary && { snapshot, summary, ...(check ? { report: check.report } : {}) };
   }
 

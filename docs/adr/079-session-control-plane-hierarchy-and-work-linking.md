@@ -93,13 +93,13 @@ Most settlement messages said that the child's work was still running, and each 
 | Its work is `queued` or `running`                                                | Silent: only the board shows it  |
 
 - **Open approvals and questions** still wake the parent once each, while the turn waits.
-- **Once:** The record keeps the last block or ending the parent was told or read in a report. Work that goes on clears it, so a later block is news again.
-- **Late news:** A host answers from its last read of the unit. A silent child is read again 2, 20 and 40 seconds after its turn, so a unit that ended just before the turn did still wakes the parent.
-- **30 minute stall check:** A silent child that is still idle after 30 minutes, with its work `running` and no active gateway watch, wakes its parent once per silent turn as `[from: <child> | stalled]`. An active watch puts the check off until it ends. The time is saved in the record, so a restart does not start it over.
-- **The parent's own message** is recognized by the sender's verified `nativeSession` claim. A message sent with `--no-sender-tag` carries none, and its answer can stay silent.
+- **Once:** The record keeps the block and the newest finished unit seen at the last turn end. A question is known by the revision that opened it: a reply does not make it another one, and the same words asked again are. The session summary names the newest finished unit while the next one runs (`ended`), so a child that finishes one unit and starts another in the same turn still wakes its parent. Several units finished in one turn are one message.
+- **Late news:** The first read of a session after its turn waits until the host has read the units again, so it has all that turn wrote. Lists never wait. A silent child is also read again 2, 20 and 40 seconds after its turn, for a unit that ends after the turn did and for a host that predates this.
+- **30 minute stall check:** A silent child that is still idle after 30 minutes, with its work `running` and no active gateway watch, wakes its parent once per silent turn as `[from: <child> | stalled]`. An active watch puts the check off until it ends. The time counts from the turn's end by the host's clock, never later than the gateway's own, and is saved in the record. A restart does not start it over, and a turn that ended while the gateway was down counts in full.
+- **The parent's own message** is recognized by the sender's verified `nativeSession` claim. It waits for the turn it starts, so the end of the turn before is not taken for the answer. A refused message is taken back. One that joins the running turn is answered by that turn. A message sent with `--no-sender-tag` carries no claim, and its answer can stay silent.
 - **On the board:** Live Plan shows each idle child lane with its step, count and idle time. Lanes with an open PR show the same on the PR's row. Idle lanes come after work that moves, and lanes past the section limit are counted.
 - **For agents:** `farmslot chat children [target] [--json]` lists every open session below this one with its state, step, count, idle time, work state and active watches, from the model Live Plan uses (`child-lanes.ts`). It makes one session list call and one `native.session.watch.list` call with `includeChildren`.
-- **Cost:** At most four session reads per silent turn, and no new sweep.
+- **Cost:** At most four session reads per silent turn, one before each message from the parent, one more read of the unit directory by the host per turn, and no new sweep.
 
 ## Consequences
 

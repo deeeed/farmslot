@@ -44,7 +44,8 @@ const runner = path.join(fixture.cwd, 'codex');
 const DONE = "child.kill(); fs.appendFileSync('effects',text+'\\n');";
 const script = readFileSync(runner, 'utf8');
 const ENDS = '} else timer=setTimeout(()=>{complete();},600);';
-for (const part of [DONE, ENDS])
+const ASKS = "if(text==='approval')";
+for (const part of [DONE, ENDS, ASKS])
   assert.ok(script.includes(part), 'the fixture runner ends a turn where this proof expects it');
 writeFileSync(
   runner,
@@ -54,6 +55,11 @@ writeFileSync(
       `${DONE}
    const pr=/open-pr (\\S+)/.exec(text);
    if(pr) send({method:'item/completed',params:{threadId:thread,item:{id:'gh',type:'commandExecution',command:'gh pr create --fill',status:'completed',exitCode:0,aggregatedOutput:'Creating pull request\\n'+pr[1]+'\\n'}}});`,
+    )
+    .replace(
+      ASKS,
+      `if(text==='question') {send({id:9,method:'item/tool/requestUserInput',params:{threadId:thread,questions:[{id:'q',question:'Which one?'}]}});return;}
+  ${ASKS}`,
     )
     // A held turn ends once its `release` file exists: after a report, or while the gateway is down.
     .replace(
@@ -144,7 +150,8 @@ function runCli(args, { session, input, workRoot } = {}) {
 }
 
 async function proveWakes({ call, parent, child, results, seedPrList }) {
-  const table = proveRollup({ call, parent, child, cli, wakes, received, release, linksOf });
+  const links = { linksOf, linksDir };
+  const table = proveRollup({ call, parent, child, cli, wakes, received, release, ...links });
   // Its failure is thrown where it is awaited, below.
   table.catch(() => {});
   // 1. Silent and idle: one message, with the last words and a link.

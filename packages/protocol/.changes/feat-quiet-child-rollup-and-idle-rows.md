@@ -1,2 +1,3 @@
 - Live Plan shows each idle child lane with its step, count and idle time, also without a linked PR. Idle lanes come after work that moves.
 - Add `childLanes`, the shared model of a session's open child lanes, and `includeChildren` / `childWatches` on `native.session.watch.list`. `buildLivePlanSections` now takes `nowMs`.
+- `NativeSessionObservableWork` has the optional fields `question` (which question a blocked unit stopped for) and `ended` (the newest finished unit while another is open).

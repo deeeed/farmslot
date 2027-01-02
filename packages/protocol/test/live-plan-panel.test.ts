@@ -242,6 +242,13 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
           ask: { text: 'Which port?' },
         },
       }),
+      lane('asks-idle', 'idle', [], {
+        lastTurnEndedAt: '2026-12-25T08:55:00.000Z',
+        observableWork: {
+          ...{ id: 'e'.repeat(32), title: 'Unit', state: 'blocked', verifiedPass: false },
+          ...{ updatedAt: 1, done: 1, total: 3, currentStep: 'Write', ask: { text: 'Which?' } },
+        },
+      }),
       lane('submitting', 'waiting', [], { queuedCount: 1 }),
       lane('queued-idle', 'idle', [], { queuedCount: 2 }),
       lane('real-approval', 'waiting', [], { pendingRequestSince: TODAY }),
@@ -286,10 +293,13 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       ['card:c1', 'A or B'],
       ['plan-card:g/k1', 'Pinned to Plan'],
       ['session:local/asks', 'Which port?'],
+      ['session:local/asks-idle', 'Which? · 1/3 Write'],
       ['session:local/real-approval', 'Waiting on your answer'],
       ['repair:github.com/acme/app#5', 'Attempt limit reached'],
     ],
   );
+  const idle = needsYourCall.find(({ key }) => key === 'session:local/asks-idle');
+  assert.equal(idle?.badge, 'idle 5m');
   assert.deepEqual(
     inFlight.map((row) => [row.key, row.badge, row.detail]),
     [

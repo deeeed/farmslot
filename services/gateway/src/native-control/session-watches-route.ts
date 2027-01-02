@@ -145,15 +145,30 @@ export function sessionHasActiveWatch(
   );
 }
 
+/** Nobody on a node that is away or takes no sessions: the other nodes still list theirs. */
+function readableOwner(principal: Principal, node: string): string | undefined {
+  try {
+    return nativeRouteOwner(principal, node);
+  } catch (error) {
+    if (error instanceof GatewayMethodError) return undefined;
+    throw error;
+  }
+}
+
 /** The caller's active watches on every session below this one, in one pass over all watches. */
 function watchesBelow(root: SessionRef, principal: Principal): NativeSessionWatch[] {
+  const owners = new Map<string, string | undefined>();
+  const ownerOn = (node: string): string | undefined => {
+    if (!owners.has(node)) owners.set(node, readableOwner(principal, node));
+    return owners.get(node);
+  };
   return requireEngine()
     .store.all()
     .filter(
       (watch) =>
         watch.state === 'active' &&
         isBelowSession(watch, root) &&
-        watch.ownerPrincipalId === nativeRouteOwner(principal, watch.executionNodeId),
+        watch.ownerPrincipalId === ownerOn(watch.executionNodeId),
     )
     .map(publicWatch);
 }

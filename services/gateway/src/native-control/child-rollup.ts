@@ -1,6 +1,6 @@
 // Whether the end of a child's turn wakes its parent (ADR-079 section 5). It reads only what the
 // host and `farmslot work` report, never the words of an agent.
-import type { NativeSessionObservableWork } from '@farmslot/protocol';
+import { isNativeSessionWorkOver, type NativeSessionObservableWork } from '@farmslot/protocol';
 
 /** How long a silent child may stay idle, with its work still running, before its parent hears. */
 export const CHILD_STALL_MS = 30 * 60_000;
@@ -20,22 +20,33 @@ export interface TurnEnd {
   asked: boolean;
   /** The worker of a lead-driven run (ADR-088): each turn end waits on the lead. */
   leadDriven: boolean;
-  /** `workNews` of what the parent last heard about. */
-  told?: string;
+  /** `workNews` at the last turn end, absent before the first. */
+  told?: readonly string[];
+  /** When the turn started, by the clock of the child's host. */
+  startedAt?: number;
 }
 
 export interface TurnRollup {
   /** `quiet`: work goes on, or the parent heard about its state before: only the board shows it. */
   parent: 'wake' | 'quiet' | 'reported';
-  told?: string;
+  told: readonly string[];
 }
 
-/** Names a block or an ending of a unit, which is told once. Work that goes on has none. */
-function workNews(work: NativeSessionObservableWork | undefined): string | undefined {
-  if (!work || work.state === 'queued' || work.state === 'running') return undefined;
-  if (work.state !== 'blocked') return `${work.id} ${work.state}`;
-  // Another question, or a block at another point of the plan, is another block.
-  return JSON.stringify([work.id, work.done, work.currentStep, work.ask?.text]);
+const ending = ({ id, state }: Pick<NativeSessionObservableWork, 'id' | 'state'>): string =>
+  `${id} ${state}`;
+
+/** Names the block and the newest ending, each of which is told once. Work that goes on has none. */
+function workNews(work: NativeSessionObservableWork | undefined): string[] {
+  if (!work) return [];
+  const { id, state, question, ended } = work;
+  const news = ended ? [ending(ended)] : [];
+  if (isNativeSessionWorkOver(state)) news.push(ending(work));
+  // Another question is another block; without one, so is a block at another point of the plan.
+  if (state === 'blocked')
+    news.push(
+      JSON.stringify(question ? [id, question] : [id, work.done, work.currentStep, work.ask?.text]),
+    );
+  return news;
 }
 
 export function turnRollup({
@@ -45,10 +56,13 @@ export function turnRollup({
   asked,
   leadDriven,
   told,
+  startedAt = -Infinity,
 }: TurnEnd): TurnRollup {
   const news = workNews(work);
   const rollup = (parent: TurnRollup['parent']): TurnRollup => ({ parent, told: news });
   if (reported) return rollup('reported');
   if (outcome !== 'idle' || asked || leadDriven || !work) return rollup('wake');
-  return rollup(!news || news === told ? 'quiet' : 'wake');
+  // At the first turn end followed, a unit that ended before the turn is not news.
+  const old = !told && work.ended && work.ended.updatedAt < startedAt ? [ending(work.ended)] : [];
+  return rollup(news.every((one) => (told ?? old).includes(one)) ? 'quiet' : 'wake');
 }

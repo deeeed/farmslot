@@ -106,11 +106,20 @@ export async function resolveWatchSession(
     Methods.NATIVE_SESSION_LIST,
     node ? { executionNodeId: node } : {},
   );
-  const session = resolveChatTarget(inventory.sessions, target, {
+  return listedSession(inventory, target, node);
+}
+
+/** The listed session that a name, UUID or prefix stands for. */
+export function listedSession(
+  { sessions, unavailableExecutionNodes }: NativeSessionListResult,
+  target: string,
+  node: string | undefined,
+): SessionRef {
+  const { id, executionNodeId } = resolveChatTarget(sessions, target, {
     executionNodeId: node,
-    unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+    unavailableExecutionNodes,
   });
-  return { sessionId: session.id, executionNodeId: session.executionNodeId };
+  return { sessionId: id, executionNodeId };
 }
 
 export function renderWatch(watch: NativeSessionWatch): string {

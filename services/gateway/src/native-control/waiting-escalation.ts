@@ -15,6 +15,8 @@ import {
   type WaitingEscalationPorts,
 } from './waiting-escalation-ports.js';
 
+type NoteInput = Parameters<ChildSettlementTracker['noteInput']>;
+
 const SWEEP_INTERVAL_MS = 15_000;
 const LIVE_PARENT_STATES = new Set(['idle', 'running', 'waiting']);
 
@@ -95,8 +97,12 @@ export class NativeWaitingEscalationMonitor {
     }
   }
 
-  async noteChildInput(...input: Parameters<ChildSettlementTracker['noteInput']>): Promise<void> {
-    if (this.active) await this.settlement?.noteInput(...input);
+  async noteChildInput(...input: NoteInput): Promise<() => void> {
+    return (this.active && (await this.settlement?.noteInput(...input))) || (() => {});
+  }
+
+  noteChildSteered(ref: SessionRef): void {
+    if (this.active) this.settlement?.noteSteered(ref);
   }
 
   noteChildReport(ref: SessionRef): void {
@@ -440,10 +446,13 @@ export function notifyWaitingEscalationNode(node: string, owner?: string): void 
 }
 
 /** Input goes to a session: if it is a linked child, its coming turn is followed to its end. */
-export async function noteChildSessionInput(
-  ...input: Parameters<ChildSettlementTracker['noteInput']>
-): Promise<void> {
-  await activeMonitor?.noteChildInput(...input);
+export async function noteChildSessionInput(...input: NoteInput): Promise<() => void> {
+  return (await activeMonitor?.noteChildInput(...input)) ?? (() => {});
+}
+
+/** The input joined the turn that was running. */
+export function noteChildSessionSteered(ref: SessionRef): void {
+  activeMonitor?.noteChildSteered(ref);
 }
 
 /** A session's message to its parent may not have arrived. */

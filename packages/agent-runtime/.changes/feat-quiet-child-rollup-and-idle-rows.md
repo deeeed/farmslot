@@ -1,0 +1,1 @@
+- Reading one session after its turn now returns all the `farmslot work` changes that turn made, and the summary names the open question and the newest finished unit.

@@ -1,6 +1,7 @@
 import type { RunStatus } from '../contracts/runs/status.js';
 import { collectPinnedPlanCards } from '../contracts/work-graph-cards.js';
 import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
+import { nativeSessionObservableWorkView } from '../rpc/native-session-observable-work.js';
 import { nativeSessionHasPendingRequest } from '../rpc/native-session-supervision.js';
 
 import { laneIdleLabel, laneProgress, sessionLaneName } from './child-lanes.js';
@@ -193,6 +194,22 @@ function idleLaneRow(session: LivePlanSession, scope: LivePlanScope): LivePlanRo
   };
 }
 
+/** A lane that waits for an answer, with what it is at. */
+function waitingLaneRow(
+  session: LivePlanSession,
+  ask: string | undefined,
+  scope: LivePlanScope,
+): LivePlanRow {
+  const { observableWork: work } = session;
+  const view = work && nativeSessionObservableWorkView(work);
+  const progress = view?.counts && `${view.counts} ${view.label}`;
+  const detail = [ask ?? 'Waiting on your answer', progress];
+  return {
+    ...sessionRow(session, detail.filter(Boolean).join(' · '), 'attention', scope),
+    ...(session.state === 'idle' ? { badge: laneIdleLabel(session, scope.nowMs) } : {}),
+  };
+}
+
 const workGoesOn = ({ observableWork: work }: LivePlanSession): boolean =>
   work !== undefined && ['queued', 'running', 'blocked'].includes(work.state);
 
@@ -219,9 +236,7 @@ export function addSessionRows(
     if (session.state === 'failed')
       buckets.needsYourCall.push(sessionRow(session, 'Session failed', 'attention', scope));
     else if (hasPendingRequest || ask)
-      buckets.needsYourCall.push(
-        sessionRow(session, ask ?? 'Waiting on your answer', 'attention', scope),
-      );
+      buckets.needsYourCall.push(waitingLaneRow(session, ask, scope));
     else if (
       session.state === 'running' ||
       session.state === 'starting' ||

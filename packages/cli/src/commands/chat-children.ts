@@ -16,7 +16,7 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient } from '../gateway-client.js';
 import { TableRenderer } from '../table.js';
 
-import { resolveWatchSession } from './chat-watch.js';
+import { listedSession, resolveWatchSession } from './chat-watch.js';
 
 export interface ChatChildren {
   parent: { sessionId: string; executionNodeId: string };
@@ -25,19 +25,28 @@ export interface ChatChildren {
   unavailableExecutionNodes?: NativeSessionListResult['unavailableExecutionNodes'];
 }
 
-/** Every open session below `parent`: one list and one watch read, whatever their number. */
+/** Every open session below the target: one list and one watch read, whatever their number. */
 export async function readChatChildren(
   client: Pick<GatewayClient, 'call'>,
-  parent: ChatChildren['parent'],
+  target: string | undefined,
+  node: string | undefined,
 ): Promise<ChatChildren> {
-  const [listed, { childWatches }] = await Promise.all([
-    client.call<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}),
-    client.call<NativeSessionWatchListResult>(Methods.NATIVE_SESSION_WATCH_LIST, {
-      ...parent,
-      includeChildren: true,
-    }),
-  ]);
-  const { sessions, unavailableExecutionNodes: missing } = listed;
+  const listing = client.call<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {});
+  const finding =
+    target === undefined
+      ? resolveWatchSession(client, target, node)
+      : listing.then((listed) => listedSession(listed, target, node));
+  const [{ sessions, unavailableExecutionNodes: missing }, parent, { childWatches }] =
+    await Promise.all([
+      listing,
+      finding,
+      finding.then((ref) =>
+        client.call<NativeSessionWatchListResult>(Methods.NATIVE_SESSION_WATCH_LIST, {
+          ...ref,
+          includeChildren: true,
+        }),
+      ),
+    ]);
   return {
     parent,
     children: childLanes(sessions, parent.sessionId, Date.now(), childWatches),
@@ -98,10 +107,7 @@ export function registerChatChildren(chat: Command): void {
       try {
         const node = cmd.optsWithGlobals().node;
         const scope = typeof node === 'string' && node.trim() ? node.trim() : undefined;
-        const result = await readChatChildren(
-          client,
-          await resolveWatchSession(client, target, scope),
-        );
+        const result = await readChatChildren(client, target, scope);
         if (emit.machine) emit.ok(result);
         else output.write(`${renderChatChildren(result)}\n`);
       } catch (error) {

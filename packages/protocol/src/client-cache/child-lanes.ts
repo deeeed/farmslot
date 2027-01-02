@@ -107,6 +107,12 @@ export function childLanes(
   nowMs: number,
   watches?: readonly NativeSessionWatch[],
 ): ChildLane[] {
+  const laneKey = (node: string, id: string) => `${node}\u0000${id}`;
+  const watchesOf = new Map<string, NativeSessionWatch[]>();
+  for (const watch of watches ?? []) {
+    const key = laneKey(watch.executionNodeId, watch.sessionId);
+    watchesOf.set(key, [...(watchesOf.get(key) ?? []), watch]);
+  }
   return livePlanSessionTree(sessions, rootSessionId).flatMap((session) => {
     const { id, executionNodeId, state, hierarchy, observableWork: work } = session;
     if (id === rootSessionId || !hierarchy || ENDED.has(state)) return [];
@@ -129,13 +135,7 @@ export function childLanes(
           }
         : {}),
       ...laneIdle(session, nowMs),
-      ...(watches
-        ? {
-            watches: watches.filter(
-              (watch) => watch.sessionId === id && watch.executionNodeId === executionNodeId,
-            ),
-          }
-        : {}),
+      ...(watches ? { watches: watchesOf.get(laneKey(executionNodeId, id)) ?? [] } : {}),
     };
   });
 }

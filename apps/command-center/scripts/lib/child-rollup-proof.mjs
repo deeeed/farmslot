@@ -1,6 +1,8 @@
 // Which turn ends of a child wake its parent, for prove-child-callbacks: one real child per row of
 // the table in ADR-079 section 5, each reporting with the real `farmslot work`.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -18,7 +20,17 @@ async function together(cases) {
 }
 
 /** `tools` are the proof's own: its CLI, what the parent's runner received, and the links records. */
-export async function proveRollup({ call, parent, child, cli, wakes, received, release, linksOf }) {
+export async function proveRollup({
+  call,
+  parent,
+  child,
+  cli,
+  wakes,
+  received,
+  release,
+  linksOf,
+  linksDir,
+}) {
   const expected = new Map();
   /** Every message about the child so far, in order, as the status each one names. */
   const statuses = (name) => wakes(name).map((line) => /^\[from: .*? \| (\w+)\]/.exec(line)?.[1]);
@@ -31,11 +43,15 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
     );
     assert.deepEqual(statuses(name), wanted, name);
   };
-  const work = async (session, verb, ...args) => {
+  /** `farmslot work`, without waiting for anybody to read it. */
+  const write = async (session, verb, ...args) => {
     const target = session.unit ? [session.unit.id, '--if-seq', String(session.unit.seq)] : [];
     const scope = { session: session.id, workRoot: workRoot(session) };
     const unit = verb === 'init' ? [] : target;
     session.unit = (await cli(['work', verb, ...unit, ...args], scope)).snapshot;
+  };
+  const work = async (session, ...args) => {
+    await write(session, ...args);
     // The host follows the file: wait until it reports this revision.
     const read = { sessionId: session.id, executionNodeId: 'local', limit: 1 };
     await until(
@@ -44,19 +60,20 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       `${session.name}: the host shows its work`,
     );
   };
-  const begin = (session, state = 'running') => {
+  const begin = (session, state = 'running', put = work) => {
     const steps = ['--step', 'Read', '--step', 'Write', '--state', state];
-    return work(session, 'init', '--title', `${session.name} unit`, ...steps);
+    return put(session, 'init', '--title', `${session.name} unit`, ...steps);
   };
   const lane = async (name, { state, flags = [] } = {}) => {
     const session = Object.assign(await child(name, ...flags), { name });
     await begin(session, state);
     return session;
   };
-  /** One whole turn: sent by the operator, or by the parent with `from`. */
-  const turn = async (session, text, from) => {
+  /** One whole turn, sent by the operator or `from` the parent; `during` runs while a held one does. */
+  const turn = async (session, text, { from, during } = {}) => {
     const before = linksOf(session.id).settlement?.settledTurn;
     await cli(['chat', 'send', session.id, '--message', text], from ? { session: from } : {});
+    await during?.();
     await until(
       () => {
         const { settledTurn, input } = linksOf(session.id).settlement;
@@ -65,6 +82,16 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       `${session.name}: '${text}' is settled`,
       60_000,
     );
+  };
+  /** A turn in which the child does `during`, and which ends right after that. */
+  const turnWith = async (session, during) => {
+    const text = `held ${session.name}`;
+    await turn(session, text, {
+      async during() {
+        await during();
+        release(text);
+      },
+    });
   };
   const quiet = (session) => linksOf(session.id).settlement.quiet;
 
@@ -93,10 +120,33 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       assert.match(wakes('blocks')[0], /Work: 0\/2 blocked/);
       await turn(session, 'still blocked');
       await expectWakes('blocks', 'idle');
-      await work(session, 'resolve', 'withdraw', 'running');
-      await ask('Which host?');
+      await work(session, 'reply', 'a');
+      await turn(session, 'answered, not resolved');
+      await expectWakes('blocks', 'idle');
+      await work(session, 'resolve', 'accept', 'running');
+      // The same words, but another question.
+      await ask('Which port?');
       await turn(session, 'ask again');
       await expectWakes('blocks', 'idle', 'idle');
+    },
+    async noUnit() {
+      // Its first unit is written just before the turn ends, as agents do.
+      const session = Object.assign(await child('begins'), { name: 'begins' });
+      await turn(session, 'no unit yet');
+      await expectWakes('begins', 'idle');
+      await turnWith(session, () => begin(session, 'running', write));
+      await expectWakes('begins', 'idle');
+    },
+    async replaced() {
+      const session = await lane('moves-on');
+      await turnWith(session, async () => {
+        await write(session, 'put', '--state', 'done');
+        await begin(session, 'running', write);
+      });
+      await expectWakes('moves-on', 'idle');
+      assert.match(wakes('moves-on')[0], /running.*Last finished: "moves-on unit" \(done\)/);
+      await turn(session, 'go on');
+      await expectWakes('moves-on', 'idle');
     },
     async finished() {
       await Promise.all(
@@ -127,7 +177,7 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
     },
     async answer() {
       const session = await lane('answers');
-      await turn(session, 'what is the state?', parent.id);
+      await turn(session, 'what is the state?', { from: parent.id });
       await expectWakes('answers', 'idle');
       // The next turn is not the parent's.
       await turn(session, 'carry on');
@@ -160,6 +210,12 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       await cli(['chat', 'send', session.id, '--message', 'approval']);
       await expectWakes('approves', 'waiting');
       assert.match(wakes('approves')[0], /is waiting on approval/);
+    },
+    async question() {
+      const session = await lane('questions');
+      await cli(['chat', 'send', session.id, '--message', 'question']);
+      await expectWakes('questions', 'waiting');
+      assert.ok(wakes('questions')[0].includes('Which one?'), wakes('questions')[0]);
     },
   };
   const started = Date.now();
@@ -195,7 +251,7 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
     row(watched).watches.map(({ label }) => label),
     ['nightly'],
   );
-  assert.equal(children.filter(({ needsAnswer }) => needsAnswer).length, 2, 'asks are marked');
+  assert.equal(children.filter(({ needsAnswer }) => needsAnswer).length, 3, 'asks are marked');
   log('chat children', `${children.length} rows`);
 
   const aged = (settlement, minutes) => ({
@@ -210,6 +266,18 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
         edit(session.id, (record) => ({ settlement: aged(record.settlement, 31) }));
       edit(recent.id, (record) => ({ settlement: aged(record.settlement, 29) }));
       edit(led.id, () => ({ leadDriven: { runId: 'proof-run' } }));
+      // Another child, on a node that is away, with a watch of its own.
+      const away = { sessionId: randomUUID(), executionNodeId: 'away' };
+      const record = `${away.sessionId}@away.json`;
+      writeFileSync(
+        path.join(linksDir, record),
+        JSON.stringify({ ...linksOf(watched.id), ...away, settlement: undefined }),
+      );
+      const file = path.join(env.FARMSLOT_HOME, 'state/native-session-watches.json');
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      const [watch] = saved.watches;
+      saved.watches.push({ ...watch, ...away, id: `${watch.id.slice(0, -4)}away` });
+      writeFileSync(file, JSON.stringify(saved));
     },
     async proveStall() {
       await expectWakes('stalls', 'stalled');
@@ -234,7 +302,8 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
         60_000,
       );
       await delay(1_000);
-      for (const [name, wanted] of expected) assert.deepEqual(statuses(name), wanted, name);
+      const heard = [...expected.keys()].map((name) => [name, statuses(name)]);
+      assert.deepEqual(Object.fromEntries(heard), Object.fromEntries(expected));
       log('stall check', 'once after 30 minutes, not with a watch, not before');
       return Object.fromEntries(expected);
     },
