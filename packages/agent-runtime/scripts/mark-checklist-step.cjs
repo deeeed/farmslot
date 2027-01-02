@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
 const { admitReviewMark, markCallerEnv } = require('./review-row-marks.cjs');
-const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
+const { validateEarlyArtifactSchemas } = require('./recipe-decision.cjs');
 const {
   expandedArtifactsForCommand,
   isProofMeasurementContract,
@@ -13,7 +13,6 @@ const {
   resolveWorkerTerminalContract,
   resolveWorkerTerminalArtifactPath,
   shouldAssertRecipeAttemptSelected,
-  shouldEnforceRecipeContract,
 } = require('./worker-terminal-contract.cjs');
 const {
   parseTaskDirMarkArgs,
@@ -92,8 +91,9 @@ function printHelp() {
       '  worth keeping, such as an exit-early step whose check found the bug still reproduces. The step',
       '  stays done; only --skip waives one, and the two cannot be given together.',
       "  ./mark N --detach runs a step's [DETERMINISTIC] command in the background, so a limit on one shell",
-      '  call cannot kill it; ./mark status N reads it: exit 0 marked, 1 not marked, 3 still running.',
-      'Existing evidence manifests are validated before progress or success marks, with field errors on refusal.',
+      '  call cannot kill it; ./mark status N reads it (exit 0 marked or running JSON, 1 not marked);',
+      '  ./mark wait N [--timeout <sec>] blocks until it finishes or the timeout elapses.',
+      'Existing recipe-decision.json and evidence-manifest.json files are validated before progress or success marks, reporting all schema errors in one pass.',
       'Operator: ./mark wait --who "name" --reason "..."; ./mark resume clears the wait without marking a row.',
       'Child units: ./mark sub start <id> --step N --from <path|inline:text>, then ./mark sub <id> <rows> | complete [--report PATH] [--mark-last | --rows <rows>] | blocked --reason "..." | status.',
       '  <rows> is one token: n, or a comma list of n and a-b (2,4-6); one call marks them all.',
@@ -847,50 +847,26 @@ if (terminalCommand === 'complete' && (autonomousContract() || unattendedContrac
 if (terminalCommand === 'complete') materializeReviewCoverage(taskDir);
 
 // Reviewers and pr-complete without a fresh local recipe run do not validate worker/inherited manifests.
-function assertEvidenceManifests() {
-  const contract = loadTerminalContract(taskDir, taskPath);
-  if (!shouldEnforceRecipeContract(contract, taskDir)) return;
-  const manifestPath = 'artifacts/evidence-manifest.json';
-  const paths = new Set([
-    manifestPath,
-    resolveWorkerTerminalArtifactPath(
-      taskDir,
-      manifestPath,
-      contract?.recordedEvidenceContractVersion ?? 0,
-    ),
-  ]);
-  const issues = [];
-  for (const file of paths) {
-    let bytes;
-    try {
-      bytes = fs.readFileSync(path.join(taskDir, file), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
+if (stepNumber != null || terminalCommand === 'complete' || terminalCommand === 'no-change') {
+  const { decisionIssues, manifestIssues } = validateEarlyArtifactSchemas({
+    taskDir,
+    contract: loadTerminalContract(taskDir, taskPath),
+    isTerminalSuccess: terminalCommand === 'complete' || terminalCommand === 'no-change',
+    taskFileExists,
+  });
+  if (decisionIssues.length > 0 || manifestIssues.length > 0) {
+    if (decisionIssues.length > 0) {
+      console.error(
+        `Invalid recipe decision:\n${decisionIssues.map((issue) => `- ${issue}`).join('\n')}`,
+      );
     }
-    let manifest;
-    try {
-      manifest = JSON.parse(bytes);
-    } catch (error) {
-      issues.push(`${file}: invalid JSON: ${error.message}`);
-      continue;
+    if (manifestIssues.length > 0) {
+      console.error(
+        `Invalid evidence manifest:\n${manifestIssues.map((issue) => `- ${issue}`).join('\n')}`,
+      );
     }
-    const manifestIssues =
-      terminalCommand === 'complete' || terminalCommand === 'no-change'
-        ? evidenceManifestArtifacts(manifest, path.posix.dirname(file), (ref) =>
-            taskFileExists(taskDir, ref),
-          ).issues
-        : validateEvidenceManifest(manifest);
-    issues.push(...manifestIssues.map((issue) => `${file}: ${issue}`));
-  }
-  if (issues.length > 0) {
-    console.error(`Invalid evidence manifest:\n${issues.map((issue) => `- ${issue}`).join('\n')}`);
     process.exit(1);
   }
-}
-
-if (stepNumber != null || terminalCommand === 'complete' || terminalCommand === 'no-change') {
-  assertEvidenceManifests();
 }
 if (stepNumber != null) {
   warnLearnings(taskDir);

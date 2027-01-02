@@ -86,6 +86,7 @@ const CHECKLIST_VALUE_OPTIONS = new Set([
   '--var',
   '--step',
   '--from',
+  '--timeout',
 ]);
 
 /** A checklist row whose label matches `label` cannot be marked until `ready`. */

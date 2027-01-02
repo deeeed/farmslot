@@ -1,0 +1,1 @@
+- Forward `--timeout <seconds>` through `handleChecklist` for detached `mark wait N --timeout <sec>`.

@@ -12,6 +12,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { evidenceManifestArtifacts, normalizeArtifactPath } = require('./evidence-manifest.cjs');
+const { validateRecipeDecisionFile } = require('./recipe-decision.cjs');
 const {
   expandedArtifactsForCommand,
   isProofMeasurementContract,
@@ -208,12 +209,6 @@ function isRecord(value) {
 
 function isStringArray(value) {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
-}
-
-function isNonEmptyStringArray(value) {
-  return (
-    isStringArray(value) && value.length > 0 && value.every((entry) => entry.trim().length > 0)
-  );
 }
 
 function isRecipeQualityArtifactFallback(value) {
@@ -1088,59 +1083,12 @@ if (isMain) {
   const hasRecipe = fileExists('artifacts/recipe.json');
   // Reviewers report ISSUES on worker proof; pr-complete only validates a fresh task-local recipe run.
   if (!proofMeasurement && shouldEnforceRecipeContract(terminalContract, taskDir)) {
-    const hasRecipeDecision = fileExists('artifacts/recipe-decision.json');
-    const recipeDecisionText = readText('artifacts/recipe-decision.json');
-    if (hasRecipeDecision) {
-      try {
-        const decision = JSON.parse(recipeDecisionText);
-        if (!isRecord(decision)) {
-          issues.push('artifacts/recipe-decision.json: expected object');
-        } else {
-          if (decision.version !== 1) {
-            issues.push('artifacts/recipe-decision.json.version: expected 1');
-          }
-          if (typeof decision.required !== 'boolean') {
-            issues.push('artifacts/recipe-decision.json.required: expected boolean');
-          }
-          if (typeof decision.reason !== 'string' || !decision.reason.trim()) {
-            issues.push('artifacts/recipe-decision.json.reason: expected non-empty string');
-          }
-          if (!isNonEmptyStringArray(decision.actionsChecked)) {
-            issues.push(
-              'artifacts/recipe-decision.json.actionsChecked: expected non-empty string array',
-            );
-          }
-          if (!isNonEmptyStringArray(decision.claims)) {
-            issues.push('artifacts/recipe-decision.json.claims: expected non-empty string array');
-          }
-          if (
-            decision.recipePath !== undefined &&
-            decision.recipePath !== 'artifacts/recipe.json'
-          ) {
-            issues.push(
-              'artifacts/recipe-decision.json.recipePath: expected artifacts/recipe.json when set',
-            );
-          }
-          if (decision.required === true && !hasRecipe) {
-            issues.push(
-              'artifacts/recipe-decision.json requires a recipe but artifacts/recipe.json is missing',
-            );
-          }
-          if (decision.required === false && hasRecipe) {
-            issues.push(
-              'artifacts/recipe-decision.json says recipe is not required but artifacts/recipe.json exists',
-            );
-          }
-          if (decision.required === true && decision.recipePath !== 'artifacts/recipe.json') {
-            issues.push(
-              'artifacts/recipe-decision.json.recipePath: required recipes must declare artifacts/recipe.json',
-            );
-          }
-        }
-      } catch (error) {
-        issues.push(`artifacts/recipe-decision.json: invalid JSON (${error.message})`);
-      }
-    }
+    issues.push(
+      ...validateRecipeDecisionFile(taskDir, {
+        hasRecipe,
+        requireRecipeFile: true,
+      }),
+    );
     validateRecipeDocumentArtifact();
     if (terminalCommand !== 'blocked' && terminalCommand !== 'no-change') {
       validateEvidenceProvenanceFreshness(undefined, terminalContract?.uncommittedOutput === true);

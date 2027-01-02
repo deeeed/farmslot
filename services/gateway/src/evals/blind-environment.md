@@ -128,6 +128,10 @@ inherited Git configuration cannot cross the boundary.
 | `GIT_CONFIG_KEY_2`                         | Assigned `commit.gpgsign`; the operator's signing setting cannot reach a key or agent.           |
 | `GIT_CONFIG_VALUE_2`                       | Assigned `false`, so worker commits never start a signing program.                               |
 | `RECIPE_RN_IDB_PATH`                       | Assigned `boundary/bin/idb`, which keeps idb state in the trial directory.                       |
+| `HTTP_PROXY`                               | Assigned `http://127.0.0.1:9` (plus lowercase `http_proxy`) to deny non-allowlisted egress.      |
+| `HTTPS_PROXY`                              | Assigned `http://127.0.0.1:9` (plus lowercase `https_proxy`) to deny non-allowlisted egress.     |
+| `ALL_PROXY`                                | Assigned `http://127.0.0.1:9` (plus lowercase `all_proxy`) to deny non-allowlisted egress.       |
+| `NO_PROXY`                                 | Loaded from `boundary/egress-allowlist` (plus `no_proxy`): loopback and allowlisted model hosts. |
 
 The runner registry's `blindModelEnvironment` capability adds the runner's
 model authentication, endpoint and provider configuration variables. Authentication

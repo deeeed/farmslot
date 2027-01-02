@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -791,4 +791,56 @@ test('a layout-1 standalone task runs the instance snapshot CLI, not the mutable
   const fleet = await run();
   assert.notEqual(fleet.exitCode, 0);
   assert.match(fleet.stdout + fleet.stderr, /TASK_INSTALL_UNSUPPORTED/);
+});
+
+test('a layout-1 fleet node picks the newer deployed user-bin CLI snapshot over a stale instance bin', async (t) => {
+  const mkSnapshot = async (label: string, mtimeSeconds: number) => {
+    const snap = await cliFixture(
+      t,
+      `export async function runHostedTaskInit() { return { cli: ${JSON.stringify(label)} }; }`,
+    );
+    const wsRoot = path.join(snap.root, `snapshot-${label}`);
+    const cliDir = path.join(wsRoot, 'packages', 'cli');
+    await mkdir(path.dirname(cliDir), { recursive: true });
+    await rename(snap.cli, cliDir);
+    const marker = path.join(wsRoot, 'DEPLOYED-REVISION.json');
+    await writeFile(marker, JSON.stringify({ sha: label }) + '\n');
+    await utimes(marker, mtimeSeconds, mtimeSeconds);
+    await chmod(path.join(cliDir, 'bin/farmslot.mjs'), 0o755);
+    return {
+      root: snap.root,
+      bin: path.join(cliDir, 'bin/farmslot.mjs'),
+      marker,
+    };
+  };
+  const stale = await mkSnapshot('stale-641a62b4', 1_700_000_000);
+  const deployed = await mkSnapshot('deployed-126c18a9', 1_700_100_000);
+  const home = path.join(deployed.root, 'home');
+  const farmHome = path.join(home, '.farmslot-dev');
+  const userLink = path.join(home, '.local/bin/farmslot');
+  const instanceLink = path.join(farmHome, 'code/bin/farmslot');
+  for (const [target, link] of [
+    [deployed.bin, userLink],
+    [stale.bin, instanceLink],
+  ] as const) {
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(target, link);
+  }
+  const inherited: NodeJS.ProcessEnv = { ...process.env, HOME: home, FARMSLOT_HOME: farmHome };
+  delete inherited.FARMSLOT_CLI;
+  const run = () =>
+    runTaskRuntime(
+      { action: 'init', taskPath: path.join(home, 'task.json'), supportDir: home, env: {} },
+      deployed.root,
+      inherited,
+    );
+  const fleetResult = await run();
+  assert.equal(fleetResult.exitCode, 0, fleetResult.stdout + fleetResult.stderr);
+  assert.equal(JSON.parse(fleetResult.stdout).data.cli, 'deployed-126c18a9');
+
+  // If the instance snapshot is subsequently updated to be newer, it wins again.
+  await utimes(stale.marker, 1_700_200_000, 1_700_200_000);
+  const updatedInstance = await run();
+  assert.equal(updatedInstance.exitCode, 0, updatedInstance.stdout + updatedInstance.stderr);
+  assert.equal(JSON.parse(updatedInstance.stdout).data.cli, 'stale-641a62b4');
 });

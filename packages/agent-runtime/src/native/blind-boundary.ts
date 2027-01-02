@@ -1,5 +1,5 @@
 import { constants, existsSync, type Stats } from 'node:fs';
-import { access, lstat, readlink, stat } from 'node:fs/promises';
+import { access, lstat, readFile, readlink, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -7,6 +7,8 @@ import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 
 /** blind-git.py worker_temp allocates exactly this. */
 const TEMPORARY = /^\/private\/tmp\/fs-blind-[a-z0-9_]+$/;
+
+const DEFAULT_NO_PROXY = 'localhost,127.0.0.1,::1,.localhost';
 
 /** Values this launch derives from the capsule; a host value under these names is never used. */
 const BOUNDARY_MARKERS = [
@@ -17,6 +19,14 @@ const BOUNDARY_MARKERS = [
   'CAPTURE_HELPER_PATH',
   'CAPTURE_HELPER_SOCKET',
   'TMPPREFIX',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
 ];
 
 export interface PreparedBlindBoundary {
@@ -98,6 +108,25 @@ export async function prepareBlindBoundary(
   const captureHelper = await executableFile(
     await capsuleLink(join(boundary, 'bin', 'capture-helper')),
   );
+  let noProxy = DEFAULT_NO_PROXY;
+  try {
+    const raw = (await readFile(join(boundary, 'egress-allowlist'), 'utf8')).trim();
+    if (raw) noProxy = raw;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const proxyEnv: Record<string, string> = {};
+  if (blind.environment.HTTP_PROXY) proxyEnv.http_proxy = blind.environment.HTTP_PROXY;
+  if (blind.environment.HTTPS_PROXY) proxyEnv.https_proxy = blind.environment.HTTPS_PROXY;
+  if (blind.environment.ALL_PROXY) proxyEnv.all_proxy = blind.environment.ALL_PROXY;
+  if (
+    blind.environment.HTTP_PROXY ||
+    blind.environment.HTTPS_PROXY ||
+    blind.environment.ALL_PROXY
+  ) {
+    proxyEnv.NO_PROXY = noProxy;
+    proxyEnv.no_proxy = noProxy;
+  }
   return {
     environment(base) {
       const admitted = Object.fromEntries(
@@ -126,6 +155,7 @@ export async function prepareBlindBoundary(
         // $TMPPREFIX*, by default /tmp/zsh*.
         CLAUDE_CODE_TMPDIR: temporary,
         TMPPREFIX: join(temporary, 'zsh'),
+        ...proxyEnv,
         ...blind.environment,
       };
     },

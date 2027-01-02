@@ -363,3 +363,54 @@ test('Farm-only shape guidance uses its supplied task helper and never changes s
   assert.match(document, /Rerun proof only for a registered worker AC it reports missing/);
   assert.doesNotMatch(document, /≥0\.|Improve and rerun|which target cannot be reached/);
 });
+
+test('TASK.md generation expands leading tilde paths so double-quoted zsh commands work directly', (t) => {
+  const previousHome = process.env.HOME;
+  const fakeHome = '/home/worker';
+  process.env.HOME = fakeHome;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
+
+  const retained = installedTaskCommands(
+    () =>
+      '~/.farmslot-fleet-child/state/task-pins/abc/cli/packages/agent-runtime/bin/farmslot-agent.mjs',
+  );
+  const expectedBin =
+    '/home/worker/.farmslot-fleet-child/state/task-pins/abc/cli/packages/agent-runtime/bin/farmslot-agent.mjs';
+  assert.equal(retained.AC_CMD, `node "${expectedBin}" ac`);
+  assert.equal(retained.ARTIFACT_CHECK_CMD, `node "${expectedBin}" artifact-check`);
+  assert.equal(
+    retained.RECIPE_QUALITY_FEEDBACK_CMD,
+    `node "${expectedBin}" recipe-quality feedback`,
+  );
+  assert.equal(retained.BRANCH_UPDATE_SCRIPT, expectedBin);
+
+  const document = buildTaskDocument({
+    flowType: 'fix-bug',
+    modePreamble: '',
+    vars: {
+      TASK_DIR: '~/.farmslot-fleet-child/tasks/ext-48457',
+      REPO: '~/dev/product',
+      FARM_RECIPE_SHAPE_FEEDBACK: '1',
+      AC_CMD: 'node "~/.farmslot-fleet-child/bin/farmslot-agent.mjs" ac',
+      ARTIFACT_CHECK_CMD: 'node "~/.farmslot-fleet-child/bin/farmslot-agent.mjs" artifact-check',
+      RECIPE_QUALITY_FEEDBACK_CMD:
+        'node "~/.farmslot-fleet-child/bin/farmslot-agent.mjs" recipe-quality feedback',
+    },
+    description: 'Verify zsh commands without tilde quoting errors.',
+    acceptanceCriteria: ['AC-1: proof runs cleanly in zsh'],
+    hasTicketData: true,
+  });
+  assert.doesNotMatch(document, /"~\/\.farmslot-fleet-child\//);
+  assert.match(
+    document,
+    /node "\/home\/worker\/\.farmslot-fleet-child\/bin\/farmslot-agent\.mjs" ac list --task-dir "\/home\/worker\/\.farmslot-fleet-child\/tasks\/ext-48457"/,
+  );
+  assert.match(
+    document,
+    /node "\/home\/worker\/\.farmslot-fleet-child\/bin\/farmslot-agent\.mjs" artifact-check "\/home\/worker\/\.farmslot-fleet-child\/tasks\/ext-48457"/,
+  );
+  assert.match(document, /REPO: \/home\/worker\/dev\/product/);
+});

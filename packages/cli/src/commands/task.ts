@@ -310,7 +310,8 @@ export function registerTaskCommand(program: Command): void {
     '--allow-empty',
   ])
     mark.option(flag);
-  for (const flag of ['--step <number>', '--from <path>', '--detach']) mark.option(flag);
+  for (const flag of ['--step <number>', '--from <path>', '--detach', '--timeout <seconds>'])
+    mark.option(flag);
   mark.option('--var <key=value>', 'Subtask template variable', collectRecipeOption, []);
   const closeout = recipeProjectOptions(
     task

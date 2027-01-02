@@ -151,6 +151,9 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   task?: string;
 };
 
+export const BLIND_EGRESS_DENY_PROXY = 'http://127.0.0.1:9';
+export const DEFAULT_BLIND_EGRESS_NO_PROXY = 'localhost,127.0.0.1,::1,.localhost';
+const LOWERCASE_PROXY_ENVIRONMENT = ['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'] as const;
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
 const BLIND_ENVIRONMENT = [
   'PATH',
@@ -274,6 +277,11 @@ const BLIND_ENVIRONMENT = [
   // Set by this wrapper: the host's shared capture-helper broker, and where it may write for a trial.
   'CAPTURE_HELPER_SOCKET',
   'CAPTURE_HELPER_OUTPUT_ROOTS',
+  // Set by this wrapper: outbound HTTP/HTTPS egress deny proxy + capsule allowlist.
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
 ];
 
 /** Admitted names a no-recipe baseline's worker never receives. */
@@ -349,6 +357,12 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
       `${boundary}/tmp`,
       ...(trial.task ? [`${boundary}/tasks/${trial.task}`] : []),
     ]),
+    // Non-allowlisted outbound HTTP/HTTPS requests fail immediately against a closed loopback
+    // proxy; localhost and runner model API endpoints are exempted via NO_PROXY from
+    // boundary/egress-allowlist.
+    HTTP_PROXY: BLIND_EGRESS_DENY_PROXY,
+    HTTPS_PROXY: BLIND_EGRESS_DENY_PROXY,
+    ALL_PROXY: BLIND_EGRESS_DENY_PROXY,
   };
 }
 
@@ -374,15 +388,20 @@ export function withBlindTrialBoundary(
   );
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
-  const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
+  const environment = [...names, ...LOWERCASE_PROXY_ENVIRONMENT]
+    .map((name) => `\${${name}+"${name}=$${name}"}`)
+    .join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_NO_SKILLS`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_NO_SKILLS HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.
         `export ${name}=${/^[0-9]$/.test(value) ? value : shSingleQuote(value)}`,
     ),
+    `NO_PROXY="$(/bin/cat ${shSingleQuote(`${boundary}/egress-allowlist`)} 2>/dev/null || true)"`,
+    `[ -n "$NO_PROXY" ] || NO_PROXY=${shSingleQuote(DEFAULT_BLIND_EGRESS_NO_PROXY)}`,
+    'export NO_PROXY http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY" all_proxy="$ALL_PROXY" no_proxy="$NO_PROXY"',
     // Pi loads this by path: a harness profile's --no-extensions skips the trial home's own. A
     // capsule prepared before it existed has no file, and Pi refuses a missing path.
     `export FARMSLOT_BLIND_PI_GUARD=${shSingleQuote(`${boundary}/pi-agent/extensions/farmslot-blind-tmp-guard.js`)}`,
