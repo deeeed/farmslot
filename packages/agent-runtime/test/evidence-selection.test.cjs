@@ -103,6 +103,21 @@ test('a commit after the selected run asks for a rerun, and unchanged source doe
   assert.equal(run(dir, '1').status, 0);
 });
 
+test('a decision does not cover a file deleted after it', (t) => {
+  for (const committed of [false, true]) {
+    const { root, dir } = proven(t, RERUN);
+    const note = path.join(dir, 'artifacts/no-rerun.md');
+    fs.writeFileSync(note, 'Decision: no-rerun\nReason: nothing changed.\n');
+    const old = new Date(Date.now() - 30_000);
+    fs.utimesSync(note, old, old);
+    fs.rmSync(path.join(root, 'app.js'));
+    if (committed) commit(root, 'delete the file');
+    assert.match(run(dir, '1').stderr, /app\.js was deleted \S+, after the selected run/);
+    fs.utimesSync(note, new Date(), new Date());
+    assert.equal(run(dir, '1').status, 0);
+  }
+});
+
 test('a later mark warns about proof edited after its step was marked', (t) => {
   const { dir } = proven(t, [
     '- [ ] Write the approach [PROOF: artifacts/approach.md]',
@@ -125,7 +140,8 @@ test('a later mark warns about proof edited after its step was marked', (t) => {
 
 test('completion refuses evidence of another run than the selected one', (t) => {
   const { dir } = proven(t, ['- [x] Done']);
-  const manifest = (value) => write(dir, 'artifacts/evidence-manifest.json', JSON.stringify(value));
+  const manifest = (value, at = 'artifacts') =>
+    write(dir, `${at}/evidence-manifest.json`, JSON.stringify(value));
   const issues = (flowType = 'dev') => {
     const contract = path.join(dir, 'inputs/worker-terminal-contract.json');
     const value = { ...JSON.parse(fs.readFileSync(contract, 'utf8')), flowType };
@@ -157,5 +173,39 @@ test('completion refuses evidence of another run than the selected one', (t) => 
   assert.deepEqual(issues('qa'), [], 'QA evidence spans runs by design');
 
   write(dir, 'artifacts/no-rerun.md', 'Decision: no-rerun\nReason: recipe-runs/first shows it.\n');
+  assert.deepEqual(issues(), []);
+
+  // The task's own manifest is read even where the selected run brings one.
+  fs.rmSync(path.join(dir, 'artifacts/no-rerun.md'));
+  manifest(
+    { standalone: [{ label: 'shot', file: 'shots/after.png' }] },
+    'artifacts/recipe-runs/second',
+  );
+  assert.equal(issues().length, 2);
+
+  // Attempts nested under one directory are still different attempts.
+  for (const id of ['one', 'two']) {
+    write(dir, `artifacts/recipe-runs/attempts/${id}/summary.json`, '{}');
+    write(dir, `artifacts/recipe-runs/attempts/${id}/shots/after.png`, 'png');
+  }
+  write(
+    dir,
+    'artifacts/latest-valid-recipe-run.json',
+    JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/attempts/two' }),
+  );
+  manifest({
+    standalone: ['one', 'two'].map((id) => ({
+      label: id,
+      file: `recipe-runs/attempts/${id}/shots/after.png`,
+    })),
+  });
+  const note = (reason) =>
+    write(dir, 'artifacts/no-rerun.md', `Decision: no-rerun\nReason: ${reason}\n`);
+  note('see recipe-runs/attempts.');
+  assert.match(
+    issues().join('\n'),
+    /standalone\[0\]\.file [^\n]* name recipe-runs\/attempts\/one /,
+  );
+  note('see recipe-runs/attempts/one/summary.json.');
   assert.deepEqual(issues(), []);
 });

@@ -14,7 +14,8 @@ const {
   recordsNoRerunDecision,
 } = require('./no-rerun-decision.cjs');
 
-const RECIPE_RUN = /\brecipe-runs\/[A-Za-z0-9][A-Za-z0-9._-]*/g;
+const RECIPE_RUN = /\brecipe-runs\/[A-Za-z0-9][A-Za-z0-9._/-]*/g;
+const ATTEMPT_FILES = ['summary.json', 'evidence-manifest.json'];
 const RERUN_STEP = /\brerun proof or record no-rerun\b/i;
 
 /** The selected attempt's path below `artifacts/`, or null. */
@@ -36,6 +37,31 @@ function noRerunDecisions(taskDir) {
   });
 }
 
+const within = (file, root) => file === root || file.startsWith(`${root}/`);
+
+/**
+ * The attempt a path below `artifacts/` belongs to: the nearest directory holding a run's
+ * records, as `recipe-runs/attempts/<id>` and a retry inside an attempt are both attempts.
+ */
+function attemptOf(taskDir, relPath) {
+  for (let at = relPath; at.includes('/'); at = path.posix.dirname(at))
+    if (ATTEMPT_FILES.some((name) => fs.existsSync(path.join(taskDir, 'artifacts', at, name))))
+      return at;
+  return null;
+}
+
+/** The attempts an affirmative no-rerun decision names, by directory or by a file in one. */
+function namedAttempts(taskDir, selected) {
+  const names = noRerunDecisions(taskDir).flatMap(({ text }) => text.match(RECIPE_RUN) ?? []);
+  return names.flatMap((name) => {
+    const relPath = path.posix.normalize(name).replace(/[./]+$/, '');
+    const attempt = attemptOf(taskDir, relPath);
+    if (attempt) return [attempt];
+    // `recipe-runs/attempts` names no attempt, only the directory the selected one is in.
+    return within(selected, relPath) ? [] : [relPath];
+  });
+}
+
 /**
  * Manifest entries that show another recipe run than the selected one: a rerun moved the
  * selection and the manifest kept the earlier run's capture. Evidence outside `recipe-runs/` (a
@@ -43,11 +69,9 @@ function noRerunDecisions(taskDir) {
  * `before` comes from a baseline run by design.
  */
 function otherRunEvidence(taskDir, manifest, artifactRoot) {
-  const selectedRun = selectedRoot(taskDir)?.match(RECIPE_RUN)?.[0];
-  if (!selectedRun) return [];
-  const named = new Set([selectedRun]);
-  for (const { text } of noRerunDecisions(taskDir))
-    for (const run of text.match(RECIPE_RUN) ?? []) named.add(run.replace(/\.+$/, ''));
+  const selected = selectedRoot(taskDir);
+  if (!selected) return [];
+  const allowed = [selected, ...namedAttempts(taskDir, selected)];
   const entries = [
     ...(manifest.before_after_pairs ?? []).map((pair, index) => [
       `before_after_pairs[${index}].after`,
@@ -59,10 +83,11 @@ function otherRunEvidence(taskDir, manifest, artifactRoot) {
   return entries.flatMap(([field, value]) => {
     const relative = normalizeArtifactPath(value);
     const file = relative && path.posix.join(artifactRoot, relative.slice('artifacts/'.length));
-    const run = file?.match(/^artifacts\/(recipe-runs\/[^/]+)\//)?.[1];
-    if (!run || named.has(run)) return [];
+    const inRuns = file?.match(/^artifacts\/(recipe-runs\/.+)$/)?.[1];
+    if (!inRuns || allowed.some((root) => within(inRuns, root))) return [];
+    const run = attemptOf(taskDir, inRuns) ?? path.posix.dirname(inRuns);
     return [
-      `evidence-manifest.json ${field} points at ${file}, outside the selected run ${selectedRun}; ` +
+      `evidence-manifest.json ${field} points at ${file}, outside the selected run ${selected}; ` +
         `use the capture of the selected run, or name ${run} in the reason of artifacts/no-rerun.md`,
     ];
   });
@@ -77,18 +102,28 @@ function git(cwd, args) {
   return result.status === 0 ? result.stdout : null;
 }
 
-/** The newest edit among files that differ from `commit` or are untracked, outside the task. */
+/** When a file that differs was last changed; its directory dates a deletion. */
+function changedAt(checkout, name) {
+  const own = fs.lstatSync(path.join(checkout, name), { throwIfNoEntry: false });
+  if (own) return { what: `${name} changed`, mtimeMs: own.mtimeMs };
+  let parent = path.dirname(name);
+  while (!fs.existsSync(path.join(checkout, parent))) parent = path.dirname(parent);
+  const { mtimeMs } = fs.lstatSync(path.join(checkout, parent));
+  return { what: `${name} was deleted`, mtimeMs };
+}
+
+/** The newest change among files that differ from `commit` or are untracked, outside the task. */
 function newestSourceEdit(checkout, commit, taskDir) {
   const changed = git(checkout, ['diff', '--name-only', '-z', commit, '--']);
   const untracked = git(checkout, ['ls-files', '-z', '--others', '--exclude-standard']);
-  if (changed === null || untracked === null) return undefined;
+  if (changed === null || untracked === null) return null;
   const task = fs.realpathSync(taskDir);
   let newest = null;
   for (const name of `${changed}${untracked}`.split('\0').filter(Boolean)) {
-    const file = path.join(checkout, name);
-    if (file.startsWith(task + path.sep) || name.startsWith('.node-link-staging/')) continue;
-    const mtimeMs = fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs;
-    if (mtimeMs !== undefined && mtimeMs > (newest?.mtimeMs ?? 0)) newest = { name, mtimeMs };
+    if (path.join(checkout, name).startsWith(task + path.sep)) continue;
+    if (name.startsWith('.node-link-staging/')) continue;
+    const change = changedAt(checkout, name);
+    if (change.mtimeMs > (newest?.mtimeMs ?? 0)) newest = change;
   }
   return newest;
 }
@@ -116,9 +151,10 @@ function sourceSinceSelectedRun(taskDir) {
   const moved = head !== summary.sourceCommit.toLowerCase();
   if (!edited && !moved) return null;
   return {
-    editedAtMs: edited?.mtimeMs ?? null,
+    // A decision older than the run it would excuse was about an earlier one.
+    changedAtMs: edited?.mtimeMs ?? startedAtMs,
     reason: edited
-      ? `${edited.name} changed ${new Date(edited.mtimeMs).toISOString()}, after the selected run ${root} started ${summary.startedAt}`
+      ? `${edited.what} ${new Date(edited.mtimeMs).toISOString()}, after the selected run ${root} started ${summary.startedAt}`
       : `HEAD is ${head.slice(0, 12)}, but the selected run ${root} recorded ${summary.sourceCommit.slice(0, 12)}`,
   };
 }
@@ -137,8 +173,7 @@ function rerunRefusal(taskDir, item) {
   }
   if (!since) return null;
   const decisions = noRerunDecisions(taskDir);
-  if (decisions.some(({ mtimeMs }) => since.editedAtMs === null || mtimeMs >= since.editedAtMs))
-    return null;
+  if (decisions.some(({ mtimeMs }) => mtimeMs >= since.changedAtMs)) return null;
   const note = decisions.length
     ? `${decisions[0].relPath} was written before that change, so it does not cover it`
     : 'artifacts/no-rerun.md records no decision';

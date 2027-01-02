@@ -1033,10 +1033,12 @@ function checkManifestRun() {
     ['artifacts/evidence-manifest.json'].flatMap((file) => [file, publicationArtifactPath(file)]),
   );
   for (const file of manifests) {
-    if (!fileExists(file)) continue;
+    // Read as named: fileExists and readText would resolve both names to the selected run's own.
+    const source = path.join(taskDir, file);
+    if (!existsSync(source)) continue;
     let manifest;
     try {
-      manifest = JSON.parse(readText(file) ?? '');
+      manifest = JSON.parse(readFileSync(source, 'utf8'));
     } catch {
       continue; // parseManifest, or the mark that runs this check, reports invalid JSON.
     }

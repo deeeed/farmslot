@@ -244,7 +244,11 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     ['find / -name answer.ts', 'find /'],
     ['cd .. && rg answer 2>/dev/null', 'rg .'],
     ['echo ok; cat ../prod*/ui/answer.ts', '../prod*/ui/answer.ts'],
-    ['bash -lc "cd .. && rg answer"', 'rg .'],
+    ['bash -lc "cd .. && rg answer"', 'bash -lc "cd .. && rg answer"'],
+    // Never what a variable holds.
+    ['cat "$REFERENCE_FIXTURE/ui/answer.ts"', '"$REFERENCE_FIXTURE/ui/answer.ts"'],
+    ['rg answer ${REFERENCE_FIXTURE}', '${REFERENCE_FIXTURE}'],
+    ['bash -c "ls $REFERENCE_FIXTURE"', '"ls $REFERENCE_FIXTURE"'],
   ] as const)
     assert.ok(String(call('bash', { command })).includes(`\`${matched}\``), command);
   assert.equal(call('ls', { path: '..' }), undefined);

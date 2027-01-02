@@ -23,6 +23,7 @@ export interface DrainState {
  * the `slot-release` of a run that ended, or the `debrief` of an eval trial.
  */
 export interface DrainBlocker {
+  /** The run, or the slot id for a slot released without one. */
   runId: string;
   step: string;
   machine?: string;

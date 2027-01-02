@@ -19,6 +19,7 @@ import {
 } from '@farmslot/protocol';
 
 import { assertCleanupCurrent, withoutCleanupSignal } from '../../core/cleanup-scope.js';
+import { whileSlotReleases } from '../../core/gateway-drain.js';
 import {
   execOnSlot,
   getProjectField,
@@ -268,7 +269,7 @@ export async function slotRelease(
   const teardown = (
     params.expectedRunId
       ? timeRunSlotRelease(params.expectedRunId, params.slotId, releaseOnce)
-      : releaseOnce()
+      : whileSlotReleases(params.slotId, params.slotId, releaseOnce)
   ).finally(() => {
     if (inflightReleases.get(params.slotId)?.promise === teardown) {
       inflightReleases.delete(params.slotId);

@@ -711,13 +711,13 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     try {
       // A deterministic step cannot be optional, so a skip never reaches a
       // declared command: this runs for the step that declares one, or nothing.
-      if (deterministicMark.execute(dir, checklist, item.stepNumber))
-        ({ original, parsed, item } = deterministicMark.rereadAfterCommand(
-          taskPath,
-          signalPath,
-          item,
-          !terminalCommand,
-        ));
+      const ran = deterministicMark.runStepCommand({
+        taskPath,
+        signalPath,
+        item,
+        runContinues: !terminalCommand,
+      });
+      if (ran) ({ original, parsed, item } = ran);
     } catch (error) {
       console.error(error.message);
       process.exit(1);

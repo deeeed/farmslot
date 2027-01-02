@@ -130,8 +130,8 @@ const ATTEMPTED = skipped('its debrief was already attempted');
 const FAILED_MARK = 'failed: ';
 const MAX_REASON_CHARS = 300;
 
-/** A failure that would repeat on the same frozen evidence, so it ends the debrief. */
-class DebriefFailure extends Error {}
+/** Redaction refuses the same frozen text every time, so it ends the debrief. */
+class RedactionRefusal extends Error {}
 
 /** The failure as an operator may read it: one short line that cleared redaction. */
 function failureReason(error: unknown): string {
@@ -175,8 +175,7 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
   try {
     const taskDir = await realpath(path.dirname(run.taskFile));
     const file = path.join(taskDir, entry.path);
-    if ((await realpath(file)) !== file)
-      throw new DebriefFailure('The frozen worker learnings moved.');
+    if ((await realpath(file)) !== file) throw new Error('The frozen worker learnings moved.');
     bytes = await readBoundedFile(file, MAX_LEARNINGS_BYTES);
   } catch (error) {
     // Learnings are optional evidence, and retention may already have removed the task directory.
@@ -184,7 +183,7 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
     throw error;
   }
   if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
-    throw new DebriefFailure('The frozen worker learnings changed.');
+    throw new Error('The frozen worker learnings changed.');
   return bytes.toString('utf8');
 }
 
@@ -197,13 +196,14 @@ function redact(text: string): string | undefined {
 
 function scrub(text: string, part: 'prompt' | 'answer'): string {
   const clean = redact(text);
-  if (clean === undefined) throw new DebriefFailure(`The debrief ${part} did not clear redaction.`);
+  if (clean === undefined)
+    throw new RedactionRefusal(`The debrief ${part} did not clear redaction.`);
   return clean;
 }
 
 /**
- * Debriefs one trial, or says why it is not due. Throws when a due debrief fails; a failure that
- * would repeat, or one after the provider call, is recorded first and is the trial's outcome.
+ * Debriefs one trial, or says why it is not due. Throws when a due debrief fails; redaction
+ * refusing the prompt, or a failure after the provider call, is recorded first and is the trial's outcome.
  */
 export async function runPostFreezeDebrief(
   runId: string,
@@ -218,7 +218,7 @@ export async function runPostFreezeDebrief(
   try {
     input = await debriefInput(subject);
   } catch (error) {
-    if (error instanceof DebriefFailure && (await claimAttempt(marker)))
+    if (error instanceof RedactionRefusal && (await claimAttempt(marker)))
       await recordFailure(marker, error);
     throw error;
   }
@@ -248,7 +248,7 @@ interface DebriefInput {
 /** The redacted prompt, from the trial's frozen records. */
 async function debriefInput({ run, candidate }: DebriefSubject): Promise<DebriefInput> {
   const digest = buildTranscriptDigest(await workerTranscripts(run));
-  if (!digest.text) throw new DebriefFailure('The worker transcript has no readable conversation.');
+  if (!digest.text) throw new Error('The worker transcript has no readable conversation.');
   // Verifying a supplied answer pins its bundle on the run it is given; the stored run stays as it is.
   const { diffText } = await readEvalReviewContribution(structuredClone(run));
   const learnings = await readLearnings(run, candidate);
@@ -361,7 +361,7 @@ async function settle(runId: string): Promise<void> {
     console.log(`[post-freeze-debrief] ${runId}: ${describe(result)}`);
   } catch (error) {
     // The trial's grade and slot are already settled and stay as they are.
-    console.error(`[post-freeze-debrief] ${runId} failed: ${(error as Error).message}`);
+    console.error(`[post-freeze-debrief] ${runId} failed: ${failureReason(error)}`);
   }
   // The release may have landed between the slot check and the wait.
   if (waiting.has(runId)) await requestReleased();

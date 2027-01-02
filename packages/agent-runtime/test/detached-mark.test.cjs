@@ -1,3 +1,5 @@
+const { execFile } = require('node:child_process');
+
 const {
   assert,
   fs,
@@ -13,6 +15,12 @@ const { eslintWarnings } = require('../scripts/deterministic-mark.cjs');
 
 const run = (dir, ...args) =>
   spawnSync(process.execPath, [mark, dir, ...args], { cwd: dir, encoding: 'utf8' });
+const start = (dir, ...args) =>
+  new Promise((resolve) => {
+    execFile(process.execPath, [mark, dir, ...args], { cwd: dir }, (error, stdout, stderr) =>
+      resolve({ status: error ? error.code : 0, stdout, stderr }),
+    );
+  });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const box = (dir) => fs.readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8');
 
@@ -48,7 +56,7 @@ test('a detached mark outlives its caller, and status follows it to the tick', a
   assert.match(run(dir, '1', '--detach').stdout, /already being marked/);
   const foreground = run(dir, '1');
   assert.equal(foreground.status, 1);
-  assert.match(foreground.stderr, /already being marked by a detached run/);
+  assert.match(foreground.stderr, /already being marked by another process/);
 
   fs.appendFileSync(path.join(dir, 'CHECKLIST.md'), '\nA note added meanwhile.\n');
   open();
@@ -73,8 +81,35 @@ test('a detached mark does not reopen a run that ended meanwhile', async (t) => 
   assert.match(box(dir), /- \[ \] CI parity/);
 });
 
+test('a detached mark does not credit the attempt that replaced its own', async (t) => {
+  const { dir, open } = gated(t);
+  assert.equal(run(dir, '1', '--detach').status, 0);
+  assert.equal(run(dir, 'blocked', '--reason', 'stopped').status, 0);
+  assert.equal(run(dir, 'start').status, 0);
+  open();
+  const done = await settled(dir);
+  assert.equal(done.status, 1);
+  assert.match(done.stdout, /a new attempt started while the command of step 1 ran/);
+  assert.match(box(dir), /- \[ \] CI parity/);
+});
+
+test('simultaneous detached marks run the command once', async (t) => {
+  const { root, dir } = fixture(t, 'echo ran >> runs.log; sleep 1');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'runs.log\n.task/\n');
+  commit(root, 'fixture');
+  run(dir, 'start');
+  const starts = await Promise.all([1, 2, 3].map(() => start(dir, '1', '--detach')));
+  assert.deepEqual(
+    starts.map(({ status }) => status),
+    [0, 0, 0],
+    JSON.stringify(starts),
+  );
+  assert.equal((await settled(dir)).status, 0);
+  assert.equal(fs.readFileSync(path.join(root, 'runs.log'), 'utf8'), 'ran\n');
+});
+
 test('a detached command that fails leaves its step open and says why', async (t) => {
-  const { root, dir } = fixture(t, 'printf "lint failed\\n"; exit 7');
+  const { root, dir } = fixture(t, 'test -e fixed || { printf "lint failed\\n"; exit 7; }');
   commit(root, 'fixture');
   run(dir, 'start');
   run(dir, '1', '--detach');
@@ -82,6 +117,11 @@ test('a detached command that fails leaves its step open and says why', async (t
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /exit 7/);
   assert.match(box(dir), /- \[ \] CI parity/);
+  // Marked in the foreground since, the step no longer stands as that run left it.
+  fs.writeFileSync(path.join(root, 'fixed'), '');
+  commit(root, 'fix');
+  assert.equal(run(dir, '1').status, 0);
+  assert.equal(run(dir, 'status', '1').status, 0);
 });
 
 test('a killed detached run is reported as stopped, not as running', async (t) => {

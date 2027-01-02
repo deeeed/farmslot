@@ -240,7 +240,12 @@ export function clearMachineDrainForNodeProcess(machine: string, pid: number): v
 }
 
 export function machineDrainBlockers(machine: string): DrainBlocker[] {
-  return drainBlockers().filter((blocker) => blocker.machine === machine);
+  return drainBlockers().filter(
+    (blocker) =>
+      blocker.machine === machine ||
+      // Its node is still being looked up, or is unknown: it may be this one.
+      (blocker.step === SLOT_RELEASE_WORK && !blocker.machine),
+  );
 }
 
 function admissionHoldReason(machine: string | undefined): string | null {

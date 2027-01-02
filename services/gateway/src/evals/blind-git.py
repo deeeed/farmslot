@@ -660,14 +660,21 @@ function searchRoots(operands) {
   return roots.length ? roots : ['.'];
 }
 
-/** The word, or the search and its root, that reaches a reference, else undefined. */
+/** The word, or the search and its root, that reaches a reference, as written, else undefined. */
 function referenceCommand(command, start) {
   if (typeof command !== 'string') return undefined;
   let cwd = start;
   const variable = (text, name, fallback, plain) =>
     (name ?? plain) === 'PWD' ? cwd : (process.env[name ?? plain] ?? fallback ?? text);
   for (const quoted of command.match(COMMANDS) ?? []) {
-    const part = quoted.replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable);
+    const expand = (text) => text.replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable);
+    const part = expand(quoted);
+    // As the call spells it: what a variable holds must not reach the transcript.
+    const written = (word) =>
+      quoted.includes(word)
+        ? word
+        : ((quoted.match(OPERANDS) ?? []).find((token) => unquoted(expand(token)).includes(word)) ??
+          quoted.trim());
     const tokens = part.match(OPERANDS) ?? [];
     const operands = tokens.filter((token) => !REDIRECT.test(token)).map(unquoted);
     const targets = tokens.map((token) => unquoted(token.replace(REDIRECT, '')));
@@ -680,15 +687,16 @@ function referenceCommand(command, start) {
       // No longer path exists.
       if (!word || word.length > 1024) continue;
       const named = /[/*?[{]|-ref|^\.\.$/i.test(word) || isLink(toolPath(word, cwd));
-      if (named && referenceWord(word, cwd)) return word;
+      if (named && referenceWord(word, cwd)) return written(word);
     }
     const root = searchRoots(operands).find((at) => holdsReference(toolPath(at, cwd)));
-    if (root !== undefined) return `${searchName(operands[searchAt(operands)])} ${root}`;
+    if (root !== undefined)
+      return `${searchName(operands[searchAt(operands)])} ${root === '.' ? root : written(root)}`;
     // `bash -c "cd .. && rg x"`
     const script = operands.findIndex((word) => /^-[a-z]*c$/.test(word));
     if (script > 0 && /\s/.test(operands[script + 1] ?? '')) {
       const nested = referenceCommand(operands[script + 1], cwd);
-      if (nested) return nested;
+      if (nested) return written(nested);
     }
     if (['cd', 'pushd'].includes(operands[0])) cwd = toolPath(operands[1] ?? '~', cwd);
   }
