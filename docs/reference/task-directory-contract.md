@@ -290,7 +290,7 @@ earlier step whose declared proof changed after its mark, so it is repaired befo
 
 `./mark N` MUST refuse the row labelled `Rerun proof or record no-rerun` while the source
 changed after the selected recipe run started (a newer commit, or an edited file) and no
-affirmative `artifacts/no-rerun.md` is at least as new as that change.
+affirmative no-rerun decision is at least as new as that change.
 
 Outside QA, completion MUST refuse an `evidence-manifest.json` whose `after`, `standalone` or
 `videos.after` capture sits in another `artifacts/recipe-runs/<run>` than the selected one,
