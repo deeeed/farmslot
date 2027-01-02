@@ -14,7 +14,6 @@ import {
   parseTempScratchDeleteOutput,
   parseTempScrubOutput,
 } from './temp-scrub.js';
-import { PY_TRASH_REMOVE_AT } from './temp-scrub-trash.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -483,7 +482,7 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
   const wtRes = await scrub(wtCase.repo, []);
   assert.ok(
     wtRes.refused.some(
-      (r) => r.path === 'temp/.trash/rogue-repo' && /outside temp\/ or kept/.test(r.reason),
+      (r) => r.path === 'temp/.trash/rogue-repo' && /unexpected Git checkout/.test(r.reason),
     ),
   );
   assert.equal(existsSync(path.join(externalWt, '.git')), true);
@@ -505,7 +504,7 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
     'consuming .reap-error allows subsequent scrub to recover',
   );
 
-  // 4. Bare git repo rooted directly at temp/.trash owning an external worktree is refused.
+  // 4. Bare git repo rooted directly at temp/.trash owning an external worktree is refused without mutation.
   const bareTrashCase = await slotWith([]);
   t.after(() => rm(bareTrashCase.parent, { recursive: true, force: true }));
   const bareTrash = path.join(bareTrashCase.repo, 'temp/.trash');
@@ -519,13 +518,13 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
   const bareRes = await scrub(bareTrashCase.repo, []);
   assert.ok(
     bareRes.refused.some(
-      (r) => r.path === 'temp/.trash' && /outside temp\/ or kept/.test(r.reason),
+      (r) => r.path === 'temp/.trash' && /unexpected Git checkout/.test(r.reason),
     ),
   );
   assert.equal(existsSync(path.join(bareExtWt, '.git')), true);
 });
 
-test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and deletes original read-only entries', async (t) => {
+test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and refuses unexpected checkouts without mutation', async (t) => {
   const { parent, repo } = await slotWith([
     'temp/.trash/victim/sub/answer.txt',
     'decoy/victim/sub/keep.txt',
@@ -534,6 +533,11 @@ test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and de
   const roDir = path.join(repo, 'temp/tasks/feat/ro-task/ro-dir');
   const roFile = path.join(roDir, 'file.txt');
   const origSub = path.join(repo, 'temp/.trash/victim/sub');
+  const trashRepo = path.join(repo, 'temp/.trash/unexpected-repo');
+  const decoyRepo = path.join(repo, 'decoy/unexpected-repo');
+  await git(parent, 'init', '-q', trashRepo);
+  await git(parent, 'init', '-q', decoyRepo);
+  await writeFile(path.join(decoyRepo, 'keep.txt'), 'decoy-checkout\n');
   t.after(async () => {
     for (const p of [roDir, origSub, path.join(repo, 'temp/.trash-moved/victim/sub')]) {
       if (existsSync(p)) await chmod(p, 0o755);
@@ -545,58 +549,82 @@ test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and de
   await chmod(path.join(origSub, 'answer.txt'), 0o444);
   await chmod(origSub, 0o555);
 
-  // Simulate swapping temp/.trash after opening + enumerating the pinned fd and before removal.
-  // Both prepare_trash_root and spawn_trash_reaper use PY_TRASH_REMOVE_AT relative to the pinned fd.
-  const swapScript = [
-    'import os, stat, sys',
-    ...PY_TRASH_REMOVE_AT,
-    'repo = sys.argv[1]',
-    'temp = os.path.join(repo, "temp")',
-    'trash = os.path.join(temp, ".trash")',
-    'moved = os.path.join(temp, ".trash-moved")',
-    'decoy = os.path.join(repo, "decoy")',
-    'fd = os.open(trash, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)',
-    'try:',
-    '    names = sorted(os.listdir(fd))',
-    '    os.rename(trash, moved)',
-    '    os.rename(decoy, trash)',
-    '    for name in names:',
-    '        st = os.lstat(name, dir_fd=fd)',
-    '        if stat.S_ISDIR(st.st_mode): remove_tree_at(fd, name)',
-    '        else: unlink_at(fd, name)',
-    'finally:',
-    '    os.close(fd)',
-  ].join('\n');
-  await execFileAsync('python3', ['-c', swapScript, repo], { env: gitEnv });
+  // Execute the real prepare_trash_root logic from buildTempScrubCommand, injecting a swap of
+  // temp/.trash -> temp/.trash-moved and decoy -> temp/.trash right after enumerating fd.
+  const baseCmd = buildTempScrubCommand({ repo, keep: [], taskRoot: 'temp/tasks' });
+  const pyStart = baseCmd.indexOf('import json,');
+  const pyEnd = baseCmd.lastIndexOf('\nPY');
+  const pyBody = baseCmd.slice(pyStart, pyEnd);
+  assert.ok(
+    pyBody.includes('for name in sorted(os.listdir(fd)):'),
+    'expected FD-pinned trash enumeration loop in buildTempScrubCommand',
+  );
+  const injectedPy = pyBody.replace(
+    '    for name in sorted(os.listdir(fd)):',
+    [
+      '    _names = sorted(os.listdir(fd))',
+      '    os.rename(trash_root, os.path.join(temp, ".trash-moved"))',
+      '    os.rename(os.path.join(repo, "decoy"), trash_root)',
+      '    for name in _names:',
+    ].join('\n'),
+  );
+  // Stop after prepare_trash_root() so we assert its exact FD-pinned + checkout-refusal behavior.
+  const prepareOnlyPy = injectedPy.replace(
+    '        scrub(temp)\n        finish_trash_reap()',
+    '        pass',
+  );
+  const swapOut = (
+    await execFileAsync(
+      'python3',
+      ['-c', prepareOnlyPy, JSON.stringify({ repo, keep: [], taskRoot: 'temp/tasks' })],
+      { env: gitEnv },
+    )
+  ).stdout;
+  const swapRes = parseTempScrubOutput(swapOut);
 
   assert.equal(
     existsSync(path.join(repo, 'temp/.trash/victim/sub/keep.txt')),
     true,
-    'decoy swapped into temp/.trash after enumeration must remain untouched',
+    'decoy plain dir swapped into temp/.trash after enumeration must remain untouched',
+  );
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash/unexpected-repo/keep.txt')),
+    true,
+    'decoy checkout swapped into temp/.trash after enumeration must remain untouched',
   );
   assert.equal(
     existsSync(path.join(repo, 'temp/.trash-moved/victim')),
     false,
-    'original read-only task inside the pinned fd must be deleted and not survive under the renamed dir',
+    'original read-only entry inside the pinned fd must be deleted and not survive under the renamed dir',
+  );
+  assert.ok(
+    swapRes.refused.some(
+      (r) => r.path === 'temp/.trash/unexpected-repo' && /unexpected Git checkout/.test(r.reason),
+    ),
+    'unexpected checkout inside pinned trash is refused before mutation',
   );
 
-  // Also verify buildTempScrubCommand never uses path-based remove_tree inside trash helpers
-  // and cleanly reaps a read-only old task directory asynchronously.
+  // Also verify prepare_trash_root and spawn_trash_reaper never call remove_tree or remove_checkout,
+  // and cleanly reap a read-only old task directory asynchronously.
   await rm(path.join(repo, 'temp/.trash'), { recursive: true, force: true });
   await rm(path.join(repo, 'temp/.trash-moved'), { recursive: true, force: true });
   await chmod(roFile, 0o444);
   await chmod(roDir, 0o555);
-  const cmd = buildTempScrubCommand({ repo, keep: [], taskRoot: 'temp/tasks' });
-  const trashHelperSection = cmd.slice(
-    cmd.indexOf('def prepare_trash_root():'),
-    cmd.indexOf('def remove_scrubbed_dir(path):'),
+  const trashHelperSection = baseCmd.slice(
+    baseCmd.indexOf('def prepare_trash_root():'),
+    baseCmd.indexOf('def remove_scrubbed_dir(path):'),
   );
   assert.equal(
     trashHelperSection.includes('remove_tree('),
     false,
     'prepare_trash_root and spawn_trash_reaper must not call path-based remove_tree',
   );
-  const roRes = parseTempScrubOutput(await run(cmd));
+  assert.equal(
+    trashHelperSection.includes('remove_checkout('),
+    false,
+    'prepare_trash_root and spawn_trash_reaper must not call path-based remove_checkout',
+  );
+  const roRes = parseTempScrubOutput(await run(baseCmd));
   assert.deepEqual(roRes.refused, []);
   const deadline = Date.now() + 3_000;
   while (existsSync(path.join(repo, 'temp/.trash')) && Date.now() < deadline) {

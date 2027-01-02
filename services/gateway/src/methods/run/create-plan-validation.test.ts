@@ -249,19 +249,26 @@ test('validateReviewSelection and run.create reject invalid project review selec
   );
   assert.equal(explicitReviewPrWithBadDefault.runner, 'claude');
 
-  // review-pr without an explicit worker validates its effective defaults['review-pr'] worker,
-  // while ignoring unused project.review when defaults['review-pr'] is absent.
+  // review-pr with a pinned slot (whose slot.runner overrides defaults['review-pr']) and omitted
+  // runner is allowed at create and deferred to slot/candidate resolution, whereas an explicit
+  // invalid review-pr worker is rejected synchronously.
+  const pinnedSlotReviewPr = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42', slotId: 'macpro-1' }),
+    projectWithInvalidReviewDefault,
+  );
+  assert.equal(pinnedSlotReviewPr.slotId, 'macpro-1');
   await assert.rejects(
     () =>
       resolveRunnerModelAndFollowUp(
-        params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42' }),
+        params({
+          flowType: 'review-pr',
+          ticketOrPr: 'owner/repo#42',
+          runner: 'antigravity',
+          model: 'gemini-4-neon-high',
+          effort: 'high',
+        }),
         projectWithInvalidReviewDefault,
       ),
-    /Unsupported review effort for antigravity: high/,
+    /runner 'antigravity'.*does not support effort 'high'/,
   );
-  const implicitReviewPrUnusedReview = await resolveRunnerModelAndFollowUp(
-    params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42' }),
-    projectWithInvalidReview,
-  );
-  assert.equal(implicitReviewPrUnusedReview.flowType, 'review-pr');
 });

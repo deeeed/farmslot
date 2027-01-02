@@ -113,30 +113,15 @@ export function validateProjectReviewConfigSelection(
     RunCreateParams,
     | 'flowType'
     | 'mode'
-    | 'runner'
-    | 'model'
-    | 'effort'
     | 'devInteractiveProfile'
     | 'completionPolicy'
     | 'pipelineReview'
     | 'reviewSequence'
   >,
 ): void {
-  // review-pr has no automatic REVIEW step and uses executeReviewGate; its review IS the
-  // worker. Explicit workers are already validated above; only validate defaults['review-pr']
-  // when the caller omitted an explicit worker runner.
-  if (params.flowType === 'review-pr') {
-    if (params.runner) return;
-    const fallback = projectConfig?.defaults?.['review-pr'];
-    if (!fallback?.runner) return;
-    validateReviewSelection({
-      runner: fallback.runner,
-      model: params.model ?? fallback.model ?? null,
-      effort: params.effort ?? fallback.effort ?? null,
-      mode: 'cold',
-    });
-    return;
-  }
+  // Only automatic-review flows (dev, fix-bug, update-branch) consume project.review /
+  // defaults['review-pr'] as an automatic reviewer. review-pr has no automatic REVIEW step
+  // and its worker runner is resolved by explicit param > slot runner > flow default.
   if (params.reviewSequence?.length) return;
   if (!AUTOMATIC_REVIEW_FLOWS.has(params.flowType)) return;
   if (params.pipelineReview === 'none' || pipelineReviewOffReason(params)) return;
