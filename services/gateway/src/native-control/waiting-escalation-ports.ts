@@ -30,6 +30,11 @@ export interface WaitingEscalationPorts {
     owner: string,
     params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
   ) => Promise<unknown>;
+  /** Removes a message that still waits in a session's queue. */
+  cancelQueued: (
+    owner: string,
+    params: { executionNodeId: string; sessionId: string; commandId: string },
+  ) => Promise<unknown>;
   /** Extra facts for the message about a child's turn. */
   notes?: (record: SessionLinksRecord) => string[];
   /** Stores a child's turn bookkeeping, which no projection or index reads. */
@@ -59,6 +64,8 @@ export const WAITING_ESCALATION_PORTS: WaitingEscalationPorts = {
   },
   sendToSession: (owner, params) =>
     routeNativeExecution(owner, Methods.NATIVE_SESSION_SEND, params),
+  cancelQueued: (owner, params) =>
+    routeNativeExecution(owner, Methods.NATIVE_SESSION_CANCEL, params),
   putRecord: (record) => sessionLinks().store.put(record),
   hasActiveWatch: sessionHasActiveWatch,
   subscribeChanges: onNativeSessionChange,

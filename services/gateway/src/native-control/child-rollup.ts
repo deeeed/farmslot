@@ -63,6 +63,7 @@ export function turnRollup({
   if (reported) return rollup('reported');
   if (outcome !== 'idle' || asked || leadDriven || !work) return rollup('wake');
   // At the first turn end followed, a unit that ended before the turn is not news.
-  const old = !told && work.ended && work.ended.updatedAt < startedAt ? [ending(work.ended)] : [];
+  const last = isNativeSessionWorkOver(work.state) ? work : work.ended;
+  const old = last && last.updatedAt < startedAt ? [ending(last)] : [];
   return rollup(news.every((one) => (told ?? old).includes(one)) ? 'quiet' : 'wake');
 }

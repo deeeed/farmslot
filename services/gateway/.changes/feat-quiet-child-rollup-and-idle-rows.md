@@ -1,3 +1,4 @@
 - A child chat no longer wakes its parent at every turn end while its `farmslot work` goes on. The parent still hears when the work finishes or is blocked, when a turn fails or closes, when the child answers the parent's own message, and when the child reports no work at all.
 - A silent child that stays idle for 30 minutes with its work still running and no active watch wakes its parent once, marked `stalled`.
 - `native.session.watch.list` takes `includeChildren` and returns the active watches of every session below the one named.
+- Closing a child chat removes its unread idle notices from the parent's queue. Its own reports and the notice of a close during a turn stay.

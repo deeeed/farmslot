@@ -64,4 +64,17 @@ test('a unit that ended is told although the next one already runs', () => {
   // At the first turn followed, only what ended in that turn is news.
   assert.equal(end({ work, startedAt: 60 }).parent, 'quiet');
   assert.equal(end({ work, startedAt: 40 }).parent, 'wake');
+  // So is the unit still shown: its lane was heard before this gateway kept what it told.
+  assert.equal(end({ work: { ...ended, verifiedPass: false }, startedAt: 60 }).parent, 'quiet');
+});
+
+test('a turn after the report of a finished unit is quiet, however it ended up there', () => {
+  for (const state of ['done', 'failed', 'cancelled'] as const) {
+    const work = unit(state);
+    for (const first of [end({ work, reported: true }), end({ work })]) {
+      const echo = end({ work, told: first.told });
+      assert.equal(echo.parent, 'quiet', state);
+      assert.equal(end({ work, told: echo.told }).parent, 'quiet', `${state}, again`);
+    }
+  }
 });

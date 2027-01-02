@@ -89,19 +89,21 @@ function followed(settlement?: ChildSettlement, now?: () => number) {
     ...(settlement ? { settlement } : {}),
   };
   const sent: { commandId: string; text: string }[] = [];
+  const withdrawn: string[] = [];
   const tracker = new ChildSettlementTracker({
     getRecords: () => [saved],
     getRecord: ({ sessionId }) => (sessionId === CHILD ? saved : undefined),
     putRecord: (record) => (saved = record),
     readSession: async (_owner, _node, id) => ({
-      session: id === CHILD ? child : { ...child, id },
+      session: id === CHILD ? child : { ...child, id, state: 'running', queuedCount: sent.length },
     }),
     sendToSession: async (_owner, { commandId, text }) => sent.push({ commandId, text }),
+    cancelQueued: async (_owner, { commandId }) => withdrawn.push(commandId),
     ...(now ? { now } : {}),
   });
   const ref = { executionNodeId: 'local', sessionId: CHILD };
   const sweep = () => tracker.settle('local', 'alice', [], () => true);
-  return { child, ref, sent, sweep, tracker };
+  return { child, ref, sent, sweep, tracker, withdrawn, settlement: () => saved.settlement };
 }
 
 test('a turn that ended before new input is told, although no sweep saw it idle', async () => {
@@ -192,6 +194,51 @@ test('the 30 minutes of a silent child count from the end of its turn', async ()
   for (let reads = 0; reads < 6; reads += 1) await sweep();
   assert.equal(sent.length, 1);
   assert.match(sent[0]!.text, /^\[from: lane \| stalled\]/);
+});
+
+test('a closed child takes back that it was idle, and nothing else', async () => {
+  const { child, ref, sent, sweep, tracker, withdrawn, settlement } = followed({
+    ...{ settledTurn: '', openTurn: 'A' },
+    reports: [{ commandId: 'report', turn: 'before', text: 'DONE' }],
+  });
+  child.lastTurnStartedAt = 'A';
+  await tracker.noteInput(ref);
+  child.lastTurnStartedAt = 'B';
+  child.lastTurnFailed = true;
+  await sweep();
+  const idle = settlementCommandId(ref, 'A');
+  const failed = settlementCommandId(ref, 'B');
+  assert.deepEqual(
+    sent.map(({ commandId }) => commandId),
+    ['report', idle, failed],
+  );
+  assert.deepEqual(withdrawn, [], 'not while it is open');
+  child.state = 'closed';
+  tracker.noteClosed(ref);
+  await sweep();
+  await sweep();
+  assert.deepEqual(withdrawn, [idle]);
+  assert.deepEqual([settlement()?.sent, settlement()?.closed], [undefined, undefined]);
+});
+
+test('a notice that did not go out yet is dropped when the child is closed', async () => {
+  const wake = (commandId: string) => ({
+    commandId,
+    text: commandId,
+    at: new Date().toISOString(),
+  });
+  const { ref, sent, sweep, tracker, withdrawn } = followed({
+    settledTurn: 'A',
+    wakes: [{ ...wake('idle'), idle: true }, wake('closed')],
+  });
+  tracker.restore();
+  tracker.noteClosed(ref);
+  await sweep();
+  assert.deepEqual(
+    sent.map(({ commandId }) => commandId),
+    ['closed'],
+  );
+  assert.deepEqual(withdrawn, []);
 });
 
 test('a report keeps its turn silent, and goes out again only while unconfirmed', async () => {

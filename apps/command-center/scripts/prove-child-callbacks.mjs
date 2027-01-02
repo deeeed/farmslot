@@ -143,14 +143,14 @@ function runCli(args, { session, input, workRoot } = {}) {
       (error, stdout, stderr) =>
         error
           ? reject(Object.assign(new Error(`${error.message}\n${stdout}${stderr}`), { stdout }))
-          : resolve(JSON.parse(stdout).data),
+          : resolve(args[0] === 'rpc' ? JSON.parse(stdout) : JSON.parse(stdout).data),
     );
     child.stdin.end(input ?? '');
   });
 }
 
-async function proveWakes({ call, parent, child, results, seedPrList }) {
-  const table = proveRollup({ call, parent, child, cli, wakes, received, release, linksOf });
+async function proveWakes({ parent, child, results, seedPrList }) {
+  const table = proveRollup({ parent, child, cli, wakes, received, release, linksOf });
   // Its failure is thrown where it is awaited, below.
   table.catch(() => {});
   // 1. Silent and idle: one message, with the last words and a link.
@@ -370,7 +370,7 @@ async function prove({ client, call, create, page, drive }) {
     ).session;
   const results = { pills: [] };
   await provePills({ call, page, drive, results }, () =>
-    proveWakes({ call, parent, child, results, seedPrList }),
+    proveWakes({ parent, child, results, seedPrList }),
   );
   assert.ok(client);
   return results;

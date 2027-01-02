@@ -50,6 +50,7 @@ import {
 } from './session-parent-send.js';
 import { withSessionProjects } from './session-projects.js';
 import {
+  noteChildSessionClosed,
   noteChildSessionInput,
   noteChildSessionReport,
   noteChildSessionSteered,
@@ -311,8 +312,10 @@ export async function nativeSessionLinksRoute(
   return withSessionProjects(decorated, actingPrincipal);
 }
 
-/** A confirmed standalone chat close, from any route that closes one, records its spend. */
+/** A confirmed standalone chat close, from any route that closes one, records its spend and its parent's moot notices. */
 export function noteClosedChatSession(result: unknown): void {
   const closed = (result as { session?: NativeSessionInfo } | undefined)?.session;
-  if (closed) noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
+  if (!closed) return;
+  noteNativeSessionAnalytics(async () => decorateNativeSession(closed), 'chat');
+  noteChildSessionClosed({ executionNodeId: closed.executionNodeId, sessionId: closed.id });
 }

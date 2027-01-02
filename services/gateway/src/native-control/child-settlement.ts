@@ -10,6 +10,13 @@ import type { NativeSessionInfo, NativeSessionReadResult } from '@farmslot/proto
 
 import { CHILD_STALL_MS, QUIET_READS_MS, turnRollup } from './child-rollup.js';
 import {
+  isGone,
+  type SentNotice,
+  SettlementDelivery,
+  type SettlementWake,
+  WAKES_MAX,
+} from './child-settlement-delivery.js';
+import {
   type ChildNews,
   type ChildOutcome,
   formatSettlementMessage,
@@ -40,6 +47,10 @@ export interface ChildSettlement {
   quiet?: { since: string; reads: number };
   /** Written before they are sent, oldest first, each removed once the parent's host has it. */
   wakes?: SettlementWake[];
+  /** Notices the parent's host took, which may still wait in the parent's queue. */
+  sent?: SentNotice[];
+  /** The child was closed: notices its parent has not read yet are to be taken back. */
+  closed?: true;
 }
 
 /** Saved before it is sent. */
@@ -52,16 +63,11 @@ export interface ChildReport {
 }
 export const UNREAD_TURN = 'unread';
 
-interface SettlementWake {
-  commandId: string;
-  text: string;
-  at: string;
-}
-
 type SeenTurn = Pick<ChildSettlement, 'openTurn' | 'input' | 'asked' | 'reports' | 'quiet'> & {
   settledTurn: string;
   wakes: SettlementWake[];
 };
+
 export interface SettlementPorts {
   getRecords: () => readonly SessionLinksRecord[];
   getRecord: (ref: SessionRef) => SessionLinksRecord | undefined;
@@ -79,17 +85,16 @@ export interface SettlementPorts {
     owner: string,
     params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
   ) => Promise<unknown>;
+  /** Removes a message that still waits in a session's queue. */
+  cancelQueued: (
+    owner: string,
+    params: { executionNodeId: string; sessionId: string; commandId: string },
+  ) => Promise<unknown>;
   now?: () => number;
 }
 
 export type SessionTurns = Pick<NativeSessionInfo, 'turnStartedAt' | 'lastTurnStartedAt'>;
 
-const GONE_CODES = new Set(['NATIVE_SESSION_NOT_FOUND', 'NOT_FOUND']);
-const LIVE_PARENT = new Set(['idle', 'running', 'waiting']);
-const ENDED_PARENT = new Set(['closed', 'closing', 'failed']);
-/** A parent out of reach for this long no longer needs to hear about an old turn. */
-const WAKE_TTL_MS = 24 * 60 * 60_000;
-const WAKES_MAX = 20;
 /** Input its host has taken starts a turn, or shows as queued, well within this. */
 const INPUT_TTL_MS = 2 * 60_000;
 
@@ -99,16 +104,6 @@ const NOTHING_OPEN = {
 };
 
 const groupKey = (node: string, owner: string) => `${node}\u0000${owner}`;
-
-function isGone(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    typeof error.code === 'string' &&
-    GONE_CODES.has(error.code),
-  );
-}
 
 /** One id per child turn, so a repeated send is the same command to the parent's host. */
 export function settlementCommandId({ executionNodeId, sessionId }: SessionRef, turn: string) {
@@ -135,7 +130,10 @@ function hasOpenTurn(record: SessionLinksRecord | undefined): boolean {
 
 /** Whether there is a turn to follow, a silent child to keep an eye on or a message to send. */
 const isOpen = (record: SessionLinksRecord | undefined): boolean =>
-  hasOpenTurn(record) || Boolean(record?.settlement?.quiet || record?.settlement?.wakes?.length);
+  hasOpenTurn(record) ||
+  Boolean(
+    record?.settlement?.quiet || record?.settlement?.wakes?.length || record?.settlement?.closed,
+  );
 
 /** Whether the gateway speaks to this session's parent when its turn ends. */
 export function notifiesParent(record: SessionLinksRecord | undefined): boolean {
@@ -154,7 +152,16 @@ export function notifiesParent(record: SessionLinksRecord | undefined): boolean 
 export class ChildSettlementTracker {
   private readonly followed = new Map<string, Set<string>>();
 
-  constructor(private readonly ports: SettlementPorts) {}
+  private readonly delivery: SettlementDelivery;
+
+  constructor(private readonly ports: SettlementPorts) {
+    this.delivery = new SettlementDelivery(
+      ports,
+      (ref, change) => this.save(ref, change),
+      // The parent may be somebody's child too.
+      async (parent) => void (await this.noteInput(parent)),
+    );
+  }
 
   /** Picks up the turns and messages an earlier gateway process left open. */
   restore(): void {
@@ -182,7 +189,11 @@ export class ChildSettlementTracker {
         ref,
         launched.turnStartedAt
           ? { openTurn: launched.turnStartedAt }
-          : { settledTurn: launched.lastTurnStartedAt ?? '' },
+          : // Nothing a new child finishes has been told.
+            {
+              settledTurn: launched.lastTurnStartedAt ?? '',
+              ...(launched.lastTurnStartedAt ? {} : { told: [] }),
+            },
       );
     else if (unseen || asked || hasOpenTurn(record))
       await this.observeEnd(ref, record.ownerPrincipalId, () => true);
@@ -215,6 +226,15 @@ export class ChildSettlementTracker {
   noteReport(ref: SessionRef): void {
     const record = this.ports.getRecord(ref);
     if (record && isOpen(record)) this.follow(record);
+  }
+
+  /** The child was closed between its turns or during one: what only said it is idle is now moot. */
+  noteClosed(ref: SessionRef): void {
+    const record = this.ports.getRecord(ref);
+    if (!record || !notifiesParent(record)) return;
+    const wakes = record.settlement?.wakes?.filter((wake) => !wake.idle);
+    this.save(ref, { closed: true, wakes: wakes?.length ? wakes : undefined });
+    this.follow(record);
   }
 
   /** Queues one message to the child's parent; the same command ID is queued once. */
@@ -251,7 +271,8 @@ export class ChildSettlementTracker {
       const record = this.ports.getRecord(ref);
       if (waits && !running.has(sessionId) && (hasOpenTurn(record) || this.quietDue(record)))
         await this.observeEnd(ref, owner, current);
-      if (current()) await this.deliver(ref, owner, current);
+      if (current()) await this.delivery.deliver(ref, owner, current);
+      if (current()) await this.delivery.withdraw(ref, owner);
       if (!isOpen(this.ports.getRecord(ref)))
         this.followed.get(groupKey(node, owner))?.delete(sessionId);
     }
@@ -384,6 +405,7 @@ export class ChildSettlementTracker {
       commandId: settlementCommandId(record, news === 'stalled' ? `${turn} stalled` : turn),
       text: formatSettlementMessage(child, news, urls, this.ports.notes?.(record)),
       at: new Date(this.now()).toISOString(),
+      ...(news === 'idle' || news === 'stalled' ? { idle: true as const } : {}),
     };
     return { wakes: [...wakes, wake].slice(-WAKES_MAX) };
   }
@@ -407,70 +429,6 @@ export class ChildSettlementTracker {
 
   private now(): number {
     return this.ports.now?.() ?? Date.now();
-  }
-
-  private async deliver(ref: SessionRef, owner: string, current: () => boolean): Promise<void> {
-    const record = this.ports.getRecord(ref);
-    const wakes = record?.settlement?.wakes;
-    if (!record || !wakes?.length) return;
-    const parent = {
-      executionNodeId: record.hierarchy?.parentExecutionNodeId ?? 'local',
-      sessionId: record.hierarchy?.parentSessionId ?? '',
-    };
-    const reach = await this.parentReach(parent, owner);
-    for (const wake of wakes) {
-      if (!current()) return;
-      const expired = this.now() - Date.parse(wake.at) > WAKE_TTL_MS;
-      if (reach !== 'gone' && !expired)
-        if (reach === 'later' || !(await this.send(parent, owner, wake))) return;
-      this.forget(ref, wake);
-    }
-  }
-
-  /** Whether the parent's host has the message now. */
-  private async send(parent: SessionRef, owner: string, wake: SettlementWake): Promise<boolean> {
-    try {
-      const { commandId, text } = wake;
-      // The parent may be somebody's child too.
-      await this.noteInput(parent);
-      const receipt = await this.ports.sendToSession(owner, { ...parent, commandId, text });
-      // Not taken, by the host's own word. Any other receipt is this command's lasting one.
-      return !(
-        receipt &&
-        typeof receipt === 'object' &&
-        'admitted' in receipt &&
-        !receipt.admitted
-      );
-    } catch (error) {
-      // The same command goes out again: a host that already has it only repeats its receipt.
-      console.warn(`[child-settlement] send to ${parent.sessionId} failed:`, error);
-      return false;
-    }
-  }
-
-  private forget(ref: SessionRef, { commandId }: SettlementWake): void {
-    const left = this.ports
-      .getRecord(ref)
-      ?.settlement?.wakes?.filter((wake) => wake.commandId !== commandId);
-    this.save(ref, { wakes: left?.length ? left : undefined });
-  }
-
-  private async parentReach(parent: SessionRef, owner: string): Promise<'live' | 'later' | 'gone'> {
-    const record = this.ports.getRecord(parent);
-    if (record && record.ownerPrincipalId !== owner) return 'gone';
-    try {
-      const { session } = await this.ports.readSession(
-        owner,
-        parent.executionNodeId,
-        parent.sessionId,
-      );
-      if (session.workerManaged || session.ownerPrincipalId !== owner) return 'gone';
-      if (LIVE_PARENT.has(session.state)) return 'live';
-      // A parent its host's restart cut off comes back with its next message.
-      return ENDED_PARENT.has(session.state) && !session.resumesOnInput ? 'gone' : 'later';
-    } catch (error) {
-      return isGone(error) ? 'gone' : 'later';
-    }
   }
 }
 

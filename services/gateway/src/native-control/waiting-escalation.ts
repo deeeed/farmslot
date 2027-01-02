@@ -105,6 +105,12 @@ export class NativeWaitingEscalationMonitor {
     if (this.active) this.settlement?.noteSteered(ref);
   }
 
+  noteChildClosed(ref: SessionRef): void {
+    if (!this.active) return;
+    this.settlement?.noteClosed(ref);
+    this.notifyNode(ref.executionNodeId, this.ports.getRecord(ref)?.ownerPrincipalId);
+  }
+
   noteChildReport(ref: SessionRef): void {
     if (this.active) this.settlement?.noteReport(ref);
   }
@@ -453,6 +459,11 @@ export async function noteChildSessionInput(...input: NoteInput): Promise<() => 
 /** The input joined the turn that was running. */
 export function noteChildSessionSteered(ref: SessionRef): void {
   activeMonitor?.noteChildSteered(ref);
+}
+
+/** Somebody closed the session; one that failed by itself does not come here. */
+export function noteChildSessionClosed(ref: SessionRef): void {
+  activeMonitor?.noteChildClosed(ref);
 }
 
 /** A session's message to its parent may not have arrived. */

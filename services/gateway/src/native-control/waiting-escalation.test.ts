@@ -155,6 +155,7 @@ function mkMonitor(opts: {
       if (!found) throw new Error(`Unknown session ${id}`);
       return { session: found, pendingRequests: opts.getPending(id) };
     },
+    cancelQueued: async () => ({}),
     sendToSession: async (o, p) => opts.onSend(o, p),
   });
 }
@@ -346,6 +347,7 @@ test('retries failed/non-admitted sends with same commandId, excludes starting/c
           : mkSummary({ id, state: 'waiting', pendingRequestSince: TS });
       return { session: s, pendingRequests: [mkReq(`req-${id.slice(0, 4)}`)] };
     },
+    cancelQueued: async () => ({}),
     sendToSession: async (_o, p) => {
       escalatedIds.push(p.text);
     },

@@ -18,7 +18,7 @@ async function together(cases) {
 }
 
 /** `tools` are the proof's own: its CLI, what the parent's runner received, and the links records. */
-export async function proveRollup({ call, parent, child, cli, wakes, received, release, linksOf }) {
+export async function proveRollup({ parent, child, cli, wakes, received, release, linksOf }) {
   const expected = new Map();
   /** Every message about the child so far, in order, as the status each one names. */
   const statuses = (name) => wakes(name).map((line) => /^\[from: .*? \| (\w+)\]/.exec(line)?.[1]);
@@ -44,7 +44,8 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
     const read = { sessionId: session.id, executionNodeId: 'local', limit: 1 };
     await until(
       async () =>
-        (await call('native.session.read', read)).session.observableWork?.seq === session.unit.seq,
+        (await cli(['rpc', 'native.session.read', JSON.stringify(read)])).session.observableWork
+          ?.seq === session.unit.seq,
       `${session.name}: the host shows its work`,
     );
   };
@@ -180,6 +181,18 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       await until(() => linksOf(session.id).settlement.settledTurn, 'its turn is settled');
       await expectWakes('reports');
     },
+    async echo() {
+      // It reported a finished unit, and is then woken by somebody else.
+      const session = await lane('echoes');
+      await turnWith(session, async () => {
+        await write(session, 'put', '--state', 'done');
+        await cli(['chat', 'send', '--parent', '--message', 'DONE.'], { session: session.id });
+      });
+      await turn(session, 'a late reviewer');
+      await turn(session, 'another one');
+      await expectWakes('echoes');
+      assert.equal(received().filter((line) => line === '[from: echoes] DONE.').length, 1);
+    },
     async failed() {
       const session = await lane('breaks');
       await turn(session, 'break it');
@@ -189,8 +202,7 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       const session = await lane('closes');
       await cli(['chat', 'send', session.id, '--message', 'held close']);
       await until(() => linksOf(session.id).settlement.openTurn, 'its turn runs');
-      const target = { sessionId: session.id, executionNodeId: 'local' };
-      await cli(['rpc', 'native.session.close', JSON.stringify(target)]);
+      await close(session);
       await expectWakes('closes', 'closed');
     },
     async approval() {
@@ -206,6 +218,57 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       assert.ok(wakes('questions')[0].includes('Which one?'), wakes('questions')[0]);
     },
   };
+  const parentRow = async () => {
+    const { sessions } = await cli(['chat', 'list']);
+    return sessions.find(({ id }) => id === parent.id);
+  };
+  const parentRests = () =>
+    until(
+      async () => {
+        const { status, queuedCount } = await parentRow();
+        return status === 'idle' && !queuedCount;
+      },
+      'the parent has read everything',
+      60_000,
+    );
+  const close = ({ id }) =>
+    cli([
+      'rpc',
+      'native.session.close',
+      JSON.stringify({ sessionId: id, executionNodeId: 'local' }),
+    ]);
+
+  /** Children closed while what they caused still waits behind the parent's running turn. */
+  async function proveClosed() {
+    const [shut, told, cut] = await Promise.all(
+      ['shuts', 'tells', 'cuts'].map((name) => lane(name)),
+    );
+    await cli(['chat', 'send', parent.id, '--message', 'held parent']);
+    await until(async () => (await parentRow()).status === 'running', 'the parent is busy');
+    await Promise.all([
+      (async () => {
+        await work(shut, 'put', '--state', 'done');
+        await turn(shut, 'finish and stop');
+      })(),
+      turnWith(told, () =>
+        cli(['chat', 'send', '--parent', '--message', 'READY.'], { session: told.id }),
+      ),
+      cli(['chat', 'send', cut.id, '--message', 'held cut']),
+    ]);
+    await until(async () => (await parentRow()).queuedCount === 2, 'a notice and a report wait');
+    await until(() => linksOf(cut.id).settlement.openTurn, 'its turn runs');
+    await Promise.all([shut, told, cut].map(close));
+    await until(() => !linksOf(shut.id).settlement.closed, 'the closed child is dealt with');
+    await until(() => linksOf(cut.id).settlement.settledTurn, 'the cut turn is settled');
+    await until(async () => (await parentRow()).queuedCount === 2, 'a report and a close wait');
+    release('held parent');
+    await expectWakes('cuts', 'closed');
+    await expectWakes('tells');
+    await expectWakes('shuts');
+    await until(() => received().includes('[from: tells] READY.'), 'the report is kept');
+    log('closed children', 'idle notice taken back; report and mid-turn close kept');
+  }
+
   const started = Date.now();
   const stall = ['stalls', 'watched', 'recent', 'led'].map(async (name) => {
     const session = await lane(name);
@@ -268,15 +331,9 @@ export async function proveRollup({ call, parent, child, cli, wakes, received, r
       await cli(['chat', 'unwatch', watches[0].id]);
       await expectWakes('watched', 'stalled');
       // Whatever still waits in the parent's queue would be a message too many.
-      await until(
-        async () => {
-          const { sessions } = await cli(['chat', 'list']);
-          const { status, queuedCount } = sessions.find(({ id }) => id === parent.id);
-          return status === 'idle' && !queuedCount;
-        },
-        'the parent has read everything',
-        60_000,
-      );
+      await parentRests();
+      await proveClosed();
+      await parentRests();
       await delay(1_000);
       const heard = [...expected.keys()].map((name) => [name, statuses(name)]);
       assert.deepEqual(Object.fromEntries(heard), Object.fromEntries(expected));
