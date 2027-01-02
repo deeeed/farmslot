@@ -1,7 +1,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { NATIVE_HOST_REPLY_UNKNOWN, NATIVE_SOURCE_UNAVAILABLE } from './host-unavailable.js';
+import type { NativeHostStartLimits } from './host-runtime.js';
+import {
+  NATIVE_HOST_REPLY_UNKNOWN,
+  NATIVE_SOURCE_UNAVAILABLE,
+  nativeHostUnavailableError,
+} from './host-unavailable.js';
 import type { HostIdentity } from './ipc.js';
 import { alive, readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
 
@@ -92,8 +97,7 @@ export async function lostWithHost(
   return true;
 }
 
-/**
- * What a home's files say about its host. `none` for a home that never had one; `changing` while
+/** What a home's files say about its host. `none` for a home that never had one; `changing` while
  * a supervisor that still owns the home starts its host, or stops it; `gone` once no supervisor
  * does, whatever stopped it.
  */
@@ -106,4 +110,93 @@ export function nativeHostPresence(
   if (hostRuns(root, confirmed)) return 'running';
   const owner = readIfPresent<RecordedProcess>(join(root, 'lock', 'owner.json'));
   return owner && confirmedAlive(owner, confirmed) ? 'changing' : 'gone';
+}
+
+export function assertHostExecutionNode(host: HostIdentity, executionNodeId: string): void {
+  if ((host.executionNodeId ?? 'local') !== executionNodeId)
+    throw new Error('Native state directory belongs to another execution node');
+}
+
+function stopFailed(root: string): boolean {
+  const cleanupFile = join(root, 'cleanup.json');
+  if (!existsSync(cleanupFile)) return false;
+  const cleanup = readJson<{ state: string; hostPid?: number }>(cleanupFile);
+  if (cleanup.state !== 'unknown') return false;
+  const workerFile = join(root, 'worker.json');
+  return !existsSync(workerFile) || readJson<RecordedProcess>(workerFile).pid === cleanup.hostPid;
+}
+
+function supervisorStarting(root: string, pid: number): boolean {
+  const ownerFile = join(root, 'lock', 'owner.json');
+  if (!existsSync(ownerFile)) return false;
+  return readJson<RecordedProcess>(ownerFile).pid === pid && !stopFailed(root);
+}
+
+/**
+ * The host.json host while its PID runs: `ready` once it accepts requests, else `starting`
+ * while the supervisor that wrote it still runs with its recorded start identity and has not
+ * failed a stop. A bare PID can belong to another process after a reboot or a kill.
+ */
+export function readRecordedHost(
+  root: string,
+  executionNodeId: string,
+  confirmed: ConfirmedProcesses,
+): { host: HostIdentity; ready: boolean; starting: boolean } | undefined {
+  const file = join(root, 'host.json');
+  if (!existsSync(file)) return undefined;
+  const host = readJson<HostIdentity>(file);
+  assertHostExecutionNode(host, executionNodeId);
+  if (!supervisorAlive(root, host.pid, confirmed)) return undefined;
+  const ready = existsSync(join(root, 'ready.json')) && existsSync(host.socket);
+  return { host, ready, starting: !ready && supervisorStarting(root, host.pid) };
+}
+
+/** Read a ready, alive host identity for passive metadata inspection without leaking secrets. */
+export function readReadyHostMetadata(
+  root: string,
+  executionNodeId: string,
+  confirmed: ConfirmedProcesses,
+): HostIdentity | undefined {
+  const file = join(root, 'host.json');
+  if (!existsSync(file) || !existsSync(join(root, 'ready.json'))) return undefined;
+  try {
+    const host = readJson<HostIdentity>(file);
+    assertHostExecutionNode(host, executionNodeId);
+    return existsSync(host.socket) && supervisorAlive(root, host.pid, confirmed) ? host : undefined;
+  } catch {
+    throw Object.assign(new Error('Native host metadata is unavailable'), {
+      code: 'NATIVE_SOURCE_UNAVAILABLE',
+    });
+  }
+}
+
+/**
+ * Wait until a recorded supervisor publishes readiness, or fail once no live supervisor
+ * is making progress.
+ */
+export async function waitForHostReady(
+  root: string,
+  limits: NativeHostStartLimits,
+  readRecorded: () => { host: HostIdentity; ready: boolean; starting: boolean } | undefined,
+  own: { failed: () => boolean } | undefined,
+  deadline: number,
+): Promise<HostIdentity> {
+  const { noProgressMs, progressMs } = limits;
+  const started = Date.now();
+  let nextProgress = started + progressMs;
+  while (Date.now() < deadline) {
+    if (own?.failed()) break;
+    const current = readRecorded();
+    if (current?.ready) return current.host;
+    const starting = current?.starting === true;
+    if (!starting && (!own || Date.now() - started >= noProgressMs)) break;
+    if (starting && current && Date.now() >= nextProgress) {
+      nextProgress += progressMs;
+      console.warn(
+        `Waiting for native host supervisor ${current.host.pid} to become ready (${Math.round((Date.now() - started) / 1000)}s; see ${join(root, 'host.log')})`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw nativeHostUnavailableError(join(root, 'host.log'));
 }

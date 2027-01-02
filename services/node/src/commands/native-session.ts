@@ -112,6 +112,7 @@ export class NativeNodeSessions {
       pollIntervalMs: options.drainPollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
       warmAfterRetire: options.warmAfterDrain ?? true,
       onArmedChange: () => this.sendHostState(),
+      onHostStateChange: () => this.sendHostState(),
     });
     this.keeper = new NativeHostKeeper(this.client);
   }

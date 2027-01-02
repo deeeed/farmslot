@@ -108,7 +108,7 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * a log reader, is somebody else's and is never signaled.
  */
 const argvPattern = (home: string) =>
-  `^(${literal(process.execPath)}|node) (.* )?(/private)?${literal(home)}(/state|/codex)?( |$)`;
+  `^(${literal(process.execPath)}|node) (.* )?(/private)?${literal(home)}(/state(/eval-host)?|/codex)?( |$)`;
 
 /** How long teardown keeps killing before it reports a survivor. */
 const SWEEP_MS = 3_000;

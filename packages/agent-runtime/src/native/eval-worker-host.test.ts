@@ -1,14 +1,16 @@
 // @farmslot:serial. Uses an owned detached host and OS process cleanup.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { NativeSessionClient } from './client.js';
-import { setup, stopNativeStack } from './durability.test-support.js';
+import { setup, stopNativeStack, until } from './durability.test-support.js';
+import { evalHostRoot } from './eval-worker-host.js';
+import { NativeHostDrainMonitor } from './host-drain.js';
 import { type HostIdentity, NATIVE_HOST_EVAL_CAPSULE_VERSION } from './ipc.js';
 import { readJson } from './storage.js';
 import {
@@ -18,7 +20,7 @@ import {
 } from './worker-launch.js';
 import { routeNativeWorkerSession } from './worker-service.js';
 
-test('a trial launch or resume is refused by a host on another eval capsule version, a worker it has is not', async () => {
+test('a trial launch or resume is refused by an eval host on another eval capsule version, a worker it has is not', async () => {
   const fixture = setup({ manualTurns: true });
   const client = new NativeSessionClient(fixture.root);
   try {
@@ -47,11 +49,13 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
     const start = (sessionId: string, required?: number, blind = false) =>
       route(NATIVE_WORKER_ENSURE, { sessionId }, required, blind);
 
-    const { session: live } = await start(randomUUID());
-    assert.equal(live.nativeHost, undefined, 'only a trial worker names its host');
+    const { session: nonEval } = await start(randomUUID());
+    assert.equal(nonEval.nativeHost, undefined, 'only a trial worker names its host');
+    // Live eval worker keeps the isolated eval host alive while we test version mismatches.
+    const { session: liveEval } = await start(randomUUID(), version);
     const { session: ended } = await start(randomUUID(), version);
-    const hostFile = join(fixture.root, 'host.json');
-    const before = readJson<HostIdentity>(hostFile);
+    const evalHostFile = join(evalHostRoot(fixture.root), 'host.json');
+    const before = readJson<HostIdentity>(evalHostFile);
     // A trial without a capsule boundary has its host named too.
     assert.deepEqual(ended.nativeHost, {
       workerGeneration: ended.generation,
@@ -66,7 +70,7 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
     });
 
     const cases: { host: Partial<HostIdentity>; required?: number }[] = [
-      // The version alone, then with the build a deploy left behind; the live worker keeps the host.
+      // The version alone, then with the build a deploy left behind; the live eval worker keeps the eval host.
       { host: { evalCapsuleVersion: version + 1 }, required: version },
       { host: { evalCapsuleVersion: undefined, runtimeBuild: 'older' }, required: version },
       // Node and host agree, on an older release than the gateway.
@@ -76,7 +80,7 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
       { host: { evalCapsuleVersion: undefined, runtimeBuild: 'older' } },
     ];
     for (const { host, required } of cases) {
-      writeFileSync(hostFile, JSON.stringify({ ...before, ...host }));
+      writeFileSync(evalHostFile, JSON.stringify({ ...before, ...host }));
       const refused = {
         code: 'NATIVE_HOST_VERSION_SKEW',
         message: new RegExp(`needs eval capsule version ${required ?? version}`),
@@ -96,10 +100,142 @@ test('a trial launch or resume is refused by a host on another eval capsule vers
       const listed = await client.list('owner');
       assert.ok(!listed.some(({ id }) => id === fresh), 'nothing was launched');
       assert.equal(listed.find(({ id }) => id === ended.id)?.generation, ended.generation);
-      const { session: reconciled } = await start(live.id, required);
-      assert.equal(reconciled.generation, live.generation, 'the live worker is reconciled');
-      assert.equal(readJson<HostIdentity>(hostFile).pid, before.pid);
+      const { session: reconciled } = await start(liveEval.id, required);
+      assert.equal(
+        reconciled.generation,
+        liveEval.generation,
+        'the live eval worker is reconciled',
+      );
+      assert.equal(readJson<HostIdentity>(evalHostFile).pid, before.pid);
     }
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});
+
+test('unrelated active chat turns on a stale primary host do not block new eval trials or eval host upgrades', async () => {
+  const fixture = setup({ manualTurns: true });
+  const client = new NativeSessionClient(fixture.root);
+  try {
+    await client.warm();
+    const version = NATIVE_HOST_EVAL_CAPSULE_VERSION;
+    const primaryHostFile = join(fixture.root, 'host.json');
+    const primaryBefore = readJson<HostIdentity>(primaryHostFile);
+
+    // Start an active standalone chat turn on the primary host.
+    const chat = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    await client.send('owner', chat.id, 'chat-turn-1', 'keep primary busy');
+    await until(() => existsSync(join(fixture.cwd, '.turn-ready')));
+
+    // Simulate deploying a new evalCapsuleVersion while the chat turn keeps the primary host on v(N-1).
+    writeFileSync(
+      primaryHostFile,
+      JSON.stringify({
+        ...primaryBefore,
+        runtimeVersion: '0.53.0',
+        runtimeBuild: 'older-primary-build',
+        evalCapsuleVersion: version - 1,
+      }),
+    );
+    const metaBeforeEval = client.metadata();
+    assert.equal(metaBeforeEval.hostUpdatePending, true);
+    assert.equal(metaBeforeEval.hostEvalCapsuleVersion, version);
+    assert.equal(metaBeforeEval.hostEvalCapsuleIncompatible, false);
+
+    // Launch a new eval trial worker immediately without waiting for or killing the active chat.
+    const launch: NativeWorkerLaunch = {
+      leaseId: randomUUID(),
+      safetyTier: 'sandboxed',
+      environment: { set: {}, unset: [] },
+    };
+    const trialSessionId = randomUUID();
+    const { session: trial } = (await routeNativeWorkerSession(
+      client,
+      'owner',
+      NATIVE_WORKER_ENSURE,
+      {
+        sessionId: trialSessionId,
+        runner: 'codex',
+        cwd: fixture.cwd,
+        launch,
+        evalCapsuleVersion: version,
+      },
+    )) as { session: NativeSessionInfo };
+
+    const evalHostFile = join(evalHostRoot(fixture.root), 'host.json');
+    const evalHost = readJson<HostIdentity>(evalHostFile);
+    assert.notEqual(evalHost.pid, primaryBefore.pid, 'eval trial runs in its own isolated host');
+    assert.equal(
+      readJson<HostIdentity>(primaryHostFile).pid,
+      primaryBefore.pid,
+      'primary host with active chat turn was not restarted',
+    );
+    assert.equal(trial.nativeHost?.hostEvalCapsuleVersion, version);
+    assert.equal(trial.nativeHost?.hostUpdatePending, false);
+
+    // Session-scoped operations work across both primary and isolated eval hosts concurrently.
+    assert.equal((await client.inspect('owner', trial.id)).id, trial.id);
+    assert.equal((await client.inspect('owner', chat.id)).id, chat.id);
+    const listed = await client.list('owner');
+    assert.ok(listed.some((s) => s.id === chat.id));
+    assert.ok(listed.some((s) => s.id === trial.id));
+    const page = await client.readWorker('owner', trial.id, launch.leaseId);
+    assert.equal(page.session.id, trial.id);
+
+    // Close the eval trial worker so eval-host is idle, then simulate an older eval-host build
+    // while primary chat is STILL busy: drain monitor must upgrade eval-host independently.
+    await client.closeWorker('owner', {
+      sessionId: trial.id,
+      generation: trial.generation,
+      leaseId: launch.leaseId,
+    });
+    const evalBeforeDrain = readJson<HostIdentity>(evalHostFile);
+    writeFileSync(
+      evalHostFile,
+      JSON.stringify({
+        ...evalBeforeDrain,
+        runtimeVersion: '0.53.0',
+        runtimeBuild: 'older-eval-build',
+        evalCapsuleVersion: version - 1,
+      }),
+    );
+    assert.equal(client.metadata().hostEvalCapsuleVersion, version - 1);
+    assert.equal(client.metadata().hostEvalCapsuleIncompatible, true);
+
+    let hostStateChanges = 0;
+    const monitor = new NativeHostDrainMonitor(client, {
+      pollIntervalMs: 60_000,
+      onHostStateChange: () => {
+        hostStateChanges += 1;
+      },
+    });
+    monitor.arm();
+    try {
+      await monitor.tick();
+    } finally {
+      monitor.dispose();
+    }
+    const evalAfterDrain = readJson<HostIdentity>(evalHostFile);
+    assert.notEqual(
+      evalAfterDrain.pid,
+      evalBeforeDrain.pid,
+      'idle eval host upgraded independently',
+    );
+    assert.equal(evalAfterDrain.evalCapsuleVersion, version);
+    assert.equal(hostStateChanges, 1, 'host state change pushed while primary remains skewed');
+    assert.equal(client.metadata().hostUpdatePending, true, 'primary chat host still awaits drain');
+    assert.equal(client.metadata().hostEvalCapsuleVersion, version);
+    assert.equal(client.metadata().hostEvalCapsuleIncompatible, false);
+    assert.equal(
+      readJson<HostIdentity>(primaryHostFile).pid,
+      primaryBefore.pid,
+      'primary host stayed untouched during eval host drain',
+    );
+
+    // Finish the active chat turn cleanly on the untouched primary host.
+    await fixture.completeTurn();
+    await until(async () => (await client.inspect('owner', chat.id)).state === 'idle');
+    await client.close('owner', chat.id);
   } finally {
     await stopNativeStack(fixture);
   }

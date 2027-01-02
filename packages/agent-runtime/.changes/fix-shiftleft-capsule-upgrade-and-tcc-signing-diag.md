@@ -1,0 +1,1 @@
+- Run native eval trial workers in an isolated `<root>/eval-host` supervisor so active chat turns on a stale primary native host never block `evalCapsuleVersion` upgrades or new eval trials, and drain/observe the isolated eval host independently.

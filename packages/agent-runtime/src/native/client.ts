@@ -1,11 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, openSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import type {
   NativeApprovalMode,
@@ -33,7 +31,6 @@ import type {
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { SwitchSessionProfileTarget } from './manager/profile-switch.js';
-import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import {
@@ -41,8 +38,19 @@ import {
   NATIVE_REFRESH_BUSY_REUSE_MS,
   NATIVE_WORK_METHODS,
 } from './client-methods.js';
-import { subscribeHost } from './conversation-ipc.js';
-import { requestWork, type WorkerLaunchArgs, workerLaunchRequest } from './eval-worker-host.js';
+import { type NativeConversationConnection, subscribeHost } from './conversation-ipc.js';
+import {
+  archiveAcrossEvalHost,
+  combinePrimaryAndEvalHostMetadata,
+  evalHostOwnsSession,
+  evalHostRoot,
+  hasEvalHostState,
+  isEvalWorkerLaunchRequest,
+  requestWork,
+  shouldRouteToEvalHost,
+  type WorkerLaunchArgs,
+  workerLaunchRequest,
+} from './eval-worker-host.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import {
   annotateSkewedConversationUpdate,
@@ -50,7 +58,26 @@ import {
   findRefreshBusyReasons,
 } from './host-drain.js';
 import type { NativeHostRefreshOptions } from './host-drain-rehydrate.js';
-import { connectionLost, lostWithHost, supervisorAlive } from './host-presence.js';
+import {
+  assertHostExecutionNode,
+  connectionLost,
+  lostWithHost,
+  readReadyHostMetadata,
+  readRecordedHost,
+  supervisorAlive,
+  waitForHostReady,
+} from './host-presence.js';
+import {
+  listLiveSessionsOfHost,
+  type NativeHostRefreshPolicy,
+  type NativeIdleStopLimits,
+  type RefreshScope,
+  releasedSessionsPolicy,
+  requestRefreshPolicies,
+  spawnDetachedSupervisor,
+  STALE_RELEASE_LIST,
+  withNativeHostRefreshPolicy,
+} from './host-refresh-policy.js';
 import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
@@ -65,15 +92,9 @@ import {
 import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
 import { type QuotaRequest, sessionSendRequest, type WorkerContinuation } from './ipc-decoders.js';
-import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import type { SessionModelTarget } from './session-model-target.js';
-import {
-  privateDirectory,
-  privateRootDirectory,
-  readJson,
-  type RecordedProcess,
-} from './storage.js';
+import { privateDirectory, privateRootDirectory, readJson } from './storage.js';
 import type { NativeSessionWait } from './supervision.js';
 import {
   NATIVE_WORKER_CANCEL,
@@ -104,65 +125,12 @@ export function observeExistingNativeHost<T>(read: () => Promise<T>): Promise<T>
   return passiveHostReads.run(true, read);
 }
 
-/**
- * Says which idle live sessions of a host on another runtime must keep it running, as a
- * reason per session id. A service that knows its sessions' callers sets one; without it, a
- * client refreshes only a host whose runners have all stopped.
- */
-export type NativeHostRefreshPolicy = (
-  sessions: NativeSessionInfo[],
-) => Promise<ReadonlyMap<string, string>>;
-
-const requestRefreshPolicies = new AsyncLocalStorage<NativeHostRefreshPolicy>();
-/**
- * Runs a request under its caller's own refresh policy: an execution node gets the gateway's
- * release list with each launch, so the policy belongs to that launch, not to the client.
- */
-export function withNativeHostRefreshPolicy<T>(
-  policy: NativeHostRefreshPolicy,
-  run: () => Promise<T>,
-): Promise<T> {
-  return requestRefreshPolicies.run(policy, run);
-}
-
-/**
- * A node's policy for one launch: it may stop only its owner's sessions that the gateway's run
- * census released. Any other live session keeps the host. A session released when the list was
- * sent and claimed by a run before the stop is still stopped; a launch that waited for another
- * refresh is refused rather than use its older list.
- */
-export function releasedSessionsPolicy(
-  owner: string,
-  released: ReadonlySet<string>,
-): NativeHostRefreshPolicy {
-  return async (sessions) =>
-    new Map(
-      sessions.flatMap((session): [string, string][] =>
-        session.ownerPrincipalId !== owner
-          ? [[session.id, 'another owner']]
-          : released.has(session.id)
-            ? []
-            : [[session.id, 'not released by the gateway']],
-      ),
-    );
-}
-
-/**
- * An execution node stops idle runners only under a host's idle-runner fence, and at most this
- * many, so a launch that refreshes its host normally finishes within its gateway's timeout.
- */
-export interface NativeIdleStopLimits {
-  maxRunners: number;
-}
-
-/** The policy a refresh runs under, and whether it is one launch's own. */
-interface RefreshScope extends NativeHostRefreshOptions {
-  policy?: NativeHostRefreshPolicy;
-  perLaunch: boolean;
-}
-
-/** A launch waited for another refresh; its release list may no longer match the runs. */
-const STALE_RELEASE_LIST = 'another refresh ran while this launch waited: retry with a fresh list';
+export {
+  type NativeHostRefreshPolicy,
+  type NativeIdleStopLimits,
+  releasedSessionsPolicy,
+  withNativeHostRefreshPolicy,
+};
 
 /** The same client is usable by gateway and execution-node services. */
 export class NativeSessionClient {
@@ -178,6 +146,9 @@ export class NativeSessionClient {
   private readonly journalOwners = new Map<string, string>();
   /** Whether this process runs older code than its checkout, rechecked at most every 5 s. */
   private checkoutChecked?: { at: number; older: boolean };
+  private evalClient?: NativeSessionClient;
+  private readonly inFlightEvalSessions = new Map<string, number>();
+  private _whenRestored?: () => Promise<void>;
   /**
    * @param checkoutBuild The runtime build in the checkout on disk, which a new host would run.
    */
@@ -187,33 +158,50 @@ export class NativeSessionClient {
     private readonly checkoutBuild: () => string = runtimeBuildIdentity,
     private readonly idleStopLimits?: NativeIdleStopLimits,
     private readonly hostStartLimits: NativeHostStartLimits = NATIVE_HOST_START_LIMITS,
+    private readonly evalHostChild = false,
   ) {
     this.root = resolve(root);
     // This process's build is read now, before a checkout update can change the files under it.
     currentRuntimeBuild();
   }
+  private evalHost(): NativeSessionClient {
+    if (!this.evalClient) {
+      this.evalClient = new NativeSessionClient(
+        evalHostRoot(this.root),
+        this.executionNodeId,
+        this.checkoutBuild,
+        this.idleStopLimits,
+        this.hostStartLimits,
+        true,
+      );
+      if (this.refreshPolicy) this.evalClient.setRefreshPolicy(this.refreshPolicy);
+      if (this._whenRestored) this.evalClient.whenRestored = this._whenRestored;
+    }
+    return this.evalClient;
+  }
+  evalHostDrainClient(): NativeSessionClient | undefined {
+    return !this.evalHostChild && hasEvalHostState(this.root) ? this.evalHost() : undefined;
+  }
+  primaryHostUpdatePending(): boolean {
+    return nativeHostMetadata(this.readReadyHost()).hostUpdatePending === true;
+  }
+  private readReadyHost(): HostIdentity | undefined {
+    return readReadyHostMetadata(this.root, this.executionNodeId, this.confirmed);
+  }
   /** Public target metadata only; never starts a host or exposes its IPC credential. */
   metadata() {
-    let running: HostIdentity | undefined;
-    const file = join(this.root, 'host.json');
-    if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
-      try {
-        const host = readJson<HostIdentity>(file);
-        this.assertHostNode(host);
-        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed))
-          running = host;
-      } catch {
-        // Corrupt private metadata must not leak credential-bearing JSON parse errors.
-        throw Object.assign(new Error('Native host metadata is unavailable'), {
-          code: 'NATIVE_SOURCE_UNAVAILABLE',
-        });
-      }
-    }
+    const running = this.readReadyHost();
+    const evalRunning =
+      !this.evalHostChild && hasEvalHostState(this.root)
+        ? this.evalHost().readReadyHost()
+        : undefined;
     return {
       homeDirectory: homedir(),
       supportsStandaloneDelegation: !running || running.supportsStandaloneDelegation === true,
       supportsWorkerCompaction: !running || running.supportsWorkerCompaction === true,
-      ...nativeHostMetadata(running),
+      ...(this.evalHostChild
+        ? nativeHostMetadata(running)
+        : combinePrimaryAndEvalHostMetadata(running, evalRunning)),
     };
   }
   workerStateDirectory(owner: string, sessionId: string): string {
@@ -233,7 +221,9 @@ export class NativeSessionClient {
     deliver: (update: NativeConversationUpdate) => void,
     leaseId?: string,
     generation?: string,
-  ) {
+  ): Promise<NativeConversationConnection> {
+    if (!this.evalHostChild && evalHostOwnsSession(this.root, id, this.inFlightEvalSessions))
+      return this.evalHost().subscribe(owner, id, after, deliver, leaseId, generation);
     return this.reading((host) => {
       if (host.conversationStreaming !== 1)
         throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
@@ -248,6 +238,8 @@ export class NativeSessionClient {
     });
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
+    if (!this.evalHostChild && evalHostOwnsSession(this.root, id, this.inFlightEvalSessions))
+      return this.evalHost().inspect(owner, id);
     return this.reading(async (host) => {
       if (host.conversationStreaming !== 1)
         throw new Error('Native host upgrade required for passive session metadata');
@@ -261,6 +253,8 @@ export class NativeSessionClient {
     commandId: string,
     waitForAcceptance = false,
   ): Promise<NativeCommandObservation> {
+    if (!this.evalHostChild && evalHostOwnsSession(this.root, id, this.inFlightEvalSessions))
+      return this.evalHost().commandStatus(owner, id, commandId, waitForAcceptance);
     return this.reading((host) => {
       if (host.conversationStreaming !== 1)
         throw new Error('Native host upgrade required for passive command receipts');
@@ -278,6 +272,21 @@ export class NativeSessionClient {
    * refreshes a host; a host without the capability is reported unavailable, to retry later.
    */
   async archiveSessions(owner: string, ids: string[]): Promise<NativeSessionArchiveReceipt[]> {
+    if (!this.evalHostChild && hasEvalHostState(this.root)) {
+      return archiveAcrossEvalHost(
+        this.root,
+        ids,
+        this.inFlightEvalSessions,
+        (primaryIds) => this.archivePrimarySessions(owner, primaryIds),
+        (evalIds) => this.evalHost().archiveSessions(owner, evalIds),
+      );
+    }
+    return this.archivePrimarySessions(owner, ids);
+  }
+  private async archivePrimarySessions(
+    owner: string,
+    ids: string[],
+  ): Promise<NativeSessionArchiveReceipt[]> {
     const host = this.existingHost();
     if (!host.supportsSessionArchive)
       throw Object.assign(new Error('Native host upgrade required for session archive'), {
@@ -287,7 +296,13 @@ export class NativeSessionClient {
   }
   readonly confirmed = new Set<string>();
   /** Set by the service that keeps this host running; without it a read never waits for one. */
-  whenRestored?: () => Promise<void>;
+  get whenRestored(): (() => Promise<void>) | undefined {
+    return this._whenRestored;
+  }
+  set whenRestored(value: (() => Promise<void>) | undefined) {
+    this._whenRestored = value;
+    if (this.evalClient) this.evalClient.whenRestored = value;
+  }
   /** Runs a read on the host, or on the next one when there is none or it goes away meanwhile. */
   private async reading<T>(read: (host: HostIdentity) => Promise<T>): Promise<T> {
     let host: HostIdentity | undefined;
@@ -303,7 +318,7 @@ export class NativeSessionClient {
   private existingHost(): HostIdentity {
     const file = join(this.root, 'host.json');
     const host = existsSync(file) ? readJson<HostIdentity>(file) : undefined;
-    if (host) this.assertHostNode(host);
+    if (host) assertHostExecutionNode(host, this.executionNodeId);
     if (
       host &&
       existsSync(join(this.root, 'ready.json')) &&
@@ -337,38 +352,8 @@ export class NativeSessionClient {
       this.starting = undefined;
     }
   }
-  /**
-   * The host.json host while its PID runs: `ready` once it accepts requests, else `starting`
-   * while the supervisor that wrote it still runs with its recorded start identity and has not
-   * failed a stop. A bare PID can belong to another process after a reboot or a kill.
-   */
-  private recordedHost(): { host: HostIdentity; ready: boolean; starting: boolean } | undefined {
-    const path = join(this.root, 'host.json');
-    if (!existsSync(path)) return undefined;
-    const host = readJson<HostIdentity>(path);
-    this.assertHostNode(host);
-    if (!supervisorAlive(this.root, host.pid, this.confirmed)) return undefined;
-    const ready = existsSync(join(this.root, 'ready.json')) && existsSync(host.socket);
-    return { host, ready, starting: !ready && this.supervisorStarting(host.pid) };
-  }
-  private supervisorStarting(pid: number): boolean {
-    const ownerFile = join(this.root, 'lock', 'owner.json');
-    if (!existsSync(ownerFile)) return false;
-    return readJson<RecordedProcess>(ownerFile).pid === pid && !this.stopFailed();
-  }
-  /** A failed stop keeps its supervisor alive with readiness withdrawn; it never becomes ready. */
-  private stopFailed(): boolean {
-    const cleanupFile = join(this.root, 'cleanup.json');
-    if (!existsSync(cleanupFile)) return false;
-    const cleanup = readJson<{ state: string; hostPid?: number }>(cleanupFile);
-    if (cleanup.state !== 'unknown') return false;
-    // A record left by an earlier host does not describe the current one.
-    const workerFile = join(this.root, 'worker.json');
-    return !existsSync(workerFile) || readJson<RecordedProcess>(workerFile).pid === cleanup.hostPid;
-  }
-  private assertHostNode(host: HostIdentity) {
-    if ((host.executionNodeId ?? 'local') !== this.executionNodeId)
-      throw new Error('Native state directory belongs to another execution node');
+  private recordedHost() {
+    return readRecordedHost(this.root, this.executionNodeId, this.confirmed);
   }
   private async start(
     deadline = Date.now() + this.hostStartLimits.timeoutMs,
@@ -399,54 +384,38 @@ export class NativeSessionClient {
   }
   /** Starts a detached supervisor for this home; its host replays the journals, then listens. */
   protected spawnSupervisor(): ChildProcess {
-    // A prebuilt CLI snapshot runs the .js built beside each source: start the supervisor from
-    // its source with TSX, as when this module itself runs from source.
-    const running = fileURLToPath(import.meta.url);
-    const source = running.endsWith('.ts') || existsSync(running.replace(/\.js$/, '.ts'));
-    const entry = fileURLToPath(new URL(`./supervisor.${source ? 'ts' : 'js'}`, import.meta.url));
-    const args = source
-      ? ['--import', import.meta.resolve('tsx'), entry, this.root]
-      : [entry, this.root];
-    const log = openSync(join(this.root, 'host.log'), 'a', 0o600);
-    const child = spawn(process.execPath, args, {
-      detached: true,
-      stdio: ['ignore', log, log],
-      env: nativeSupervisorEnvironment(process.env, this.executionNodeId),
-    });
-    closeSync(log);
-    child.unref();
-    return child;
+    return spawnDetachedSupervisor(import.meta.url, this.root, this.executionNodeId);
   }
-  /**
-   * Waits for a ready host until `deadline`. While a supervisor is starting it (see
-   * `recordedHost`) the wait logs progress; otherwise it ends after the no-progress bound. With
-   * no child of ours (`own` undefined), that supervisor stopping ends it at once.
-   */
-  private async waitForReady(
+  private waitForReady(
     own: { failed: () => boolean } | undefined,
     deadline: number,
   ): Promise<HostIdentity> {
-    const { noProgressMs, progressMs } = this.hostStartLimits;
-    const started = Date.now();
-    let nextProgress = started + progressMs;
-    while (Date.now() < deadline) {
-      if (own?.failed()) break;
-      const current = this.recordedHost();
-      if (current?.ready) return current.host;
-      const starting = current?.starting === true;
-      if (!starting && (!own || Date.now() - started >= noProgressMs)) break;
-      if (starting && current && Date.now() >= nextProgress) {
-        nextProgress += progressMs;
-        console.warn(
-          `Waiting for native host supervisor ${current.host.pid} to become ready (${Math.round((Date.now() - started) / 1000)}s; see ${join(this.root, 'host.log')})`,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    throw nativeHostUnavailableError(join(this.root, 'host.log'));
+    return waitForHostReady(
+      this.root,
+      this.hostStartLimits,
+      () => this.recordedHost(),
+      own,
+      deadline,
+    );
   }
   /** Explicit lifecycle operation. Deployment invokes it from the login/GUI context. */
   async warm(): Promise<void> {
+    let primaryError: unknown;
+    try {
+      await this.warmSingleHost();
+    } catch (error) {
+      primaryError = error;
+    }
+    if (!this.evalHostChild && hasEvalHostState(this.root)) {
+      try {
+        await this.evalHost().warm();
+      } catch (error) {
+        if (primaryError === undefined) throw error;
+      }
+    }
+    if (primaryError !== undefined) throw primaryError;
+  }
+  private async warmSingleHost(): Promise<void> {
     const host = await this.host();
     if (nativeHostRunsCurrentRuntime(host)) return;
     const { refreshed, busy } = await this.refreshStaleHost();
@@ -467,6 +436,7 @@ export class NativeSessionClient {
   /** Lets idle live sessions be stopped for a refresh, except those the policy keeps. */
   setRefreshPolicy(policy: NativeHostRefreshPolicy): void {
     this.refreshPolicy = policy;
+    this.evalClient?.setRefreshPolicy(policy);
   }
 
   /**
@@ -519,28 +489,8 @@ export class NativeSessionClient {
     return this.liveSessionsOf(this.existingHost());
   }
 
-  private async liveSessionsOf(host: HostIdentity): Promise<NativeSessionInfo[]> {
-    const directory = join(this.root, 'sessions');
-    const names = existsSync(directory)
-      ? (await readdir(directory)).filter((name) => name.endsWith('.journal'))
-      : [];
-    const present = new Set(names);
-    for (const name of this.journalOwners.keys())
-      if (!present.has(name)) this.journalOwners.delete(name);
-    for (const name of names)
-      if (!this.journalOwners.has(name)) {
-        const owner = await readJournalOwner(join(directory, name));
-        if (owner) this.journalOwners.set(name, owner);
-      }
-    const live: NativeSessionInfo[] = [];
-    for (const owner of new Set(names.map((name) => this.journalOwners.get(name))))
-      if (owner)
-        for (const session of await requestHost<NativeSessionInfo[]>(host, {
-          method: 'list',
-          owner,
-        }))
-          if (!session.processStopped) live.push(session);
-    return live;
+  private liveSessionsOf(host: HostIdentity): Promise<NativeSessionInfo[]> {
+    return listLiveSessionsOfHost(this.root, host, this.journalOwners);
   }
 
   /**
@@ -649,7 +599,22 @@ export class NativeSessionClient {
     return result;
   }
 
+  private async callEvalHost<T>(request: HostRequest): Promise<T> {
+    if (!isEvalWorkerLaunchRequest(request)) return this.evalHost().call<T>(request);
+    const id = request.params.sessionId;
+    this.inFlightEvalSessions.set(id, (this.inFlightEvalSessions.get(id) ?? 0) + 1);
+    try {
+      return await this.evalHost().call<T>(request);
+    } finally {
+      const remaining = (this.inFlightEvalSessions.get(id) ?? 1) - 1;
+      if (remaining <= 0) this.inFlightEvalSessions.delete(id);
+      else this.inFlightEvalSessions.set(id, remaining);
+    }
+  }
+
   private async call<T>(request: HostRequest): Promise<T> {
+    if (!this.evalHostChild && shouldRouteToEvalHost(this.root, request, this.inFlightEvalSessions))
+      return this.callEvalHost<T>(request);
     const passive = request.method === 'list' || passiveHostReads.getStore() === true;
     if (passive) return this.reading((host) => this.dispatch<T>(request, host, []));
     if (!NATIVE_WORK_METHODS.includes(request.method))
@@ -820,7 +785,16 @@ export class NativeSessionClient {
       attachment,
     });
   }
-  compact(owner: string, target: NativeWorkerTarget, compaction: NativeContextCompactionRequest) {
+  compact(
+    owner: string,
+    target: NativeWorkerTarget,
+    compaction: NativeContextCompactionRequest,
+  ): Promise<NativeContextCompactionRecord> {
+    if (
+      !this.evalHostChild &&
+      evalHostOwnsSession(this.root, target.sessionId, this.inFlightEvalSessions)
+    )
+      return this.evalHost().compact(owner, target, compaction);
     const worker = this.workerTarget(target);
     if (!this.metadata().supportsWorkerCompaction)
       return Promise.resolve<NativeContextCompactionRecord>({
@@ -916,17 +890,37 @@ export class NativeSessionClient {
   quota<T>(request: QuotaRequest) {
     return this.call<T>(request);
   }
-  listWaits(owner: string) {
-    if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
-      return Promise.resolve([]);
-    return observeExistingNativeHost(() =>
-      this.call<NativeSessionWait[]>({ method: 'listWaits', owner }),
-    );
+  async listWaits(owner: string): Promise<NativeSessionWait[]> {
+    const primary =
+      existsSync(join(this.root, 'host.json')) || existsSync(join(this.root, 'sessions'))
+        ? observeExistingNativeHost(() =>
+            this.call<NativeSessionWait[]>({ method: 'listWaits', owner }),
+          )
+        : Promise.resolve([]);
+    if (this.evalHostChild || !hasEvalHostState(this.root)) return primary;
+    const [primaryWaits, evalWaits] = await Promise.all([
+      primary,
+      this.evalHost().listWaits(owner),
+    ]);
+    return [...primaryWaits, ...evalWaits];
   }
-  list(owner: string, id?: string) {
-    if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
-      return Promise.resolve([]);
-    return this.call<NativeSessionSummary[]>({ method: 'list', owner, id });
+  async list(owner: string, id?: string): Promise<NativeSessionSummary[]> {
+    if (
+      id !== undefined &&
+      !this.evalHostChild &&
+      evalHostOwnsSession(this.root, id, this.inFlightEvalSessions)
+    )
+      return this.evalHost().list(owner, id);
+    const primary =
+      existsSync(join(this.root, 'host.json')) || existsSync(join(this.root, 'sessions'))
+        ? this.call<NativeSessionSummary[]>({ method: 'list', owner, id })
+        : Promise.resolve([]);
+    if (id !== undefined || this.evalHostChild || !hasEvalHostState(this.root)) return primary;
+    const [primarySessions, evalSessions] = await Promise.all([
+      primary,
+      this.evalHost().list(owner),
+    ]);
+    return [...primarySessions, ...evalSessions];
   }
   read(owner: string, id: string, after?: number, limit?: number) {
     return this.call<NativeSessionReadResult>({ method: 'read', owner, id, after, limit });

@@ -33,6 +33,10 @@ export const DEFAULT_NATIVE_HOST_DRAIN_POLL_MS = 10_000;
 export interface NativeHostDrainClient extends RefreshAndRehydrateClient {
   metadata(): { hostUpdatePending?: boolean };
   liveSessions(): Promise<NativeSessionInfo[]>;
+  /** Whether the primary host itself (ignoring any isolated eval host) awaits a runtime refresh. */
+  primaryHostUpdatePending?(): boolean;
+  /** Isolated eval host client, drained independently so active chats never block eval upgrades. */
+  evalHostDrainClient?(): NativeHostDrainClient | undefined;
 }
 
 export interface NativeHostDrainMonitorOptions {
@@ -44,6 +48,8 @@ export interface NativeHostDrainMonitorOptions {
   onLog?: (level: 'info' | 'warn', message: string) => void;
   /** Called when the monitor arms (a host went stale) or disarms (it refreshed, or needs none). */
   onArmedChange?: (armed: boolean) => void;
+  /** Called when a sub-host refreshes while the monitor remains armed for another stale host. */
+  onHostStateChange?: () => void;
 }
 
 /** Annotate a live session when its host is running an older runtime pending drain-on-idle. */
@@ -209,6 +215,7 @@ export class NativeHostDrainMonitor {
   private readonly onRehydrated: RefreshAndRehydrateOptions['onRehydrated'];
   private readonly log: (level: 'info' | 'warn', message: string) => void;
   private readonly onArmedChange?: (armed: boolean) => void;
+  private readonly onHostStateChange?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private inFlight?: Promise<void>;
   private armed = false;
@@ -224,6 +231,7 @@ export class NativeHostDrainMonitor {
     this.onRehydrated = options.onRehydrated;
     this.log = options.onLog ?? defaultDrainLog;
     this.onArmedChange = options.onArmedChange;
+    this.onHostStateChange = options.onHostStateChange;
   }
 
   get isArmed(): boolean {
@@ -275,9 +283,20 @@ export class NativeHostDrainMonitor {
     this.timer.unref?.();
   }
 
-  private hostStillSkewed(): boolean {
+  private targetStillSkewed(target: NativeHostDrainClient): boolean {
     try {
-      return this.client.metadata().hostUpdatePending === true;
+      return target.metadata().hostUpdatePending === true;
+    } catch (error) {
+      if (errorCodeOf(error) === 'NATIVE_SOURCE_UNAVAILABLE') return true;
+      throw error;
+    }
+  }
+
+  private primaryStillSkewed(): boolean {
+    try {
+      return this.client.primaryHostUpdatePending
+        ? this.client.primaryHostUpdatePending()
+        : this.targetStillSkewed(this.client);
     } catch (error) {
       if (errorCodeOf(error) === 'NATIVE_SOURCE_UNAVAILABLE') return true;
       throw error;
@@ -290,36 +309,70 @@ export class NativeHostDrainMonitor {
     return drainIdleKeepReason(session) !== undefined;
   }
 
+  private async drainTarget(
+    target: NativeHostDrainClient,
+    onBeforeWarm?: () => void,
+  ): Promise<{ refreshed: boolean; unavailable: boolean }> {
+    let live: NativeSessionInfo[];
+    try {
+      live = await target.liveSessions();
+    } catch (error) {
+      if (errorCodeOf(error) === 'NATIVE_SOURCE_UNAVAILABLE') {
+        return { refreshed: false, unavailable: true };
+      }
+      throw error;
+    }
+    if (this.disposed || !this.armed || hasActiveLiveSession(live)) {
+      return { refreshed: false, unavailable: false };
+    }
+    if (live.some((session) => this.keepsHost(session))) {
+      return { refreshed: false, unavailable: false };
+    }
+    const result = await refreshAndRehydrateStaleHost(target, {
+      allowAllIdleRunners: true,
+      workerKeepPolicy: this.workerKeepPolicy,
+      warmAfterRetire: this.warmAfterRetire,
+      onRehydrated: this.onRehydrated,
+      shouldContinue: () => !this.disposed,
+      onBeforeWarm,
+      onLog: this.log,
+    });
+    return { refreshed: result.refreshed, unavailable: false };
+  }
+
   private async runOnce(): Promise<void> {
     if (this.disposed || !this.armed) return;
     try {
-      if (!this.hostStillSkewed()) {
+      if (!this.targetStillSkewed(this.client)) {
         this.disarm();
         return;
       }
-      let live: NativeSessionInfo[];
-      try {
-        live = await this.client.liveSessions();
-      } catch (error) {
-        if (errorCodeOf(error) === 'NATIVE_SOURCE_UNAVAILABLE') {
-          this.disarm();
-          return;
+      const evalClient = this.client.evalHostDrainClient?.();
+      if (evalClient && this.targetStillSkewed(evalClient)) {
+        const evalResult = await this.drainTarget(evalClient);
+        if (evalResult.refreshed) {
+          if (!this.targetStillSkewed(this.client)) {
+            this.disarm();
+            return;
+          }
+          this.onHostStateChange?.();
         }
-        throw error;
       }
-      if (this.disposed || !this.armed || hasActiveLiveSession(live)) return;
-      if (live.some((session) => this.keepsHost(session))) return;
-      const result = await refreshAndRehydrateStaleHost(this.client, {
-        allowAllIdleRunners: true,
-        workerKeepPolicy: this.workerKeepPolicy,
-        warmAfterRetire: this.warmAfterRetire,
-        onRehydrated: this.onRehydrated,
-        shouldContinue: () => !this.disposed,
-        onBeforeWarm: () => this.disarm(),
-        onLog: this.log,
+      if (this.disposed || !this.armed || (evalClient && !this.primaryStillSkewed())) {
+        if (!this.targetStillSkewed(this.client)) this.disarm();
+        return;
+      }
+      const primaryResult = await this.drainTarget(this.client, () => {
+        if (!evalClient || !this.targetStillSkewed(evalClient)) this.disarm();
       });
-      if (!result.refreshed && !this.hostStillSkewed()) {
+      if (primaryResult.unavailable) {
+        if (!evalClient || !this.targetStillSkewed(evalClient)) this.disarm();
+        return;
+      }
+      if (!primaryResult.refreshed && !this.targetStillSkewed(this.client)) {
         this.disarm();
+      } else if (primaryResult.refreshed && this.armed) {
+        this.onHostStateChange?.();
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

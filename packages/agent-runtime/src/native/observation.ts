@@ -11,7 +11,12 @@ import {
   sampleActiveProfiles,
 } from './account-profiles.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
-import { nearestDirectory, scanObservedHost, statIfPresent } from './observation-host.js';
+import {
+  observedHostDirectories,
+  scanObservedEvalHost,
+  scanObservedHost,
+  statIfPresent,
+} from './observation-host.js';
 import { DirectoryWatchers } from './observation-watchers.js';
 import { routeNativeProfile } from './profile-service.js';
 import { sessionWork } from './session-work.js';
@@ -385,18 +390,17 @@ export class NativeHostObservation {
    * watched directory moved, appeared or was replaced.
    */
   private arm(force = true): void {
-    const targets = new Set([
-      nearestDirectory(this.client.root),
-      nearestDirectory(join(this.client.root, 'sessions')),
-      nearestDirectory(dirname(providerAccountsConfigPath(this.home))),
-    ]);
-    const identity = [...targets]
+    const targets = observedHostDirectories(
+      this.client.root,
+      dirname(providerAccountsConfigPath(this.home)),
+    );
+    const identity = targets
       .map((path) => {
         const stats = statSync(path);
         return `${path}\0${stats.dev}:${stats.ino}`;
       })
       .join('\n');
-    this.watchers.arm([...targets], identity, force);
+    this.watchers.arm(targets, identity, force);
   }
   private async changed(): Promise<void> {
     if (this.stopped) return;
@@ -651,6 +655,16 @@ export class NativeHostObservation {
           throw new NativeSourceUnavailable('invalid-metadata-receipt');
         sessionsRevision = receipt.revision;
         parts.push(receipt.revision);
+      }
+      const evalObserved = await scanObservedEvalHost(
+        this.client.root,
+        this.client.executionNodeId,
+        (reason) => new NativeSourceUnavailable(reason),
+      );
+      if (evalObserved) {
+        host = `${host}\n${evalObserved.host}`;
+        sessionsRevision = `${sessionsRevision}\n${evalObserved.sessionsRevision}`;
+        parts.push(evalObserved.sessionsRevision);
       }
     }
     host = hash([host, parts[0] ?? 'absent'].join('\n'));

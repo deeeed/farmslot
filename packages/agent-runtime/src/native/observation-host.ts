@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { evalHostRoot } from './eval-worker-host.js';
 import type { HostIdentity } from './ipc.js';
 import { NativeSourceUnavailable } from './source-receipt.js';
 import { alive, readJsonAsync } from './storage.js';
@@ -89,4 +90,58 @@ export async function scanObservedHost(
   return createHash('sha256')
     .update(JSON.stringify([identity, worker.pid]))
     .digest('hex');
+}
+
+/**
+ * Observe the isolated eval host under `<root>/eval-host` when present.
+ * Returns absent markers when no eval host directory exists so non-eval nodes stay unchanged.
+ */
+export async function scanObservedEvalHost(
+  root: string,
+  executionNodeId: string,
+  unavailable: (reason: string) => Error,
+): Promise<{ host: string; sessionsRevision: string } | undefined> {
+  const evalRoot = evalHostRoot(root);
+  const stat = await statIfPresent(evalRoot);
+  if (!stat) return undefined;
+  if (
+    !stat.isDirectory() ||
+    stat.isSymbolicLink() ||
+    stat.uid !== process.getuid?.() ||
+    stat.mode & 0o077
+  )
+    throw unavailable('unsafe-source-root');
+  const host = await scanObservedHost(evalRoot, executionNodeId, unavailable);
+  const sessions = join(evalRoot, 'sessions');
+  const directory = await statIfPresent(sessions);
+  let sessionsRevision = 'absent';
+  if (directory) {
+    if (
+      !directory.isDirectory() ||
+      directory.isSymbolicLink() ||
+      directory.uid !== process.getuid?.() ||
+      directory.mode & 0o077
+    )
+      throw unavailable('unsafe-session-directory');
+    const receipt = await readJsonAsync<{ revision: string }>(join(sessions, 'metadata.json'));
+    if (typeof receipt.revision !== 'string' || !receipt.revision)
+      throw unavailable('invalid-metadata-receipt');
+    sessionsRevision = receipt.revision;
+  }
+  return { host: `${stat.dev}:${stat.ino}:${host}`, sessionsRevision };
+}
+
+/** Directories a host observation watches, including `<root>/eval-host` once it exists. */
+export function observedHostDirectories(root: string, accountsDir: string): string[] {
+  const evalRoot = evalHostRoot(root);
+  return [
+    ...new Set([
+      nearestDirectory(root),
+      nearestDirectory(join(root, 'sessions')),
+      ...(existsSync(evalRoot)
+        ? [nearestDirectory(evalRoot), nearestDirectory(join(evalRoot, 'sessions'))]
+        : []),
+      nearestDirectory(accountsDir),
+    ]),
+  ];
 }
