@@ -1,6 +1,8 @@
 // outbound-queue.ts — Per-socket control-over-data priority scheduler for gateway WebSockets
 import { WebSocket } from 'ws';
 
+import { Events } from '@farmslot/protocol';
+
 import { eventFrameText, wirePayload } from './event-frame.js';
 import { eventSendOptions } from './wire-secrets.js';
 
@@ -14,6 +16,7 @@ export interface OutboundSocket {
   readonly readyState: number;
   send(data: string, cb?: (error?: Error) => void): void;
   send(data: string, options: OutboundSendOptions, cb?: (error?: Error) => void): void;
+  terminate?(): void;
 }
 
 interface OutboundItem {
@@ -135,6 +138,10 @@ class SocketOutboundQueue {
     this.controlInFlight++;
     this.writeWithCallback(data, options, (error) => {
       this.controlInFlight = Math.max(0, this.controlInFlight - 1);
+      if (error && !onSent) {
+        this.failClosed();
+        return;
+      }
       onSent?.(error);
       this.drain();
     });
@@ -144,6 +151,10 @@ class SocketOutboundQueue {
     this.bulkInFlight++;
     this.writeWithCallback(item.data, item.options, (error) => {
       this.bulkInFlight = Math.max(0, this.bulkInFlight - 1);
+      if (error && !item.onSent) {
+        this.failClosed();
+        return;
+      }
       item.onSent?.(error);
       this.drain();
     });
@@ -153,9 +164,18 @@ class SocketOutboundQueue {
     this.eventInFlight++;
     this.writeWithCallback(item.data, item.options, (error) => {
       this.eventInFlight = Math.max(0, this.eventInFlight - 1);
+      if (error && !item.onSent) {
+        this.failClosed();
+        return;
+      }
       item.onSent?.(error);
       this.drain();
     });
+  }
+
+  private failClosed(): void {
+    this.clear();
+    this.ws.terminate?.();
   }
 
   private drain(): void {
@@ -249,11 +269,8 @@ export function sendEventFrame(
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   const text = eventFrameText(event, wirePayload(event, payload), seq);
-  sendOutboundFrame(
-    ws,
-    event === 'terminal.data' ? 'bulk' : 'event',
-    text,
-    eventSendOptions(event),
-    sent && (() => sent()),
-  );
+  // Keep terminal.exited strictly ordered behind terminal.data so clients never unsubscribe before final output arrives.
+  const priority: OutboundPriority =
+    event === Events.TERMINAL_DATA || event === Events.TERMINAL_EXITED ? 'bulk' : 'event';
+  sendOutboundFrame(ws, priority, text, eventSendOptions(event), sent && (() => sent()));
 }

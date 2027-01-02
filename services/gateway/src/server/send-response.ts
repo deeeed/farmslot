@@ -5,12 +5,12 @@ import type { ResourceReadStamp } from '@farmslot/protocol/client-cache';
 
 import { recordGatewayResponse } from '../observability/performance.js';
 
-import { sendOutboundFrame } from './outbound-queue.js';
+import { type OutboundSocket, sendOutboundFrame } from './outbound-queue.js';
 import { resultSendOptions } from './wire-secrets.js';
 
 /** Replies to one request. `method` decides whether the reply may enter the compression window. */
 export function sendResponse(
-  ws: WebSocket,
+  ws: OutboundSocket,
   id: string,
   ok: boolean,
   payload?: unknown,

@@ -347,6 +347,12 @@ test('SocketOpenGate resolves waiters on open, is synchronous once open, and rej
   await waiting;
   assert.equal(opened, true);
   assert.equal(gate.wait(), null, 'already-open gate needs no async hop');
+  gate.markClosed('Closed after open');
+  await assert.rejects(
+    gate.wait()!,
+    /Closed after open/,
+    'a socket closed after opening must reject subsequent waiters',
+  );
 
   const closedUnused = new SocketOpenGate();
   closedUnused.markClosed('Socket closed before auth waited');

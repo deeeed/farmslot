@@ -141,3 +141,77 @@ test('clearOutboundQueue drops unsent queued frames and notifies callbacks with 
   assert.equal(errors.length, 2, 'both queued frames (b2 and e1) were notified on clear');
   assert.ok(errors.every((error) => error instanceof Error));
 });
+
+test('terminal.exited stays strictly ordered behind queued terminal.data chunks while control jumps ahead', () => {
+  const sent: string[] = [];
+  const callbacks: Array<(error?: Error) => void> = [];
+  const ws: OutboundSocket = {
+    readyState: WebSocket.OPEN,
+    send(
+      data: string,
+      optsOrCb?: OutboundSendOptions | ((error?: Error) => void),
+      maybeCb?: (error?: Error) => void,
+    ) {
+      sent.push(data);
+      const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+      if (cb) callbacks.push(cb);
+    },
+  };
+  sendEventFrame(ws, Events.TERMINAL_DATA, { slotId: 's1', data: 'part-1' }, 1);
+  sendEventFrame(ws, Events.TERMINAL_DATA, { slotId: 's1', data: 'part-2' }, 2);
+  sendEventFrame(ws, Events.TERMINAL_DATA, { slotId: 's1', data: 'part-3' }, 3);
+  sendEventFrame(ws, Events.TERMINAL_EXITED, { slotId: 's1', exitCode: 0 }, 4);
+  sendResponse(
+    ws,
+    'ping-9',
+    true,
+    { ok: true, serverTimeMs: 1 },
+    undefined,
+    undefined,
+    Methods.GATEWAY_PING,
+  );
+
+  while (callbacks.length > 0) callbacks.shift()!();
+
+  const labels = sent.map((raw) => {
+    const frame = JSON.parse(raw) as { type: string; event?: string; payload?: { data?: string } };
+    if (frame.type === 'res') return 'res:ping';
+    if (frame.event === Events.TERMINAL_EXITED) return 'event:terminal.exited';
+    return `event:terminal.data:${frame.payload?.data}`;
+  });
+  assert.deepEqual(labels, [
+    'event:terminal.data:part-1',
+    'res:ping',
+    'event:terminal.data:part-2',
+    'event:terminal.data:part-3',
+    'event:terminal.exited',
+  ]);
+});
+
+test('write failure without an explicit onSent callback terminates the socket and clears queued frames', () => {
+  let terminated = false;
+  const queuedErrors: Array<Error | undefined> = [];
+  let calls = 0;
+  const ws: OutboundSocket = {
+    readyState: WebSocket.OPEN,
+    send(
+      _data: string,
+      optsOrCb?: OutboundSendOptions | ((error?: Error) => void),
+      maybeCb?: (error?: Error) => void,
+    ) {
+      calls++;
+      const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+      if (calls === 2) throw new Error('EPIPE');
+      if (cb && calls === 1) return; // hold first bulk frame in flight
+    },
+    terminate() {
+      terminated = true;
+    },
+  };
+  sendOutboundFrame(ws, 'bulk', 'b1', undefined, () => {});
+  sendOutboundFrame(ws, 'bulk', 'b2', undefined, (err) => queuedErrors.push(err));
+  sendOutboundFrame(ws, 'control', 'rpc-res-no-callback');
+  assert.equal(terminated, true, 'sync send failure on an unhandled RPC reply terminates socket');
+  assert.equal(queuedErrors.length, 1);
+  assert.ok(queuedErrors[0] instanceof Error);
+});

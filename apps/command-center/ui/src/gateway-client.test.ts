@@ -936,6 +936,68 @@ test('saved person-session auth prep overlaps with WebSocket open before sending
   assert.ok(fake);
 });
 
+test('key-bound person session without WebCrypto transitions directly to auth_required while CONNECTING', async (t) => {
+  installFakeGateway(t);
+  const { CommandCenterPersonSessionStorage } = await import('./person-session-storage.js');
+  const now = Date.now();
+  const url = 'ws://localhost:1234/ws';
+  const grant = {
+    session: {
+      id: 'd'.repeat(32),
+      principalId: 'person-bound-no-crypto',
+      principalGeneration: 0,
+      deviceName: 'Browser',
+      deviceKind: 'command-center' as const,
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+      keyBound: true,
+    },
+    refreshToken: `fsr_${'d'.repeat(32)}_${'r'.repeat(43)}`,
+  };
+  await new CommandCenterPersonSessionStorage([url]).save(grant);
+
+  const origCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const origWs = globalThis.WebSocket;
+  let socketCount = 0;
+  class NeverOpensSocket extends EventTarget {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    binaryType = 'arraybuffer';
+    constructor() {
+      super();
+      socketCount++;
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: NeverOpensSocket });
+  t.after(() => {
+    if (origCrypto) Object.defineProperty(globalThis, 'crypto', origCrypto);
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: origWs });
+  });
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient(url);
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  client.connect();
+  await settle();
+  await settle();
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_DPOP_UNAVAILABLE');
+  assert.equal(client.recoveryEnabled, false);
+  assert.equal(socketCount, 1, 'terminal AUTH_DPOP_UNAVAILABLE never retries');
+});
+
 test('verified implicit sign-in persists its selected endpoint for later UI restarts', async (t) => {
   const fake = installFakeGateway(t);
   const { GatewayClient, gateway } = await import('./gateway-client.js');

@@ -668,6 +668,25 @@ export class GatewayClient {
     );
   }
 
+  private toAuthError(
+    err: Error,
+    submittedPendingSignIn: boolean,
+    socketOpen: boolean,
+  ): GatewayRequestError {
+    if (err instanceof GatewayRequestError) return err;
+    if (submittedPendingSignIn && !socketOpen) {
+      return new GatewayRequestError(
+        'Sign-in did not complete before the connection closed. Submit your credentials again.',
+        'AUTH_REQUIRED',
+      );
+    }
+    return new GatewayRequestError(
+      err.message,
+      // A client-side refusal, such as an unprotected password transport, keeps its code.
+      'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
+    );
+  }
+
   private handleAuthError(
     ws: WebSocket,
     err: Error,
@@ -693,25 +712,18 @@ export class GatewayClient {
       !submittedPendingSignIn &&
       !(err instanceof GatewayRequestError) &&
       !(err instanceof PersonSessionEndedError) &&
+      !gatewayAuthenticationRefused(err) &&
       ws.readyState !== WebSocket.OPEN
     ) {
       // Deploys can close the socket while auth.connect is pending. Retry with the saved login.
       ws.close();
       return;
     }
-    const authError =
-      err instanceof GatewayRequestError
-        ? err
-        : submittedPendingSignIn && ws.readyState !== WebSocket.OPEN
-          ? new GatewayRequestError(
-              'Sign-in did not complete before the connection closed. Submit your credentials again.',
-              'AUTH_REQUIRED',
-            )
-          : new GatewayRequestError(
-              err.message,
-              // A client-side refusal, such as an unprotected password transport, keeps its code.
-              'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
-            );
+    const authError = this.toAuthError(
+      err,
+      submittedPendingSignIn,
+      ws.readyState === WebSocket.OPEN,
+    );
     const refused =
       submittedPendingSignIn ||
       gatewayAuthenticationRefused(err) ||

@@ -26,8 +26,8 @@ export class SocketOpenGate {
 
   /** Returns null synchronously once open; otherwise a promise settling on open or close. */
   wait(): Promise<void> | null {
-    if (this.opened) return null;
     if (this.closedError) return Promise.reject(this.closedError);
+    if (this.opened) return null;
     return new Promise<void>((resolve, reject) => {
       this.waiters.push({ resolve, reject });
     });

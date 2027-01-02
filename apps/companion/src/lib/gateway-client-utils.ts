@@ -1,5 +1,6 @@
 import { gatewayAuthenticationRefused, hasAuthErrorCode, Methods } from '@farmslot/protocol';
 import type { ResourceConnectionReason } from '@farmslot/protocol/client-cache';
+import { utf8ByteLength } from '@farmslot/protocol/performance';
 
 export interface DevRpcTelemetryEntry {
   seq?: number;
@@ -78,9 +79,13 @@ export function recordDevTerminalDataChunk(eventName: string, payload: unknown):
     next.length > MAX_DEV_TERMINAL_TAIL_CHARS ? next.slice(-MAX_DEV_TERMINAL_TAIL_CHARS) : next;
 }
 
-export function recordDevEventTelemetry(eventName: string, payload: unknown, bytes: number): void {
+export function recordDevEventTelemetry(
+  eventName: string,
+  payload: unknown,
+  rawData: string,
+): void {
   if (typeof __DEV__ === 'undefined' || !__DEV__) return;
-  recordDevRpcTelemetry('event', eventName, bytes);
+  recordDevRpcTelemetry('event', eventName, utf8ByteLength(rawData));
   recordDevTerminalDataChunk(eventName, payload);
 }
 
