@@ -51,6 +51,17 @@ function verbIndex(args: readonly string[], verbs: readonly string[]): number {
   return -1;
 }
 
+function readRawArgs(command: Command): readonly string[] {
+  const candidate: unknown = Object.getOwnPropertyDescriptor(command, 'rawArgs')?.value;
+  if (
+    Array.isArray(candidate) &&
+    candidate.every((entry): entry is string => typeof entry === 'string')
+  ) {
+    return candidate;
+  }
+  return process.argv;
+}
+
 /**
  * Explicit `--timeout <seconds>` passed after `task mark`, distinct from the root
  * program's `--timeout <ms>` default (entry.ts) and any gateway timeout passed before `task`.
@@ -58,7 +69,7 @@ function verbIndex(args: readonly string[], verbs: readonly string[]): number {
 function explicitMarkTimeout(command: Command): string | undefined {
   let root: Command = command;
   while (root.parent) root = root.parent;
-  const raw = root.rawArgs ?? [];
+  const raw = readRawArgs(root);
   const end = raw.indexOf('--');
   const slice = end === -1 ? raw : raw.slice(0, end);
   // Skip node + script argv entries when parseAsync() used process.argv.
