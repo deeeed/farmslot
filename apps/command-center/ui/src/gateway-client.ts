@@ -20,6 +20,7 @@ import {
   PersonSessionClient,
   PersonSessionCommittedError,
   PersonSessionEndedError,
+  type PersonSessionKeys,
   type PersonSignInSecret,
   readSignInSecret,
   type RequestFrame,
@@ -28,6 +29,7 @@ import {
   type ResponseFrame,
   type SelfPrincipalSummary,
   signOutAccount,
+  SocketOpenGate,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
 import {
@@ -196,6 +198,7 @@ export class GatewayClient {
   }
   private ws: WebSocket | null = null;
   private wsAbort: AbortController | null = null;
+  private wsReady: { socket: WebSocket; gate: SocketOpenGate } | null = null;
   private state: ConnectionState = 'disconnected';
   private epoch = 0;
   private principal: SelfPrincipalSummary | null = null;
@@ -267,11 +270,20 @@ export class GatewayClient {
   private createPersonClient(): PersonSessionClient {
     const boundUrl = this.url;
     const storage = this.personStorage;
+    let cachedKeys: Promise<PersonSessionKeys | null> | null = null;
     const person: PersonSessionClient = new PersonSessionClient({
       storage,
       // Plain HTTP pages have no WebCrypto, so they keep an unbound session.
-      keys: async () =>
-        crypto.subtle ? (await deviceSessionModule()).browserPersonKeys(boundUrl) : null,
+      keys: async () => {
+        if (!crypto.subtle) return null;
+        if (!cachedKeys) {
+          cachedKeys = deviceSessionModule().then((mod) => mod.browserPersonKeys(boundUrl));
+          cachedKeys.catch(() => {
+            cachedKeys = null;
+          });
+        }
+        return cachedKeys;
+      },
       request: (method, params) => {
         if (this.url !== boundUrl || storage !== this.personStorage) {
           return Promise.reject(
@@ -430,26 +442,7 @@ export class GatewayClient {
       this.state = 'auth_required';
     }
     this.persistConnection();
-    const focusTarget = window;
-    const visibilityTarget = document;
-    const wake = () => this.wake();
-    const visible = () => {
-      if (visibilityTarget.visibilityState === 'visible') this.wake();
-    };
-    const network =
-      typeof navigator !== 'undefined' ? Reflect.get(navigator, 'connection') : undefined;
-    focusTarget.addEventListener('focus', wake);
-    focusTarget.addEventListener('online', wake);
-    focusTarget.addEventListener('offline', wake);
-    visibilityTarget.addEventListener('visibilitychange', visible);
-    if (network instanceof EventTarget) network.addEventListener('change', wake);
-    this.stopRecoveryEvents = () => {
-      focusTarget.removeEventListener('focus', wake);
-      focusTarget.removeEventListener('online', wake);
-      focusTarget.removeEventListener('offline', wake);
-      visibilityTarget.removeEventListener('visibilitychange', visible);
-      if (network instanceof EventTarget) network.removeEventListener('change', wake);
-    };
+    this.stopRecoveryEvents = this.bindRecoveryEvents();
     if ((resolved.explicit || resolved.stripConnectFragment) && typeof history !== 'undefined') {
       const raw = location.hash.slice(1);
       const split = raw.indexOf('?');
@@ -641,6 +634,128 @@ export class GatewayClient {
     return target === null;
   }
 
+  private bindRecoveryEvents(): () => void {
+    const focusTarget = window;
+    const visibilityTarget = document;
+    const wake = () => this.wake();
+    const visible = () => {
+      if (visibilityTarget.visibilityState === 'visible') this.wake();
+    };
+    const network =
+      typeof navigator !== 'undefined' ? Reflect.get(navigator, 'connection') : undefined;
+    focusTarget.addEventListener('focus', wake);
+    focusTarget.addEventListener('online', wake);
+    focusTarget.addEventListener('offline', wake);
+    focusTarget.addEventListener('pageshow', wake);
+    visibilityTarget.addEventListener('visibilitychange', visible);
+    if (network instanceof EventTarget) network.addEventListener('change', wake);
+    return () => {
+      focusTarget.removeEventListener('focus', wake);
+      focusTarget.removeEventListener('online', wake);
+      focusTarget.removeEventListener('offline', wake);
+      focusTarget.removeEventListener('pageshow', wake);
+      visibilityTarget.removeEventListener('visibilitychange', visible);
+      if (network instanceof EventTarget) network.removeEventListener('change', wake);
+    };
+  }
+
+  private canPrepareAuthBeforeOpen(): boolean {
+    return (
+      this.personUrl === this.url &&
+      !this.pendingSignIn &&
+      !this.pairingCode &&
+      (this.person.session !== null || this.personStorage.required)
+    );
+  }
+
+  private handleAuthError(
+    ws: WebSocket,
+    err: Error,
+    explicitSubmission: boolean,
+    submittedPendingSignIn: boolean,
+  ): void {
+    if (this.ws !== ws || this.disposed || this.authBlocked) return;
+    if (err instanceof PersonSessionCommittedError) {
+      // The device session already verified and committed; if the socket closed while
+      // commit waited (e.g. Desktop Keychain write), release the sign-in lock and
+      // reconnect with the saved session instead of leaving a closed socket connected
+      // or prompting for the password again.
+      this.activeExplicitSignInTargetUrl = null;
+      this.explicitSignIn = false;
+      this.pendingSignIn = undefined;
+      this.pairingCode = undefined;
+      this.teardownSocket();
+      this.setState('disconnected');
+      this.connect();
+      return;
+    }
+    if (
+      !submittedPendingSignIn &&
+      !(err instanceof GatewayRequestError) &&
+      !(err instanceof PersonSessionEndedError) &&
+      ws.readyState !== WebSocket.OPEN
+    ) {
+      // Deploys can close the socket while auth.connect is pending. Retry with the saved login.
+      ws.close();
+      return;
+    }
+    const authError =
+      err instanceof GatewayRequestError
+        ? err
+        : submittedPendingSignIn && ws.readyState !== WebSocket.OPEN
+          ? new GatewayRequestError(
+              'Sign-in did not complete before the connection closed. Submit your credentials again.',
+              'AUTH_REQUIRED',
+            )
+          : new GatewayRequestError(
+              err.message,
+              // A client-side refusal, such as an unprotected password transport, keeps its code.
+              'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
+            );
+    const refused =
+      submittedPendingSignIn ||
+      gatewayAuthenticationRefused(err) ||
+      (explicitSubmission &&
+        (gatewaySignInSubmissionRefused(err) ||
+          (err instanceof GatewayRequestError &&
+            err.code !== 'TIMEOUT' &&
+            err.code !== 'INTERNAL_ERROR')));
+    if (!refused) {
+      this.activeExplicitSignInTargetUrl = null;
+      this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
+      this.teardownSocket();
+      this.advanceGatewayCandidate();
+      this.setState('disconnected');
+      return;
+    }
+    this.pendingSignIn = undefined;
+    this.activeExplicitSignInTargetUrl = null;
+    this.pairingCode = undefined;
+    this.authBlocked = true;
+    this.recovery.reset();
+    this.lastAuthError = authError;
+    this.acceptSignInHint(err);
+    const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
+      ? 'session-ended'
+      : this.auth.token && hasAuthErrorCode(authError, 'AUTH_FAILED')
+        ? 'credential-refused'
+        : 'network';
+    if (reason !== 'network') {
+      this.lastAuthentication = undefined;
+      this.principal = null;
+      this.access = 'none';
+    }
+    this.rejectAllPending(`Authentication failed: ${authError.message}`);
+    this.setState('auth_required', reason);
+    this.ws?.close();
+  }
+
+  private async waitForAuthSocketOpen(socket: WebSocket): Promise<boolean> {
+    const openWait = this.wsReady?.socket === socket ? this.wsReady.gate.wait() : null;
+    if (openWait) await openWait;
+    return this.ws === socket && !this.disposed;
+  }
+
   connect(): void {
     if (this.disposed) return;
     if (this.authBlocked) {
@@ -664,92 +779,26 @@ export class GatewayClient {
 
     const ws = new WebSocket(this.url);
     const abort = new AbortController();
+    const gate = new SocketOpenGate();
     const listenerOptions = { signal: abort.signal };
     this.ws = ws;
     this.wsAbort = abort;
+    this.wsReady = { socket: ws, gate };
     ws.binaryType = 'arraybuffer';
+    const canPrepareBeforeOpen = this.canPrepareAuthBeforeOpen();
+    const startAuth = () => {
+      const explicitSubmission = this.explicitSignIn;
+      const submittedPendingSignIn = Boolean(this.pendingSignIn);
+      this.authenticate(ws).catch((err: Error) =>
+        this.handleAuthError(ws, err, explicitSubmission, submittedPendingSignIn),
+      );
+    };
 
     ws.addEventListener(
       'open',
       () => {
-        const explicitSubmission = this.explicitSignIn;
-        const submittedPendingSignIn = Boolean(this.pendingSignIn);
-        this.authenticate(ws).catch((err: Error) => {
-          if (this.ws !== ws || this.disposed || this.authBlocked) return;
-          if (err instanceof PersonSessionCommittedError) {
-            // The device session already verified and committed; if the socket closed while
-            // commit waited (e.g. Desktop Keychain write), release the sign-in lock and
-            // reconnect with the saved session instead of leaving a closed socket connected
-            // or prompting for the password again.
-            this.activeExplicitSignInTargetUrl = null;
-            this.explicitSignIn = false;
-            this.pendingSignIn = undefined;
-            this.pairingCode = undefined;
-            this.teardownSocket();
-            this.setState('disconnected');
-            this.connect();
-            return;
-          }
-          if (
-            !submittedPendingSignIn &&
-            !(err instanceof GatewayRequestError) &&
-            !(err instanceof PersonSessionEndedError) &&
-            ws.readyState !== WebSocket.OPEN
-          ) {
-            // Deploys can close the socket while auth.connect is pending. Retry with the saved login.
-            ws.close();
-            return;
-          }
-          const authError =
-            err instanceof GatewayRequestError
-              ? err
-              : submittedPendingSignIn && ws.readyState !== WebSocket.OPEN
-                ? new GatewayRequestError(
-                    'Sign-in did not complete before the connection closed. Submit your credentials again.',
-                    'AUTH_REQUIRED',
-                  )
-                : new GatewayRequestError(
-                    err.message,
-                    // A client-side refusal, such as an unprotected password transport, keeps its code.
-                    'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
-                  );
-          const refused =
-            submittedPendingSignIn ||
-            gatewayAuthenticationRefused(err) ||
-            (explicitSubmission &&
-              (gatewaySignInSubmissionRefused(err) ||
-                (err instanceof GatewayRequestError &&
-                  err.code !== 'TIMEOUT' &&
-                  err.code !== 'INTERNAL_ERROR')));
-          if (!refused) {
-            this.activeExplicitSignInTargetUrl = null;
-            this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
-            this.teardownSocket();
-            this.advanceGatewayCandidate();
-            this.setState('disconnected');
-            return;
-          }
-          this.pendingSignIn = undefined;
-          this.activeExplicitSignInTargetUrl = null;
-          this.pairingCode = undefined;
-          this.authBlocked = true;
-          this.recovery.reset();
-          this.lastAuthError = authError;
-          this.acceptSignInHint(err);
-          const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
-            ? 'session-ended'
-            : this.auth.token && hasAuthErrorCode(authError, 'AUTH_FAILED')
-              ? 'credential-refused'
-              : 'network';
-          if (reason !== 'network') {
-            this.lastAuthentication = undefined;
-            this.principal = null;
-            this.access = 'none';
-          }
-          this.rejectAllPending(`Authentication failed: ${authError.message}`);
-          this.setState('auth_required', reason);
-          this.ws?.close();
-        });
+        gate.markOpen();
+        if (!canPrepareBeforeOpen) startAuth();
       },
       listenerOptions,
     );
@@ -757,6 +806,8 @@ export class GatewayClient {
     ws.addEventListener(
       'close',
       () => {
+        gate.markClosed('Connection closed');
+        if (this.wsReady?.socket === ws) this.wsReady = null;
         // Ignore a late close from a socket we have already replaced.
         if (this.ws !== ws) return;
         this.rejectAllPending('Connection closed');
@@ -807,9 +858,15 @@ export class GatewayClient {
       },
       listenerOptions,
     );
+
+    // Overlap saved person-session restore, device key load, and HTTP DPoP refresh with the WS handshake.
+    if (canPrepareBeforeOpen) startAuth();
   }
 
   private teardownSocket(): void {
+    const ready = this.wsReady;
+    this.wsReady = null;
+    ready?.gate.markClosed('Connection closed');
     if (this.wsAbort) {
       this.wsAbort.abort();
       this.wsAbort = null;
@@ -911,7 +968,10 @@ export class GatewayClient {
       await exchangeSignInSecret(reading, (secret) => this.exchangePerson(secret), this.url);
       return;
     }
-    if (this.personStorage.required && !this.explicitSignIn) throw new PersonSessionEndedError();
+    if (this.personStorage.required && !this.explicitSignIn) {
+      if (!(await this.waitForAuthSocketOpen(socket))) return;
+      throw new PersonSessionEndedError();
+    }
     if (this.auth.token) this.lastAuthPresentedProof = true;
     let result: GatewayAuthConnectResult;
     try {
@@ -1099,6 +1159,14 @@ export class GatewayClient {
     timeoutOrOptions: number | GatewayRequestOptions = DEFAULT_TIMEOUT,
     received?: (bytes: number) => void,
   ): Promise<T> {
+    if (
+      method.startsWith('auth.') &&
+      this.ws?.readyState === WebSocket.CONNECTING &&
+      this.wsReady?.socket === this.ws
+    ) {
+      const openWait = this.wsReady.gate.wait();
+      if (openWait) await openWait;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error('Not connected');
     }

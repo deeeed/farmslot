@@ -1,0 +1,1 @@
+- Overlap saved person-session auth/token preparation with WebSocket opening and wire `pageshow` alongside `online`/`visibilitychange` wake triggers.

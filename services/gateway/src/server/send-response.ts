@@ -5,6 +5,7 @@ import type { ResourceReadStamp } from '@farmslot/protocol/client-cache';
 
 import { recordGatewayResponse } from '../observability/performance.js';
 
+import { sendOutboundFrame } from './outbound-queue.js';
 import { resultSendOptions } from './wire-secrets.js';
 
 /** Replies to one request. `method` decides whether the reply may enter the compression window. */
@@ -25,5 +26,5 @@ export function sendResponse(
   } else frame.error = error;
   const serialized = JSON.stringify(frame);
   recordGatewayResponse(Buffer.byteLength(serialized), ok);
-  ws.send(serialized, resultSendOptions(method));
+  sendOutboundFrame(ws, 'control', serialized, resultSendOptions(method));
 }

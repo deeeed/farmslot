@@ -1,4 +1,5 @@
-import { Methods } from '@farmslot/protocol';
+import { gatewayAuthenticationRefused, hasAuthErrorCode, Methods } from '@farmslot/protocol';
+import type { ResourceConnectionReason } from '@farmslot/protocol/client-cache';
 
 export interface DevRpcTelemetryEntry {
   seq?: number;
@@ -77,6 +78,12 @@ export function recordDevTerminalDataChunk(eventName: string, payload: unknown):
     next.length > MAX_DEV_TERMINAL_TAIL_CHARS ? next.slice(-MAX_DEV_TERMINAL_TAIL_CHARS) : next;
 }
 
+export function recordDevEventTelemetry(eventName: string, payload: unknown, bytes: number): void {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return;
+  recordDevRpcTelemetry('event', eventName, bytes);
+  recordDevTerminalDataChunk(eventName, payload);
+}
+
 export function recordDevRpcResponseTelemetry(
   method: string,
   frame: { ok: boolean; payload?: unknown },
@@ -123,4 +130,18 @@ export function isAuthenticationEntry(method: string): boolean {
     method === Methods.AUTH_SESSION_EXCHANGE ||
     method === Methods.AUTH_SESSION_REFRESH
   );
+}
+
+export function classifyAuthFailure(error: Error): {
+  authRequired: boolean;
+  reason: ResourceConnectionReason;
+  message: string;
+} {
+  const authRequired = gatewayAuthenticationRefused(error);
+  const reason: ResourceConnectionReason = hasAuthErrorCode(error, 'AUTH_SESSION_ENDED')
+    ? 'session-ended'
+    : authRequired
+      ? 'credential-refused'
+      : 'network';
+  return { authRequired, reason, message: `Authentication failed: ${error.message}` };
 }

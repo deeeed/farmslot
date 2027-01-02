@@ -15,8 +15,10 @@ export interface GatewayRecoveryOptions {
 
 export const GATEWAY_HEARTBEAT_MS = 30_000;
 export const GATEWAY_CONNECT_DEADLINE_MS = 20_000;
-/** How long a probe waits while nothing at all arrives. Any frame restarts the wait. */
+/** How long a passive heartbeat probe waits while nothing arrives. Any frame restarts the wait. */
 export const GATEWAY_PING_DEADLINE_MS = 10_000;
+/** How long a wake probe waits while nothing arrives before retiring a stale socket. */
+export const GATEWAY_WAKE_PING_DEADLINE_MS = 3_000;
 /** The first retry. With doubling, a drop of about three seconds ends before it is mentioned. */
 const FIRST_RETRY_MS = 500;
 /** The longest wait between failed attempts while the drop is still too short to mention. */
@@ -114,6 +116,10 @@ export class GatewayRecovery {
   private delay = FIRST_RETRY_MS;
   private generation = 0;
   private probing = false;
+  private probeStartedAt = 0;
+  private probeDeadlineMs = GATEWAY_PING_DEADLINE_MS;
+  private probeWakeTriggered = false;
+  private reconnectImmediatelyOnDisconnect = false;
   private disposed = false;
   private lastWake = -Infinity;
   private lastHeard = -Infinity;
@@ -132,6 +138,7 @@ export class GatewayRecovery {
     this.cancel();
     this.state = state;
     if (state === 'connected') {
+      this.reconnectImmediatelyOnDisconnect = false;
       this.connectedAt = Date.now();
       this.schedule(() => this.probe(), GATEWAY_HEARTBEAT_MS);
     } else if (state === 'connecting') {
@@ -143,19 +150,28 @@ export class GatewayRecovery {
       // The wait after a drop is never cut short, so a gateway that keeps dropping us gets its rest.
       const attemptFailed = this.connectedAt === undefined;
       this.connectedAt = undefined;
-      const delay =
-        attemptFailed && this.outage.isBrief() ? Math.min(this.delay, BRIEF_RETRY_MS) : this.delay;
-      this.delay = Math.min(this.delay * 2, 30_000);
+      const immediate = this.reconnectImmediatelyOnDisconnect;
+      this.reconnectImmediatelyOnDisconnect = false;
+      const delay = immediate
+        ? 0
+        : attemptFailed && this.outage.isBrief()
+          ? Math.min(this.delay, BRIEF_RETRY_MS)
+          : this.delay;
+      if (!immediate) this.delay = Math.min(this.delay * 2, 30_000);
       this.schedule(() => this.options.connect(), delay);
     }
   }
 
   /** Focus/visibility/network events bypass the wait, sharing one attempt or ping. */
   wake(): void {
-    if (!this.enabled() || this.state === 'connecting' || this.probing) return;
+    if (!this.enabled() || this.state === 'connecting') return;
+    if (this.probing) {
+      this.tightenActiveProbe();
+      return;
+    }
     if (Date.now() - this.lastWake < 1000) return;
     this.lastWake = Date.now();
-    if (this.state === 'connected') this.probe();
+    if (this.state === 'connected') this.probe(GATEWAY_WAKE_PING_DEADLINE_MS, true);
     else {
       this.cancel();
       this.state = undefined;
@@ -173,6 +189,7 @@ export class GatewayRecovery {
     this.cancel();
     this.state = undefined;
     this.connectedAt = undefined;
+    this.reconnectImmediatelyOnDisconnect = false;
     this.delay = FIRST_RETRY_MS;
     this.lastWake = -Infinity;
   }
@@ -192,7 +209,7 @@ export class GatewayRecovery {
     return !this.disposed && this.options.enabled();
   }
 
-  private probe(): void {
+  private probe(deadlineMs = GATEWAY_PING_DEADLINE_MS, wakeTriggered = false): void {
     if (!this.enabled() || this.state !== 'connected' || this.probing) return;
     if (!this.options.canProbe()) {
       this.schedule(() => this.probe(), GATEWAY_HEARTBEAT_MS);
@@ -201,15 +218,12 @@ export class GatewayRecovery {
     this.cancel();
     this.probing = true;
     const startedAt = Date.now();
+    this.probeStartedAt = startedAt;
+    this.probeDeadlineMs = deadlineMs;
+    this.probeWakeTriggered = wakeTriggered;
     this.lastWake = startedAt;
     const generation = this.generation;
-    const silentUntil = () => Math.max(startedAt, this.lastHeard) + GATEWAY_PING_DEADLINE_MS;
-    const giveUp = () =>
-      this.schedule(() => {
-        if (Date.now() < silentUntil()) giveUp();
-        else this.fail();
-      }, silentUntil() - Date.now());
-    giveUp();
+    this.armProbeDeadline();
     void this.options.ping().then(
       (reply) => {
         if (generation !== this.generation || !this.enabled()) return;
@@ -218,6 +232,7 @@ export class GatewayRecovery {
           return;
         }
         this.probing = false;
+        this.probeWakeTriggered = false;
         this.schedule(() => this.probe(), GATEWAY_HEARTBEAT_MS);
         this.options.onResponse?.(Date.now() - startedAt, Date.now());
       },
@@ -227,10 +242,30 @@ export class GatewayRecovery {
     );
   }
 
+  private armProbeDeadline(): void {
+    const remaining =
+      Math.max(this.probeStartedAt, this.lastHeard) + this.probeDeadlineMs - Date.now();
+    if (remaining <= 0) {
+      this.fail();
+      return;
+    }
+    this.schedule(() => this.armProbeDeadline(), remaining);
+  }
+
+  /** A wake event joining a passive heartbeat probe tightens its deadline to the wake budget. */
+  private tightenActiveProbe(): void {
+    if (this.probeDeadlineMs <= GATEWAY_WAKE_PING_DEADLINE_MS && this.probeWakeTriggered) return;
+    this.probeDeadlineMs = Math.min(this.probeDeadlineMs, GATEWAY_WAKE_PING_DEADLINE_MS);
+    this.probeWakeTriggered = true;
+    this.armProbeDeadline();
+  }
+
   private fail(): void {
     if (!this.enabled()) return;
+    const wakeRetire = this.probeWakeTriggered && this.connectedAt !== undefined;
     this.cancel();
     this.state = undefined;
+    if (wakeRetire) this.reconnectImmediatelyOnDisconnect = true;
     this.options.retire();
   }
 
@@ -247,6 +282,7 @@ export class GatewayRecovery {
   private cancel(): void {
     this.generation++;
     this.probing = false;
+    this.probeWakeTriggered = false;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
