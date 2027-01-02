@@ -112,7 +112,6 @@ import {
 } from '../run-lifecycle/cancelled-slot-reclaim.js';
 import { cleanupHoldClearsSoon, type CleanupHoldLookup } from '../run-lifecycle/cleanup-hold.js';
 import { reclaimFinishedSlot } from '../run-lifecycle/finished-slot-reclaim.js';
-import { requestOccupiedHoldRecheck } from '../run-lifecycle/stale-hold-reclaim.js';
 import { assertNativeSlotReplacementOwner } from '../runners/native/worker.js';
 import {
   assertNativeProfileSlot,
@@ -1127,7 +1126,12 @@ interface PreviewWhenSlotClaimableDeps {
 function demandCleanupRecheckFor(
   deps: PreviewWhenSlotClaimableDeps,
 ): (slotId: string) => Promise<boolean> {
-  return deps.recheckCleanupHold ?? (deps.readRow ? async () => false : requestOccupiedHoldRecheck);
+  if (deps.recheckCleanupHold) return deps.recheckCleanupHold;
+  if (deps.readRow) return async () => false;
+  return async (slotId: string) => {
+    const { requestOccupiedHoldRecheck } = await import('../run-lifecycle/stale-hold-reclaim.js');
+    return requestOccupiedHoldRecheck(slotId);
+  };
 }
 
 /**

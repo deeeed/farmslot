@@ -54,6 +54,8 @@ export async function requestOccupiedHoldRecheck(
   now: () => number = Date.now,
 ): Promise<boolean> {
   const nowMs = now();
+  const state = occupiedHoldStates.get(slotId);
+  if (!state || nowMs >= state.nextAttemptAt) return false;
   const last = demandRecheckAt.get(slotId);
   if (last !== undefined && nowMs - last < DEMAND_RECHECK_MIN_MS) return false;
   demandRecheckAt.set(slotId, nowMs);

@@ -84,7 +84,6 @@ import { assertCheckoutSettled } from '../../run-lifecycle/lead-close-fence.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
 import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
 import { slotTeardownBlocker } from '../../run-lifecycle/slot-teardown.js';
-import { resetOccupiedHoldBackoff } from '../../run-lifecycle/stale-hold-reclaim.js';
 import {
   ownsRunBranch,
   parkRunBranchCommits,
@@ -216,6 +215,7 @@ export async function slotRelease(
   if (options?.restartRunId !== undefined && options.restartRunId !== params.expectedRunId) {
     throw new Error('Restart release must be bound to its run owner');
   }
+  const { resetOccupiedHoldBackoff } = await import('../../run-lifecycle/stale-hold-reclaim.js');
   resetOccupiedHoldBackoff(params.slotId);
   clearConsecutivePidBlock(params.slotId);
   const key = releaseCoalesceKey(params, options);
