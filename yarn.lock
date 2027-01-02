@@ -5320,7 +5320,7 @@ __metadata:
     "@siteed/audio-studio": "npm:4.0.1"
     "@siteed/audio-ui": "npm:1.2.0"
     "@siteed/sherpa-onnx.rn": "npm:2.0.2"
-    "@siteed/tinyasr.rn": "npm:0.1.0"
+    "@siteed/tinyasr.rn": "npm:0.2.0"
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff"
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text"
@@ -7531,6 +7531,16 @@ __metadata:
     react: "*"
     react-native: "*"
   checksum: 10c0/f5f8c108aed56303835150af127d73fcbef4b3ce128af5cbd2c322c6c99f7b0afbc7ee43e15cd320ec0a399dda747ff8ef9dcd1449ffec8695a548a22033672c
+  languageName: node
+  linkType: hard
+
+"@siteed/tinyasr.rn@npm:0.2.0":
+  version: 0.2.0
+  resolution: "@siteed/tinyasr.rn@npm:0.2.0"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+  checksum: 10c0/e1f9031b46d008760734a59e39923a3d4fc8e30a5a801d72d91f956d06cdd01912608c9b4bae227a457c89b36314a53bb41898542404de150a1b81c7606756d7
   languageName: node
   linkType: hard
 
