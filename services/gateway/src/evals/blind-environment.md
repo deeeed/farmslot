@@ -17,121 +17,122 @@ requires the name. `GH_CONFIG_DIR` is replaced with an empty capsule directory.
 `TMUX`, `TMUX_TMPDIR`, SSH agents, `NODE_OPTIONS`, shell startup variables and
 inherited Git configuration cannot cross the boundary.
 
-| Entry                                      | Reason                                                                                           |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `PATH`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `HOME`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `USER`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `LOGNAME`                                  | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `SHELL`                                    | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `TMPDIR`                                   | Assigned by the boundary to the trial's private temporary directory.                             |
-| `TMP`                                      | Assigned by the boundary to the same private temporary directory.                                |
-| `TEMP`                                     | Assigned by the boundary to the same private temporary directory.                                |
-| `LANG`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `LC_ALL`                                   | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `LC_CTYPE`                                 | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `LC_MESSAGES`                              | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `TZ`                                       | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `TERM`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `COLORTERM`                                | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `NO_COLOR`                                 | Standard process identity, executable search, temporary storage, locale or terminal rendering.   |
-| `TMUX_PANE`                                | Identifies the pane for runner hooks; no socket access is granted.                               |
-| `DISABLE_OMC`                              | Keeps inherited runner plugins disabled.                                                         |
-| `DISABLE_OMX`                              | Keeps inherited runner plugins disabled.                                                         |
-| `FARMSLOT_HOME`                            | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_CONFIG_DIR`                      | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_ROOT`                            | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_CLI`                             | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_TASK_DIR`                        | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_SLOT_ID`                         | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_MACHINE`                         | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_RUN_ID`                          | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_WORKER_RUN_ID`                   | Lets slot cleanup identify the processes this worker started.                                    |
-| `FARMSLOT_NODE22_BIN`                      | Locates task tools, task state or slot identity.                                                 |
-| `CORE_NODE_BIN`                            | Selects installed toolchains or project build mode.                                              |
-| `FARMSLOT_POOL_DIR`                        | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_RUNS_DIR`                        | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_NATIVE_STATE_DIR`                | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_LOG_DIR`                         | Locates task tools, task state or slot identity.                                                 |
-| `FARMSLOT_SOURCE_RECEIPT`                  | Locates and verifies the admitted immutable task source.                                         |
-| `FARMSLOT_SOURCE_LOCK_DIGEST`              | Locates and verifies the admitted immutable task source.                                         |
-| `FARMSLOT_SOURCE_PACK_ID`                  | Locates and verifies the admitted immutable task source.                                         |
-| `FARMSLOT_SOURCE_PACK_ENTRY`               | Locates and verifies the admitted immutable task source.                                         |
-| `FARMSLOT_RECIPE_SOURCE_TRUST`             | Preserves the task recipe trust classification.                                                  |
-| `FARMSLOT_RECIPE_SOURCE_KIND`              | Preserves the task recipe trust classification.                                                  |
-| `FARMSLOT_RECIPE_SOURCE_NAME`              | Preserves the task recipe trust classification.                                                  |
-| `PI_CODING_AGENT_DIR`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `CODEX_HOME`                               | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `CLAUDE_CONFIG_DIR`                        | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `CLAUDE_SECURESTORAGE_CONFIG_DIR`          | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `CURSOR_CONFIG_DIR`                        | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `CURSOR_DATA_DIR`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `XDG_CONFIG_HOME`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `XDG_DATA_HOME`                            | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `XDG_CACHE_HOME`                           | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `GROK_HOME`                                | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `OPENCODE_CONFIG`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `OPENCODE_CONFIG_DIR`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `GROK_ASK_USER_QUESTION`                   | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `OPENCODE_PERMISSION`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                 |
-| `RECIPE_LIBRARY_PATH`                      | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_RUNTIME_DIR`                       | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_PROJECT_ROOT`                      | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_WALLET_FIXTURE`                    | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_WEB_DAPP_POLICY`                   | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_HARNESS_CHROME_BIN`                | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_HARNESS_BROWSER`                   | Locates project recipe inputs, browser binary or application development server.                 |
-| `MM_HARNESS_BIN`                           | Selects the recipe harness version the node pins, instead of the one on `PATH`.                  |
-| `TERMINAL_CHROME_BIN`                      | Locates project recipe inputs, browser binary or application development server.                 |
-| `WATCHER_PORT`                             | Locates project recipe inputs, browser binary or application development server.                 |
-| `METRO_PORT`                               | Locates project recipe inputs, browser binary or application development server.                 |
-| `RECIPE_WATCHER_PORT`                      | Locates project recipe inputs, browser binary or application development server.                 |
-| `TERMINAL_APP_PORT`                        | Locates project recipe inputs, browser binary or application development server.                 |
-| `SIMULATOR_UDID`                           | Selects the assigned Mobile device.                                                              |
-| `DEVICE_UDID`                              | Selects the assigned Mobile device.                                                              |
-| `ADB_SERIAL`                               | Selects the assigned Mobile device.                                                              |
-| `ANDROID_SERIAL`                           | Selects the assigned Mobile device.                                                              |
-| `ANDROID_HOME`                             | Selects installed toolchains or project build mode.                                              |
-| `ANDROID_SDK_ROOT`                         | Selects installed toolchains or project build mode.                                              |
-| `JAVA_HOME`                                | Selects installed toolchains or project build mode.                                              |
-| `DEVELOPER_DIR`                            | Selects installed toolchains or project build mode.                                              |
-| `SDKROOT`                                  | Selects installed toolchains or project build mode.                                              |
-| `ASDF_DATA_DIR`                            | Selects installed toolchains or project build mode.                                              |
-| `ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY` | Resolves partial version aliases in project .nvmrc files under asdf.                             |
-| `NVM_DIR`                                  | Selects installed toolchains or project build mode.                                              |
-| `VOLTA_HOME`                               | Selects installed toolchains or project build mode.                                              |
-| `COREPACK_HOME`                            | Selects installed toolchains or project build mode.                                              |
-| `CI`                                       | Selects installed toolchains or project build mode.                                              |
-| `NODE_ENV`                                 | Selects installed toolchains or project build mode.                                              |
-| `PYTHONDONTWRITEBYTECODE`                  | Selects installed toolchains or project build mode.                                              |
-| `GH_CONFIG_DIR`                            | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Assigned `1` by the boundary wrapper; stops background runner calls such as the PR badge's `gh`. |
-| `CLAUDE_CODE_TMPDIR`                       | Assigned the trial temporary directory, instead of Claude's default `/tmp/claude-<uid>`.         |
-| `TMPPREFIX`                                | Assigned `zsh` in the trial temporary directory, instead of zsh's default `/tmp/zsh`.            |
-| `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty `boundary/shell`; zsh reads no home rc.            |
-| `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `FARMSLOT_BLIND_NO_SKILLS`                 | Assigned `1` in a code review trial only; an ambient value never enters.                         |
-| `FARMSLOT_BLIND_PI_GUARD`                  | Assigned the capsule's Pi `/tmp` guard while that file exists.                                   |
-| `FARMSLOT_BLIND_CLAUDE_GUARD`              | Assigned a native worker's Claude `/tmp` guard while that file exists.                           |
-| `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `RECIPE_CDP_PORT`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_TRACE2_EVENT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_TRACE2_EVENT_NESTING`                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_SSH_COMMAND`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_COUNT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_KEY_0`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_VALUE_0`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_KEY_1`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_VALUE_1`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
-| `GIT_CONFIG_KEY_2`                         | Assigned `commit.gpgsign`; the operator's signing setting cannot reach a key or agent.           |
-| `GIT_CONFIG_VALUE_2`                       | Assigned `false`, so worker commits never start a signing program.                               |
-| `RECIPE_RN_IDB_PATH`                       | Assigned `boundary/bin/idb`, which keeps idb state in the trial directory.                       |
-| `HTTP_PROXY`                               | Assigned `http://127.0.0.1:9` (plus lowercase `http_proxy`) to deny non-allowlisted egress.      |
-| `HTTPS_PROXY`                              | Assigned `http://127.0.0.1:9` (plus lowercase `https_proxy`) to deny non-allowlisted egress.     |
-| `ALL_PROXY`                                | Assigned `http://127.0.0.1:9` (plus lowercase `all_proxy`) to deny non-allowlisted egress.       |
-| `NO_PROXY`                                 | Loaded from `boundary/egress-allowlist` (plus `no_proxy`): loopback and allowlisted model hosts. |
+| Entry                                      | Reason                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `PATH`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `HOME`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `USER`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `LOGNAME`                                  | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `SHELL`                                    | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `TMPDIR`                                   | Assigned by the boundary to the trial's private temporary directory.                                           |
+| `TMP`                                      | Assigned by the boundary to the same private temporary directory.                                              |
+| `TEMP`                                     | Assigned by the boundary to the same private temporary directory.                                              |
+| `LANG`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `LC_ALL`                                   | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `LC_CTYPE`                                 | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `LC_MESSAGES`                              | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `TZ`                                       | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `TERM`                                     | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `COLORTERM`                                | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `NO_COLOR`                                 | Standard process identity, executable search, temporary storage, locale or terminal rendering.                 |
+| `TMUX_PANE`                                | Identifies the pane for runner hooks; no socket access is granted.                                             |
+| `DISABLE_OMC`                              | Keeps inherited runner plugins disabled.                                                                       |
+| `DISABLE_OMX`                              | Keeps inherited runner plugins disabled.                                                                       |
+| `FARMSLOT_HOME`                            | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_CONFIG_DIR`                      | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_ROOT`                            | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_CLI`                             | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_TASK_DIR`                        | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_SLOT_ID`                         | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_MACHINE`                         | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_RUN_ID`                          | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_WORKER_RUN_ID`                   | Lets slot cleanup identify the processes this worker started.                                                  |
+| `FARMSLOT_NODE22_BIN`                      | Locates task tools, task state or slot identity.                                                               |
+| `CORE_NODE_BIN`                            | Selects installed toolchains or project build mode.                                                            |
+| `FARMSLOT_POOL_DIR`                        | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_RUNS_DIR`                        | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_NATIVE_STATE_DIR`                | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_LOG_DIR`                         | Locates task tools, task state or slot identity.                                                               |
+| `FARMSLOT_SOURCE_RECEIPT`                  | Locates and verifies the admitted immutable task source.                                                       |
+| `FARMSLOT_SOURCE_LOCK_DIGEST`              | Locates and verifies the admitted immutable task source.                                                       |
+| `FARMSLOT_SOURCE_PACK_ID`                  | Locates and verifies the admitted immutable task source.                                                       |
+| `FARMSLOT_SOURCE_PACK_ENTRY`               | Locates and verifies the admitted immutable task source.                                                       |
+| `FARMSLOT_RECIPE_SOURCE_TRUST`             | Preserves the task recipe trust classification.                                                                |
+| `FARMSLOT_RECIPE_SOURCE_KIND`              | Preserves the task recipe trust classification.                                                                |
+| `FARMSLOT_RECIPE_SOURCE_NAME`              | Preserves the task recipe trust classification.                                                                |
+| `PI_CODING_AGENT_DIR`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `CODEX_HOME`                               | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `CLAUDE_CONFIG_DIR`                        | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR`          | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `CURSOR_CONFIG_DIR`                        | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `CURSOR_DATA_DIR`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `XDG_CONFIG_HOME`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `XDG_DATA_HOME`                            | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `XDG_CACHE_HOME`                           | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `GROK_HOME`                                | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `OPENCODE_CONFIG`                          | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `OPENCODE_CONFIG_DIR`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `GROK_ASK_USER_QUESTION`                   | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `OPENCODE_PERMISSION`                      | Locates runner-owned configuration or preserves the runner question-tool policy.                               |
+| `RECIPE_LIBRARY_PATH`                      | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_RUNTIME_DIR`                       | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_PROJECT_ROOT`                      | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_WALLET_FIXTURE`                    | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_WEB_DAPP_POLICY`                   | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_HARNESS_CHROME_BIN`                | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_HARNESS_BROWSER`                   | Locates project recipe inputs, browser binary or application development server.                               |
+| `MM_HARNESS_BIN`                           | Selects the recipe harness version the node pins, instead of the one on `PATH`.                                |
+| `TERMINAL_CHROME_BIN`                      | Locates project recipe inputs, browser binary or application development server.                               |
+| `WATCHER_PORT`                             | Locates project recipe inputs, browser binary or application development server.                               |
+| `METRO_PORT`                               | Locates project recipe inputs, browser binary or application development server.                               |
+| `RECIPE_WATCHER_PORT`                      | Locates project recipe inputs, browser binary or application development server.                               |
+| `TERMINAL_APP_PORT`                        | Locates project recipe inputs, browser binary or application development server.                               |
+| `SIMULATOR_UDID`                           | Selects the assigned Mobile device.                                                                            |
+| `DEVICE_UDID`                              | Selects the assigned Mobile device.                                                                            |
+| `ADB_SERIAL`                               | Selects the assigned Mobile device.                                                                            |
+| `ANDROID_SERIAL`                           | Selects the assigned Mobile device.                                                                            |
+| `ANDROID_HOME`                             | Selects installed toolchains or project build mode.                                                            |
+| `ANDROID_SDK_ROOT`                         | Selects installed toolchains or project build mode.                                                            |
+| `JAVA_HOME`                                | Selects installed toolchains or project build mode.                                                            |
+| `DEVELOPER_DIR`                            | Selects installed toolchains or project build mode.                                                            |
+| `SDKROOT`                                  | Selects installed toolchains or project build mode.                                                            |
+| `ASDF_DATA_DIR`                            | Selects installed toolchains or project build mode.                                                            |
+| `ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY` | Resolves partial version aliases in project .nvmrc files under asdf.                                           |
+| `NVM_DIR`                                  | Selects installed toolchains or project build mode.                                                            |
+| `VOLTA_HOME`                               | Selects installed toolchains or project build mode.                                                            |
+| `COREPACK_HOME`                            | Selects installed toolchains or project build mode.                                                            |
+| `CI`                                       | Selects installed toolchains or project build mode.                                                            |
+| `NODE_ENV`                                 | Selects installed toolchains or project build mode.                                                            |
+| `PYTHONDONTWRITEBYTECODE`                  | Selects installed toolchains or project build mode.                                                            |
+| `GH_CONFIG_DIR`                            | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Assigned `1` by the boundary wrapper; stops background runner calls such as the PR badge's `gh`.               |
+| `CLAUDE_CODE_TMPDIR`                       | Assigned the trial temporary directory, instead of Claude's default `/tmp/claude-<uid>`.                       |
+| `TMPPREFIX`                                | Assigned `zsh` in the trial temporary directory, instead of zsh's default `/tmp/zsh`.                          |
+| `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty `boundary/shell`; zsh reads no home rc.                          |
+| `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `FARMSLOT_BLIND_NO_SKILLS`                 | Assigned `1` in a code review trial only; an ambient value never enters.                                       |
+| `FARMSLOT_BLIND_PI_GUARD`                  | Assigned the capsule's Pi `/tmp` guard while that file exists.                                                 |
+| `FARMSLOT_BLIND_CLAUDE_GUARD`              | Assigned a native worker's Claude `/tmp` guard while that file exists.                                         |
+| `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `RECIPE_CDP_PORT`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_TRACE2_EVENT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_TRACE2_EVENT_NESTING`                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_SSH_COMMAND`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_COUNT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_KEY_0`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_VALUE_0`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_KEY_1`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_VALUE_1`                       | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                           |
+| `GIT_CONFIG_KEY_2`                         | Assigned `commit.gpgsign`; the operator's signing setting cannot reach a key or agent.                         |
+| `GIT_CONFIG_VALUE_2`                       | Assigned `false`, so worker commits never start a signing program.                                             |
+| `RECIPE_RN_IDB_PATH`                       | Assigned `boundary/bin/idb`, which keeps idb state in the trial directory.                                     |
+| `HTTP_PROXY`                               | Assigned `http://127.0.0.1:9` (plus lowercase `http_proxy`) to deny non-allowlisted egress.                    |
+| `HTTPS_PROXY`                              | Assigned `http://127.0.0.1:9` (plus lowercase `https_proxy`) to deny non-allowlisted egress.                   |
+| `ALL_PROXY`                                | Assigned `http://127.0.0.1:9` (plus lowercase `all_proxy`) to deny non-allowlisted egress.                     |
+| `NO_PROXY`                                 | Loaded from `boundary/egress-allowlist` (plus `no_proxy`): loopback and allowlisted model hosts.               |
+| `NODE_OPTIONS`                             | Assigned `--require <boundary>/node-egress-guard.cjs` while that file exists; ambient host values never enter. |
 
 The runner registry's `blindModelEnvironment` capability adds the runner's
 model authentication, endpoint and provider configuration variables. Authentication

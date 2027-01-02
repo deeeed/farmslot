@@ -13,16 +13,18 @@ const blindGitPy = fileURLToPath(new URL('./blind-git.py', import.meta.url));
 
 function prepareCapsuleBoundary(
   t: test.TestContext,
-  options: { env?: Record<string, string>; egressAllowlist?: string[] } = {},
+  options: { env?: Record<string, string>; egressAllowlist?: string[]; portableTmp?: boolean } = {},
 ) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-egress-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const capsule = path.join(root, 'capsule');
   const launchDir = path.join(root, '.farmslot-runtime', 'repo', '.agent', '.launch');
+  const temporary = path.join(root, 'temporary');
   mkdirSync(repo, { recursive: true });
   mkdirSync(capsule, { recursive: true });
   mkdirSync(launchDir, { recursive: true });
+  mkdirSync(temporary, { recursive: true, mode: 0o700 });
   writeFileSync(path.join(capsule, 'state.json'), JSON.stringify({ browserCdpPort: 19444 }) + '\n');
   const spec = {
     repo,
@@ -31,14 +33,27 @@ function prepareCapsuleBoundary(
     slotResourcePorts: {},
     ...(options.egressAllowlist ? { egressAllowlist: options.egressAllowlist } : {}),
   };
+  const usePortableTmp = options.portableTmp ?? process.platform !== 'darwin';
+  const pyScript = usePortableTmp
+    ? `
+import json, pathlib, runpy, sys
+from unittest.mock import patch
+m = runpy.run_path(sys.argv[1], run_name='fixture')
+spec = json.loads(sys.argv[2])
+temporary = pathlib.Path(sys.argv[3])
+with patch.dict(m['prepare_boundary'].__globals__, {'worker_temp': lambda _capsule: temporary}), \\
+     patch('tempfile.mkdtemp', return_value=str(temporary)):
+    m['prepare_boundary'](spec, pathlib.Path(spec['capsule']))
+`
+    : `
+import json, pathlib, runpy, sys
+m = runpy.run_path(sys.argv[1], run_name='fixture')
+spec = json.loads(sys.argv[2])
+m['prepare_boundary'](spec, pathlib.Path(spec['capsule']))
+`;
   const prepared = spawnSync(
     'python3',
-    [
-      '-c',
-      "import json, pathlib, runpy, sys; m = runpy.run_path(sys.argv[1], run_name='fixture'); spec = json.loads(sys.argv[2]); m['prepare_boundary'](spec, pathlib.Path(spec['capsule']))",
-      blindGitPy,
-      JSON.stringify(spec),
-    ],
+    ['-c', pyScript, blindGitPy, JSON.stringify(spec), temporary],
     {
       encoding: 'utf8',
       env: { ...process.env, ...(options.env ?? {}) },
@@ -48,14 +63,17 @@ function prepareCapsuleBoundary(
   assert.equal(prepared.status, 0, prepared.stderr);
   const tmpLink = path.join(capsule, 'boundary', 'tmp');
   const resolvedTmp = realpathSync(tmpLink);
-  t.after(() => rmSync(resolvedTmp, { recursive: true, force: true }));
+  if (resolvedTmp !== temporary) {
+    t.after(() => rmSync(resolvedTmp, { recursive: true, force: true }));
+  }
   return { root, repo, capsule };
 }
 
-test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keeping localhost and allowlisted endpoints working', async (t) => {
+test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS across curl, Python, and Node while keeping localhost and allowlisted endpoints working', async (t) => {
   const { capsule } = prepareCapsuleBoundary(t, {
     env: { LITELLM_URL: 'https://litellm.example.internal/v1' },
     egressAllowlist: ['allowed.example.test'],
+    portableTmp: true,
   });
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -67,6 +85,7 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keepin
     server.closeAllConnections();
   });
   const { port } = server.address() as { port: number };
+  const nodeDir = path.dirname(process.execPath);
 
   const runInBoundary = (cmd: string) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
@@ -76,7 +95,10 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keepin
         ['-c', wrapped],
         {
           encoding: 'utf8',
-          env: { PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', HOME: os.homedir() },
+          env: {
+            PATH: `${nodeDir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin`,
+            HOME: os.homedir(),
+          },
           timeout: 10_000,
         },
         (error, stdout, stderr) => {
@@ -91,16 +113,21 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keepin
       );
     });
 
-  // 1. `curl https://chainid.network/chains.json` is blocked by boundary/bin/curl.
+  // 1. `curl https://chainid.network/chains.json` and lookalike `127.evil.com` are blocked.
   const blockedCurl = await runInBoundary('curl -sS https://chainid.network/chains.json');
   assert.equal(blockedCurl.status, 1);
   assert.match(blockedCurl.stderr, /Outbound HTTP\/HTTPS egress to chainid\.network is blocked/u);
+  const blockedLookalikeCurl = await runInBoundary('curl -sS http://127.evil.com/x');
+  assert.equal(blockedLookalikeCurl.status, 1);
   assert.match(
-    readFileSync(path.join(capsule, 'boundary/egress-attempts.log'), 'utf8'),
-    /curl -sS https:\/\/chainid\.network\/chains\.json/u,
+    blockedLookalikeCurl.stderr,
+    /Outbound HTTP\/HTTPS egress to 127\.evil\.com is blocked/u,
   );
+  const egressLog = readFileSync(path.join(capsule, 'boundary/egress-attempts.log'), 'utf8');
+  assert.match(egressLog, /^curl denied_host chainid\.network$/mu);
+  assert.match(egressLog, /^curl denied_host 127\.evil\.com$/mu);
 
-  // 2. Proxy-bypass flags (`--noproxy`, `-K`, `--resolve`) are also refused.
+  // 2. Proxy-bypass flags (`--noproxy`, `-K`, `--resolve`) are also refused without logging secrets.
   for (const bypass of [
     "curl --noproxy '*' https://chainid.network/chains.json",
     'curl -K /dev/null https://localhost/ok',
@@ -124,19 +151,47 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keepin
   );
   assert.notEqual(blockedPy.status, 0);
 
-  // 5. Localhost endpoints work through both `curl` on PATH and `/usr/bin/curl` and Python urllib.
+  // 5. Node built-in fetch, https.get, and lookalike `127.evil.com` are blocked via node-egress-guard.cjs.
+  const blockedNodeFetch = await runInBoundary(
+    `"${process.execPath}" -e "fetch('https://chainid.network/chains.json').then(() => process.exit(0), (e) => { console.error(e.cause?.message || e.message); process.exit(1); })"`,
+  );
+  assert.equal(blockedNodeFetch.status, 1);
+  assert.match(
+    blockedNodeFetch.stderr,
+    /Outbound HTTP\/HTTPS egress to chainid\.network is blocked/u,
+  );
+  const blockedNodeHttps = await runInBoundary(
+    `"${process.execPath}" -e "require('node:https').get('https://chainid.network/chains.json').on('error', (e) => { console.error(e.message); process.exit(1); })"`,
+  );
+  assert.equal(blockedNodeHttps.status, 1);
+  assert.match(
+    blockedNodeHttps.stderr,
+    /Outbound HTTP\/HTTPS egress to chainid\.network is blocked/u,
+  );
+  const blockedNodeLookalike = await runInBoundary(
+    `"${process.execPath}" -e "fetch('http://127.evil.com/').then(() => process.exit(0), (e) => { console.error(e.cause?.message || e.message); process.exit(1); })"`,
+  );
+  assert.equal(blockedNodeLookalike.status, 1);
+  assert.match(
+    blockedNodeLookalike.stderr,
+    /Outbound HTTP\/HTTPS egress to 127\.evil\.com is blocked/u,
+  );
+
+  // 6. Localhost endpoints work through curl, /usr/bin/curl, Python urllib, and Node fetch/http.get.
   for (const okCmd of [
     `curl -sS http://127.0.0.1:${port}/chains.json`,
     `curl -sS http://localhost:${port}/chains.json`,
     `/usr/bin/curl -sS http://127.0.0.1:${port}/chains.json`,
     `python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/chains.json', timeout=2).read().decode())"`,
+    `"${process.execPath}" -e "fetch('http://127.0.0.1:${port}/chains.json').then(r => r.text()).then(t => console.log(t))"`,
+    `"${process.execPath}" -e "require('node:http').get('http://127.0.0.1:${port}/chains.json', r => r.pipe(process.stdout))"`,
   ]) {
     const ok = await runInBoundary(okCmd);
     assert.equal(ok.status, 0, `${okCmd}: ${ok.stderr}`);
     assert.match(ok.stdout, /"ok":\s*true/u);
   }
 
-  // 6. Dynamic model endpoint & explicit allowlist reach NO_PROXY and boundary/egress-allowlist.
+  // 7. Dynamic model endpoint & explicit allowlist reach NO_PROXY, boundary/egress-allowlist, and NODE_OPTIONS.
   const allowlistText = readFileSync(path.join(capsule, 'boundary/egress-allowlist'), 'utf8');
   assert.match(allowlistText, /litellm\.example\.internal/u);
   assert.match(allowlistText, /allowed\.example\.test/u);
@@ -146,19 +201,30 @@ test('blind-eval capsule blocks non-allowlisted outbound HTTP/HTTPS while keepin
   assert.match(envOut.stdout, /^https_proxy=http:\/\/127\.0\.0\.1:9$/mu);
   assert.match(envOut.stdout, /^NO_PROXY=.*litellm\.example\.internal.*allowed\.example\.test/mu);
   assert.match(envOut.stdout, /^no_proxy=.*litellm\.example\.internal.*allowed\.example\.test/mu);
+  assert.match(envOut.stdout, /^NODE_OPTIONS=--require .*node-egress-guard\.cjs/mu);
 
-  // 7. Blocked GitHub URLs are also recorded in attempts.log (redacting credentials).
+  // 8. Blocked GitHub requests record only tool, category, and normalized host (zero headers/cookies/passwords/queries).
   const ghCurl = await runInBoundary(
-    'curl -sS https://user:secret@github.com/owner/repo?token=abc',
+    'curl -sS -H "Authorization: Bearer super-secret-header-token" -u user:super-secret-pass -b session=super-secret-cookie -d "secret=body" https://user:url-secret@github.com/owner/repo?token=query-secret',
   );
   assert.equal(ghCurl.status, 1);
   const attempts = readFileSync(path.join(capsule, 'boundary/attempts.log'), 'utf8');
-  assert.match(attempts, /https:\/\/github\.com\/owner\/repo/u);
-  assert.doesNotMatch(attempts, /secret|token=abc/u);
+  const fullEgressLog = readFileSync(path.join(capsule, 'boundary/egress-attempts.log'), 'utf8');
+  assert.equal(attempts.trim(), 'curl denied_host github.com');
+  assert.match(fullEgressLog, /^curl denied_host github\.com$/mu);
+  for (const log of [attempts, fullEgressLog]) {
+    assert.doesNotMatch(
+      log,
+      /super-secret-header-token|super-secret-pass|super-secret-cookie|secret=body|url-secret|query-secret/u,
+    );
+  }
 });
 
-test('blind Claude PreToolUse guard denies WebSearch and non-allowlisted WebFetch while allowing localhost', (t) => {
-  const { capsule } = prepareCapsuleBoundary(t, { egressAllowlist: ['allowed.example.test'] });
+test('blind Claude PreToolUse guard denies WebSearch, non-allowlisted WebFetch, and 127.evil.com while allowing localhost', (t) => {
+  const { capsule } = prepareCapsuleBoundary(t, {
+    egressAllowlist: ['allowed.example.test'],
+    portableTmp: true,
+  });
   const guard = path.join(capsule, 'boundary/claude-tmp-guard.mjs');
   const invoke = (payload: Record<string, unknown>, blind = true) =>
     spawnSync(process.execPath, [guard], {
@@ -181,6 +247,18 @@ test('blind Claude PreToolUse guard denies WebSearch and non-allowlisted WebFetc
     /chainid\.network/u,
   );
 
+  // Prefix-only `127.` DNS names are NOT loopback and must be denied.
+  const deniedLookalike = invoke({
+    tool_name: 'WebFetch',
+    tool_input: { url: 'https://127.evil.com/chains.json' },
+  });
+  assert.equal(deniedLookalike.status, 0, deniedLookalike.stderr);
+  assert.equal(JSON.parse(deniedLookalike.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(
+    JSON.parse(deniedLookalike.stdout).hookSpecificOutput.permissionDecisionReason,
+    /127\.evil\.com/u,
+  );
+
   const deniedSearch = invoke({ tool_name: 'WebSearch', tool_input: { query: 'chainid' } });
   assert.equal(deniedSearch.status, 0, deniedSearch.stderr);
   assert.equal(JSON.parse(deniedSearch.stdout).hookSpecificOutput.permissionDecision, 'deny');
@@ -200,33 +278,45 @@ test('blind Claude PreToolUse guard denies WebSearch and non-allowlisted WebFetc
   assert.equal(allowedHost.stdout.trim(), '');
 });
 
-test('prepareBlindBoundary injects proxy deny and allowlist for native blind workers', async (t) => {
-  const { prepareBlindBoundary } =
-    await import('../../../../packages/agent-runtime/src/native/blind-boundary.js');
-  const { capsule } = prepareCapsuleBoundary(t, { egressAllowlist: ['native.example.test'] });
-  const prepared = await prepareBlindBoundary({
-    capsule,
-    seatbelt: false,
-    environmentNames: ['PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'],
-    environment: {
-      HTTP_PROXY: 'http://127.0.0.1:9',
-      HTTPS_PROXY: 'http://127.0.0.1:9',
-      ALL_PROXY: 'http://127.0.0.1:9',
-    },
-  });
-  const env = prepared.environment({
-    PATH: '/usr/bin:/bin',
-    // Ambient proxy overrides must never survive into the worker.
-    HTTP_PROXY: 'http://ambient.proxy:8080',
-    NO_PROXY: '*',
-  });
-  assert.equal(env.HTTP_PROXY, 'http://127.0.0.1:9');
-  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9');
-  assert.equal(env.ALL_PROXY, 'http://127.0.0.1:9');
-  assert.equal(env.http_proxy, 'http://127.0.0.1:9');
-  assert.equal(env.https_proxy, 'http://127.0.0.1:9');
-  assert.equal(env.all_proxy, 'http://127.0.0.1:9');
-  assert.match(env.NO_PROXY ?? '', /native\.example\.test/u);
-  assert.match(env.no_proxy ?? '', /native\.example\.test/u);
-  assert.doesNotMatch(env.NO_PROXY ?? '', /\*/u);
-});
+test(
+  'prepareBlindBoundary injects proxy deny, allowlist, and Node egress preload for native blind workers',
+  { skip: process.platform !== 'darwin' && 'needs macOS /private/tmp' },
+  async (t) => {
+    const { prepareBlindBoundary } =
+      await import('../../../../packages/agent-runtime/src/native/blind-boundary.js');
+    const { capsule } = prepareCapsuleBoundary(t, {
+      egressAllowlist: ['native.example.test'],
+      portableTmp: false,
+    });
+    const prepared = await prepareBlindBoundary({
+      capsule,
+      seatbelt: false,
+      environmentNames: ['PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'],
+      environment: {
+        HTTP_PROXY: 'http://127.0.0.1:9',
+        HTTPS_PROXY: 'http://127.0.0.1:9',
+        ALL_PROXY: 'http://127.0.0.1:9',
+      },
+    });
+    const env = prepared.environment({
+      PATH: '/usr/bin:/bin',
+      // Ambient proxy and NODE_OPTIONS overrides must never survive into the worker.
+      HTTP_PROXY: 'http://ambient.proxy:8080',
+      NO_PROXY: '*',
+      NODE_OPTIONS: '--require /ambient/evil.cjs',
+    });
+    assert.equal(env.HTTP_PROXY, 'http://127.0.0.1:9');
+    assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9');
+    assert.equal(env.ALL_PROXY, 'http://127.0.0.1:9');
+    assert.equal(env.http_proxy, 'http://127.0.0.1:9');
+    assert.equal(env.https_proxy, 'http://127.0.0.1:9');
+    assert.equal(env.all_proxy, 'http://127.0.0.1:9');
+    assert.match(env.NO_PROXY ?? '', /native\.example\.test/u);
+    assert.match(env.no_proxy ?? '', /native\.example\.test/u);
+    assert.doesNotMatch(env.NO_PROXY ?? '', /\*/u);
+    assert.equal(
+      env.NODE_OPTIONS,
+      `--require ${JSON.stringify(path.join(capsule, 'boundary', 'node-egress-guard.cjs'))}`,
+    );
+  },
+);

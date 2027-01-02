@@ -1,1 +1,1 @@
-- Enforce outbound HTTP/HTTPS egress deny to non-allowlisted hosts in blind-eval capsules via `boundary/bin/curl`, `boundary/bin/wget`, proxy environment variables, and the Claude PreToolUse guard while keeping localhost and allowlisted model endpoints working.
+- Enforce outbound HTTP/HTTPS egress deny to non-allowlisted hosts in blind-eval capsules via `boundary/bin/curl`, `boundary/bin/wget`, `boundary/node-egress-guard.cjs`, proxy environment variables, and the Claude PreToolUse guard while keeping localhost and allowlisted model endpoints working.

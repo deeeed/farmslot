@@ -19,6 +19,7 @@ const BOUNDARY_MARKERS = [
   'CAPTURE_HELPER_PATH',
   'CAPTURE_HELPER_SOCKET',
   'TMPPREFIX',
+  'NODE_OPTIONS',
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'ALL_PROXY',
@@ -102,6 +103,7 @@ export async function prepareBlindBoundary(
   // Set here, not by the gateway: a new launch value would stop retained sessions from resuming.
   const piGuard = join(boundary, 'pi-agent', 'extensions', 'farmslot-blind-tmp-guard.js');
   const claudeGuard = join(boundary, 'claude-tmp-guard.mjs');
+  const nodeEgressGuard = join(boundary, 'node-egress-guard.cjs');
   const allowed = new Set(blind.environmentNames);
   for (const name of BOUNDARY_MARKERS) allowed.delete(name);
   // The helper the node service runs, linked at preparation (blind-git.py capture_helper).
@@ -137,6 +139,9 @@ export async function prepareBlindBoundary(
         ...(piHome && !admitted.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: piHome } : {}),
         ...(existsSync(piGuard) ? { FARMSLOT_BLIND_PI_GUARD: piGuard } : {}),
         ...(existsSync(claudeGuard) ? { FARMSLOT_BLIND_CLAUDE_GUARD: claudeGuard } : {}),
+        ...(existsSync(nodeEgressGuard)
+          ? { NODE_OPTIONS: `--require ${JSON.stringify(nodeEgressGuard)}` }
+          : {}),
         PATH: [
           join(boundary, 'bin'),
           ...(base.PATH ?? '')

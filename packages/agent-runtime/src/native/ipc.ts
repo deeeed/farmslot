@@ -65,7 +65,7 @@ import {
  * blind boundary. Bump it only for a breaking change there; a host on another version is refused
  * native eval trials until it refreshes, while other build drift is allowed.
  */
-export const NATIVE_HOST_EVAL_CAPSULE_VERSION = 1;
+export const NATIVE_HOST_EVAL_CAPSULE_VERSION = 2;
 
 export interface HostIdentity {
   /** Version loaded by the detached supervisor, not its current files on disk. */

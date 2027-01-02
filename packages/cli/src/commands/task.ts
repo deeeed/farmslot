@@ -25,7 +25,65 @@ const hostOnly = new Set([
   '--cdp-port',
   '--runtime-dir',
   '--library',
+  // Root program defines global --timeout <ms> (default 30000). Never forward that
+  // default onto task helpers; only an explicit `task mark ... --timeout <sec>` is forwarded.
+  '--timeout',
 ]);
+
+/** Root program flags that take a value before a subcommand verb. */
+const ROOT_VALUE_FLAGS = new Set(['--url', '--gateway', '--timeout']);
+
+function verbIndex(args: readonly string[], verbs: readonly string[]): number {
+  let matched = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]!;
+    if (token === '--') return -1;
+    if (ROOT_VALUE_FLAGS.has(token)) {
+      index += 1;
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    if (token === verbs[matched]) {
+      matched += 1;
+      if (matched === verbs.length) return index;
+    } else if (matched > 0) return -1;
+  }
+  return -1;
+}
+
+/**
+ * Explicit `--timeout <seconds>` passed after `task mark`, distinct from the root
+ * program's `--timeout <ms>` default (entry.ts) and any gateway timeout passed before `task`.
+ */
+function explicitMarkTimeout(command: Command): string | undefined {
+  let root: Command = command;
+  while (root.parent) root = root.parent;
+  const raw = root.rawArgs ?? [];
+  const end = raw.indexOf('--');
+  const slice = end === -1 ? raw : raw.slice(0, end);
+  // Skip node + script argv entries when parseAsync() used process.argv.
+  const start = slice.length >= 2 && slice[0] === process.execPath ? 2 : 0;
+  const markAt = verbIndex(slice.slice(start), ['task', 'mark']);
+  if (markAt === -1) return undefined;
+  const afterMark = slice.slice(start + markAt + 1);
+  let last: string | undefined;
+  for (let index = 0; index < afterMark.length; index += 1) {
+    const token = afterMark[index]!;
+    if (token === '--timeout') {
+      if (index + 1 < afterMark.length) last = afterMark[index + 1];
+      index += 1;
+    } else if (token.startsWith('--timeout=')) {
+      last = token.slice('--timeout='.length);
+    }
+  }
+  if (last === undefined) return undefined;
+  if (command.getOptionValueSource('timeout') === 'cli')
+    return String(command.getOptionValue('timeout'));
+  for (let parent = command.parent; parent; parent = parent.parent)
+    if (parent.getOptionValueSource('timeout') === 'cli')
+      return String(parent.getOptionValue('timeout'));
+  return last;
+}
 
 const MARK_COMMANDS = new Set([
   'start',
@@ -47,6 +105,10 @@ export function taskHelperArgv(command: Command, includePlatform = false): strin
     if (hostOnly.has(flag) || (!includePlatform && flag === '--platform')) {
       if (!argv[index]!.includes('=')) index += 1;
     } else forwarded.push(argv[index]!);
+  }
+  if (command.name() === 'mark') {
+    const timeout = explicitMarkTimeout(command);
+    if (timeout !== undefined) forwarded.push('--timeout', timeout);
   }
   return forwarded;
 }

@@ -388,12 +388,12 @@ export function withBlindTrialBoundary(
   );
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
-  const environment = [...names, ...LOWERCASE_PROXY_ENVIRONMENT]
+  const environment = [...names, ...LOWERCASE_PROXY_ENVIRONMENT, 'NODE_OPTIONS']
     .map((name) => `\${${name}+"${name}=$${name}"}`)
     .join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_NO_SKILLS HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_NO_SKILLS NODE_OPTIONS HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.
@@ -402,6 +402,9 @@ export function withBlindTrialBoundary(
     `NO_PROXY="$(/bin/cat ${shSingleQuote(`${boundary}/egress-allowlist`)} 2>/dev/null || true)"`,
     `[ -n "$NO_PROXY" ] || NO_PROXY=${shSingleQuote(DEFAULT_BLIND_EGRESS_NO_PROXY)}`,
     'export NO_PROXY http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY" all_proxy="$ALL_PROXY" no_proxy="$NO_PROXY"',
+    // Node 22+ built-in fetch/http/https ignore proxy env vars by default; load the capsule
+    // socket egress guard whenever prepare_boundary() wrote it.
+    `{ [ -f ${shSingleQuote(`${boundary}/node-egress-guard.cjs`)} ] && export NODE_OPTIONS=${shSingleQuote(`--require ${JSON.stringify(`${boundary}/node-egress-guard.cjs`)}`)}; true; }`,
     // Pi loads this by path: a harness profile's --no-extensions skips the trial home's own. A
     // capsule prepared before it existed has no file, and Pi refuses a missing path.
     `export FARMSLOT_BLIND_PI_GUARD=${shSingleQuote(`${boundary}/pi-agent/extensions/farmslot-blind-tmp-guard.js`)}`,

@@ -47,6 +47,8 @@ function checkGuard(settings: {
     'Glob',
     'Grep',
     'NotebookEdit',
+    'WebSearch',
+    'WebFetch',
     'mcp__fs__write_file',
   ])
     assert.match(tool, new RegExp(`^(?:${guarded.matcher})$`, 'u'));
