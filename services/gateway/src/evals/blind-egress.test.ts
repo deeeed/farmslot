@@ -566,8 +566,21 @@ test('node egress guard allows mock-socket HTTP while blocking passthrough, over
         cycle.connect({ host: '127.0.0.1', port: ${port} });
       });
       await hitLocal();
-      await expectBlocked(() => { cycle.connect({ host: 'reuse-denied.test', port: 80 }); return cycle; }, 'reuse-denied\\\\.test');
+      const baseCloseListeners = cycle.listenerCount('close');
+      for (const deniedHost of ['reuse-denied-1.test', 'reuse-denied-2.test', 'reuse-denied-3.test']) {
+        await expectBlocked(() => { cycle.connect({ host: deniedHost, port: 80 }); return cycle; }, deniedHost.replace(/\\./g, '\\\\.'));
+      }
+      assert.equal(cycle.listenerCount('close'), baseCloseListeners);
       await hitLocal();
+      // Fresh denied connect immediately cancelled via destroy(cancelErr) emits only cancelErr (no second EACCES) while keeping audit log.
+      await new Promise((res, rej) => {
+        const cancelled = new net.Socket();
+        cancelled.once('error', (err) => {
+          try { assert.equal(err.code, 'ECANCELED'); setImmediate(res); } catch (e) { rej(e); }
+        });
+        cancelled.connect({ host: 'cancel-denied.test', port: 443 });
+        cancelled.destroy(Object.assign(new Error('cancelled'), { code: 'ECANCELED' }));
+      });
       // Delayed lookup callback from a closed localhost attempt cannot hijack a reused allowlisted attempt.
       const stale = new net.Socket();
       let staleCb;
@@ -639,7 +652,10 @@ test('node egress guard allows mock-socket HTTP while blocking passthrough, over
     '198.51.100.6',
     '198.51.100.7',
     '198.51.100.8',
-    'reuse-denied.test',
+    'reuse-denied-1.test',
+    'reuse-denied-2.test',
+    'reuse-denied-3.test',
+    'cancel-denied.test',
     'passthrough-denied.test',
   ]) {
     assert.equal(count(egressLines, `node denied_host ${host}`), 1, `egress log count for ${host}`);

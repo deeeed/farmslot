@@ -456,19 +456,23 @@ if (!globalThis[GUARD_KEY]) {
   const socketStates = new WeakMap();
   let nextAttemptId = 0;
 
-  function denySocket(socket, safeHost, state) {
+  function denySocket(socket, safeHost, state, options) {
     if (!state || !state.logged) {
       if (state) state.logged = true;
       recordDenied(safeHost);
     }
     if (state && state.denialScheduled) return;
     if (state) state.denialScheduled = true;
+    const synthesizeOnClosed = Boolean(
+      options && options.upfront && state && state.wasDestroyedAtStart,
+    );
     const err = makeDeniedError(safeHost, safeHost);
     process.nextTick(() => {
       if (state && socketStates.get(socket) === state) state.active = false;
       if (!socket.destroyed) {
         socket.destroy(err);
-      } else {
+      } else if (synthesizeOnClosed) {
+        if (state && state.removeClose) state.removeClose();
         socket.emit('error', err);
       }
     });
@@ -608,19 +612,27 @@ if (!globalThis[GUARD_KEY]) {
     // Fail closed below: without the native handle guard, blindGuardedConnect rejects upfront.
   }
 
-  function startAttempt(socket, mode, safeHost) {
+  function startAttempt(socket, mode, safeHost, options) {
+    const wasDestroyedAtStart = Boolean(socket.destroyed);
+    const skipCloseListener = Boolean(options && options.upfront && wasDestroyedAtStart);
     const state = {
       attemptId: ++nextAttemptId,
       mode,
       safeHost,
       logged: false,
       denialScheduled: false,
+      wasDestroyedAtStart,
+      removeClose: null,
       active: true,
     };
     socketStates.set(socket, state);
-    socket.prependOnceListener('close', () => {
-      if (socketStates.get(socket) === state) state.active = false;
-    });
+    if (!skipCloseListener) {
+      const onClose = () => {
+        if (socketStates.get(socket) === state) state.active = false;
+      };
+      state.removeClose = () => socket.removeListener('close', onClose);
+      socket.prependOnceListener('close', onClose);
+    }
     return state;
   }
 
@@ -731,11 +743,12 @@ if (!globalThis[GUARD_KEY]) {
           ? explicitLookup
           : null;
 
-      const state = startAttempt(this, 'denied', safeHost);
+      const upfrontDeny = !nativeTcpGuardInstalled || (!isIpLiteral && !customLookup);
+      const state = startAttempt(this, 'denied', safeHost, { upfront: upfrontDeny });
       // Without the native TCP guard, or for hostnames using default DNS lookup (no mock
       // interceptor overriding lookup), deny upfront before DNS resolution or TCP connect.
-      if (!nativeTcpGuardInstalled || (!isIpLiteral && !customLookup)) {
-        denySocket(this, safeHost, state);
+      if (upfrontDeny) {
+        denySocket(this, safeHost, state, { upfront: true });
         return this;
       }
 
