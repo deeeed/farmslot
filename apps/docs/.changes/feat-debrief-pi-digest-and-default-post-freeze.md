@@ -1,0 +1,1 @@
+- List `eval.trial.debrief` in the generated gateway API reference.
