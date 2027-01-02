@@ -577,3 +577,48 @@ test('checkCommitSigning does not run macOS TCC fallback on non-darwin hosts', a
   assert.match(step.detail, /gpg-agent did not answer/);
   assert.doesNotMatch(step.detail, /Removable Volumes/);
 });
+
+test('checkCommitSigning uses real ssh-keygen signing for SSH file keys and skips fallback for SSH literals', async () => {
+  const slot: SlotVars = {
+    ...makeSlotVars('mini-core-1', '/Volumes/FD/dev/metamask/core-1'),
+    machine: 'mini',
+  };
+  const fileKey = '/Users/op/.ssh/id_ed25519';
+  const fileCalls: string[] = [];
+  const fileStep = await checkCommitSigning(slot, null, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => ({
+      ...FARM_IDENTITY,
+      'gpg.format': 'ssh',
+      'user.signingkey': fileKey,
+    }),
+    execute: async (command) => {
+      fileCalls.push(command);
+      return fileCalls.length === 1
+        ? { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' }
+        : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(fileStep.status, 'fail');
+  assert.equal(fileCalls.length, 2);
+  assert.match(fileCalls[1]!, /ssh-keygen -Y sign -n git -f/);
+  assert.doesNotMatch(fileCalls[1]!, /ssh-add/);
+  assert.match(fileStep.detail, /\/Volumes\/FD/);
+
+  let literalCalls = 0;
+  const literalStep = await checkCommitSigning(slot, null, {
+    probeTimeoutMs: 500,
+    readIdentity: async () => ({
+      ...FARM_IDENTITY,
+      'gpg.format': 'ssh',
+      'user.signingkey': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest op@example.com',
+    }),
+    execute: async () => {
+      literalCalls++;
+      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(literalStep.status, 'fail');
+  assert.equal(literalCalls, 1, 'literal SSH keys must not fake signing via ssh-add -L');
+  assert.match(literalStep.detail, /ssh-agent did not answer/);
+});

@@ -6,7 +6,18 @@
 //
 // Eval trial workers run in an isolated native host (`<root>/eval-host`) so unrelated active chat
 // turns in the primary host never block evalCapsuleVersion upgrades.
-import { existsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import type { NativeSessionArchiveReceipt, NativeSessionInfo } from '@farmslot/protocol';
@@ -22,7 +33,9 @@ import {
   NATIVE_HOST_EVAL_CAPSULE_VERSION,
   requestHost,
 } from './ipc.js';
+import { privateDirectory, privateRootDirectory } from './storage.js';
 import {
+  NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_RESUME,
   type NativeWorkerLaunch,
@@ -30,6 +43,9 @@ import {
 
 /** Subdirectory under a native session root that hosts isolated eval trial workers. */
 export const NATIVE_EVAL_HOST_DIR = 'eval-host';
+const EVAL_HOST_CLAIMS_DIR = 'eval-host-claims';
+
+export type SessionHostOwner = 'primary' | 'eval';
 
 export function evalHostRoot(root: string): string {
   return join(root, NATIVE_EVAL_HOST_DIR);
@@ -40,8 +56,87 @@ export function hasEvalHostState(root: string): boolean {
   return (
     existsSync(join(evalRoot, 'host.json')) ||
     existsSync(join(evalRoot, 'sessions')) ||
+    existsSync(join(evalRoot, 'archive')) ||
     existsSync(join(evalRoot, 'host.log'))
   );
+}
+
+function fsyncDirectory(directory: string): void {
+  const fd = openSync(directory, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function claimFilePath(root: string, sessionId: string): string {
+  const digest = createHash('sha256').update(sessionId).digest('hex');
+  return join(root, EVAL_HOST_CLAIMS_DIR, `${digest}.claim`);
+}
+
+function hasSessionArtifact(hostRoot: string, sessionId: string): boolean {
+  return (
+    existsSync(join(hostRoot, 'sessions', `${sessionId}.journal`)) ||
+    existsSync(join(hostRoot, 'archive', `${sessionId}.journal`)) ||
+    existsSync(join(hostRoot, 'sessions', 'cancelled-workers', `${sessionId}.json`))
+  );
+}
+
+export function readSessionHostClaim(
+  root: string,
+  sessionId: string,
+): SessionHostOwner | undefined {
+  try {
+    const raw = readFileSync(claimFilePath(root, sessionId), 'utf8').trim();
+    return raw === 'eval' || raw === 'primary' ? raw : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Atomically persist the authoritative host owner (`'primary'` or `'eval'`) for `sessionId`
+ * before IPC dispatch using an fsynced temp file + POSIX `linkSync` so concurrent `ensure`,
+ * `NATIVE_WORKER_ENSURE`, and generationless `NATIVE_WORKER_CANCEL` (including across node
+ * restarts and cancel-first races) always agree on one host.
+ */
+export function claimSessionHost(
+  root: string,
+  sessionId: string,
+  desired: SessionHostOwner,
+): SessionHostOwner {
+  const existing = readSessionHostClaim(root, sessionId);
+  if (existing) return existing;
+  if (hasSessionArtifact(evalHostRoot(root), sessionId)) return 'eval';
+  if (hasSessionArtifact(root, sessionId)) return 'primary';
+
+  privateRootDirectory(root);
+  const claimsDir = join(root, EVAL_HOST_CLAIMS_DIR);
+  privateDirectory(claimsDir);
+  const target = claimFilePath(root, sessionId);
+  const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  const fd = openSync(temp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+  try {
+    writeSync(fd, `${desired}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(temp, target);
+    fsyncDirectory(claimsDir);
+    return desired;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      const winner = readSessionHostClaim(root, sessionId);
+      if (winner) return winner;
+    }
+    throw error;
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 type WorkerLaunchRequest = Extract<
@@ -84,31 +179,49 @@ export function evalHostOwnsSession(
   inFlightEvalSessions: ReadonlyMap<string, number>,
 ): boolean {
   if ((inFlightEvalSessions.get(sessionId) ?? 0) > 0) return true;
-  return existsSync(join(evalHostRoot(root), 'sessions', `${sessionId}.journal`));
+  const claim = readSessionHostClaim(root, sessionId);
+  if (claim !== undefined) return claim === 'eval';
+  return hasSessionArtifact(evalHostRoot(root), sessionId);
 }
 
 function requestSessionId(request: HostRequest): string | undefined {
-  if (isWorkerLaunch(request)) return request.params.sessionId;
+  if (isWorkerLaunch(request) || request.method === 'ensure') return request.params.sessionId;
   if (request.method === 'continueWorker') return request.source.sessionId;
   if ('id' in request && typeof request.id === 'string') return request.id;
   return undefined;
 }
 
 /**
- * Decide whether `request` belongs to the isolated eval host (`<root>/eval-host`).
- * Existing sessions created on the primary host remain routed there; new eval trial launches
- * and all follow-up operations for eval-host sessions route to the isolated eval host.
+ * Resolve whether `request` belongs to the isolated eval host (`<root>/eval-host`), durably
+ * claiming ownership before dispatch for reservations (`ensure`, worker ensure/resume, and
+ * worker cancel) so concurrent races and restarts cannot split-brain across hosts.
  */
-export function shouldRouteToEvalHost(
+export function resolveEvalHostRouting(
   root: string,
   request: HostRequest,
   inFlightEvalSessions: ReadonlyMap<string, number>,
 ): boolean {
+  if (request.method === 'ensure') {
+    const id = request.params.sessionId;
+    if (evalHostOwnsSession(root, id, inFlightEvalSessions)) {
+      throw new Error('Reserved sessionId belongs to an isolated eval worker session');
+    }
+    const owner = claimSessionHost(root, id, 'primary');
+    if (owner === 'eval') {
+      throw new Error('Reserved sessionId belongs to an isolated eval worker session');
+    }
+    return false;
+  }
   if (isWorkerLaunch(request)) {
     const id = request.params.sessionId;
     if (evalHostOwnsSession(root, id, inFlightEvalSessions)) return true;
-    if (existsSync(join(root, 'sessions', `${id}.journal`))) return false;
-    return requiredEvalCapsule(request) !== undefined;
+    const desired: SessionHostOwner =
+      requiredEvalCapsule(request) !== undefined ? 'eval' : 'primary';
+    return claimSessionHost(root, id, desired) === 'eval';
+  }
+  if (request.method === NATIVE_WORKER_CANCEL) {
+    if (evalHostOwnsSession(root, request.id, inFlightEvalSessions)) return true;
+    return claimSessionHost(root, request.id, 'primary') === 'eval';
   }
   const id = requestSessionId(request);
   return id !== undefined && evalHostOwnsSession(root, id, inFlightEvalSessions);

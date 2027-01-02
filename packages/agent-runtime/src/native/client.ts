@@ -47,7 +47,7 @@ import {
   hasEvalHostState,
   isEvalWorkerLaunchRequest,
   requestWork,
-  shouldRouteToEvalHost,
+  resolveEvalHostRouting,
   type WorkerLaunchArgs,
   workerLaunchRequest,
 } from './eval-worker-host.js';
@@ -613,7 +613,10 @@ export class NativeSessionClient {
   }
 
   private async call<T>(request: HostRequest): Promise<T> {
-    if (!this.evalHostChild && shouldRouteToEvalHost(this.root, request, this.inFlightEvalSessions))
+    if (
+      !this.evalHostChild &&
+      resolveEvalHostRouting(this.root, request, this.inFlightEvalSessions)
+    )
       return this.callEvalHost<T>(request);
     const passive = request.method === 'list' || passiveHostReads.getStore() === true;
     if (passive) return this.reading((host) => this.dispatch<T>(request, host, []));

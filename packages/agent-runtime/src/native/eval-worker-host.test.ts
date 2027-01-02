@@ -9,7 +9,7 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { NativeSessionClient } from './client.js';
 import { setup, stopNativeStack, until } from './durability.test-support.js';
-import { evalHostRoot } from './eval-worker-host.js';
+import { claimSessionHost, evalHostRoot } from './eval-worker-host.js';
 import { NativeHostDrainMonitor } from './host-drain.js';
 import { type HostIdentity, NATIVE_HOST_EVAL_CAPSULE_VERSION } from './ipc.js';
 import { readJson } from './storage.js';
@@ -212,30 +212,150 @@ test('unrelated active chat turns on a stale primary host do not block new eval 
     monitor.arm();
     try {
       await monitor.tick();
+      const evalAfterDrain = readJson<HostIdentity>(evalHostFile);
+      assert.notEqual(
+        evalAfterDrain.pid,
+        evalBeforeDrain.pid,
+        'idle eval host upgraded independently',
+      );
+      assert.equal(evalAfterDrain.evalCapsuleVersion, version);
+      assert.equal(hostStateChanges, 1, 'host state change pushed while primary remains skewed');
+      assert.equal(
+        client.metadata().hostUpdatePending,
+        true,
+        'primary chat host still awaits drain',
+      );
+      assert.equal(client.metadata().hostEvalCapsuleVersion, version);
+      assert.equal(client.metadata().hostEvalCapsuleIncompatible, false);
+      assert.equal(
+        readJson<HostIdentity>(primaryHostFile).pid,
+        primaryBefore.pid,
+        'primary host stayed untouched during eval host drain',
+      );
+
+      // Even when eval-host was already restored externally (e.g. keeper recovery after crash),
+      // the next armed drain tick still invokes onHostStateChange so deduplicated pushes reach the gateway.
+      await monitor.tick();
+      assert.equal(hostStateChanges, 2, 'armed tick notifies host-state sender even without drain');
     } finally {
       monitor.dispose();
     }
-    const evalAfterDrain = readJson<HostIdentity>(evalHostFile);
-    assert.notEqual(
-      evalAfterDrain.pid,
-      evalBeforeDrain.pid,
-      'idle eval host upgraded independently',
-    );
-    assert.equal(evalAfterDrain.evalCapsuleVersion, version);
-    assert.equal(hostStateChanges, 1, 'host state change pushed while primary remains skewed');
-    assert.equal(client.metadata().hostUpdatePending, true, 'primary chat host still awaits drain');
-    assert.equal(client.metadata().hostEvalCapsuleVersion, version);
-    assert.equal(client.metadata().hostEvalCapsuleIncompatible, false);
-    assert.equal(
-      readJson<HostIdentity>(primaryHostFile).pid,
-      primaryBefore.pid,
-      'primary host stayed untouched during eval host drain',
-    );
 
     // Finish the active chat turn cleanly on the untouched primary host.
     await fixture.completeTurn();
     await until(async () => (await client.inspect('owner', chat.id)).state === 'idle');
     await client.close('owner', chat.id);
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});
+
+test('durable host claims prevent split-brain on generationless cancel, cancel-first, and standalone ensure conflicts', async () => {
+  const fixture = setup({ manualTurns: true });
+  const client = new NativeSessionClient(fixture.root);
+  try {
+    await client.warm();
+    const version = NATIVE_HOST_EVAL_CAPSULE_VERSION;
+    const launch: NativeWorkerLaunch = {
+      leaseId: randomUUID(),
+      safetyTier: 'sandboxed',
+      environment: { set: {}, unset: [] },
+    };
+
+    // 1. Pre-journal eval claim survives a node restart (fresh client with empty in-flight map):
+    // generationless cancel routes to eval-host, writes tombstone there, and blocks late launch.
+    const preJournalId = randomUUID();
+    assert.equal(claimSessionHost(fixture.root, preJournalId, 'eval'), 'eval');
+    const restartedClient = new NativeSessionClient(fixture.root);
+    const cancelled = await restartedClient.cancelWorker('owner', {
+      sessionId: preJournalId,
+      leaseId: launch.leaseId,
+    });
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(
+      existsSync(
+        join(evalHostRoot(fixture.root), 'sessions', 'cancelled-workers', `${preJournalId}.json`),
+      ),
+      true,
+      'cancel tombstone was written on eval-host',
+    );
+    assert.equal(
+      existsSync(join(fixture.root, 'sessions', 'cancelled-workers', `${preJournalId}.json`)),
+      false,
+      'primary host did not receive eval cancel tombstone',
+    );
+    await assert.rejects(
+      routeNativeWorkerSession(restartedClient, 'owner', NATIVE_WORKER_ENSURE, {
+        sessionId: preJournalId,
+        runner: 'codex',
+        cwd: fixture.cwd,
+        launch,
+        evalCapsuleVersion: version,
+      }),
+      /cancelled/i,
+    );
+
+    // 2. Cancel-first reservation claims primary so a late eval launch cannot bypass the tombstone.
+    const cancelFirstId = randomUUID();
+    const firstCancel = await client.cancelWorker('owner', {
+      sessionId: cancelFirstId,
+      leaseId: launch.leaseId,
+    });
+    assert.equal(firstCancel.cancelled, true);
+    await assert.rejects(
+      routeNativeWorkerSession(client, 'owner', NATIVE_WORKER_ENSURE, {
+        sessionId: cancelFirstId,
+        runner: 'codex',
+        cwd: fixture.cwd,
+        launch,
+        evalCapsuleVersion: version,
+      }),
+      /cancelled/i,
+    );
+    assert.equal(
+      existsSync(join(evalHostRoot(fixture.root), 'sessions', `${cancelFirstId}.journal`)),
+      false,
+    );
+
+    // 3. Standalone ensure using a live, archived, or pre-claimed eval worker UUID is rejected
+    // before spawning anything on primary.
+    const evalWorkerId = randomUUID();
+    const { session: evalWorker } = (await routeNativeWorkerSession(
+      client,
+      'owner',
+      NATIVE_WORKER_ENSURE,
+      {
+        sessionId: evalWorkerId,
+        runner: 'codex',
+        cwd: fixture.cwd,
+        launch,
+        evalCapsuleVersion: version,
+      },
+    )) as { session: NativeSessionInfo };
+
+    await assert.rejects(
+      client.ensure('owner', { sessionId: evalWorkerId, runner: 'codex', cwd: fixture.cwd }),
+      /isolated eval worker session/,
+    );
+    assert.equal(existsSync(join(fixture.root, 'sessions', `${evalWorkerId}.journal`)), false);
+
+    // Archive the closed eval worker and verify standalone ensure is still rejected.
+    await client.closeWorker('owner', {
+      sessionId: evalWorker.id,
+      generation: evalWorker.generation,
+      leaseId: launch.leaseId,
+    });
+    const archived = await client.archiveSessions('owner', [evalWorker.id]);
+    assert.equal(archived[0]?.outcome, 'archived');
+    await assert.rejects(
+      restartedClient.ensure('owner', {
+        sessionId: evalWorkerId,
+        runner: 'codex',
+        cwd: fixture.cwd,
+      }),
+      /isolated eval worker session/,
+    );
+    assert.equal(existsSync(join(fixture.root, 'sessions', `${evalWorkerId}.journal`)), false);
   } finally {
     await stopNativeStack(fixture);
   }

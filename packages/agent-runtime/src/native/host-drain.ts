@@ -350,16 +350,14 @@ export class NativeHostDrainMonitor {
       const evalClient = this.client.evalHostDrainClient?.();
       if (evalClient && this.targetStillSkewed(evalClient)) {
         const evalResult = await this.drainTarget(evalClient);
-        if (evalResult.refreshed) {
-          if (!this.targetStillSkewed(this.client)) {
-            this.disarm();
-            return;
-          }
-          this.onHostStateChange?.();
+        if (evalResult.refreshed && !this.targetStillSkewed(this.client)) {
+          this.disarm();
+          return;
         }
       }
       if (this.disposed || !this.armed || (evalClient && !this.primaryStillSkewed())) {
         if (!this.targetStillSkewed(this.client)) this.disarm();
+        else this.onHostStateChange?.();
         return;
       }
       const primaryResult = await this.drainTarget(this.client, () => {
@@ -367,11 +365,15 @@ export class NativeHostDrainMonitor {
       });
       if (primaryResult.unavailable) {
         if (!evalClient || !this.targetStillSkewed(evalClient)) this.disarm();
+        else this.onHostStateChange?.();
         return;
       }
       if (!primaryResult.refreshed && !this.targetStillSkewed(this.client)) {
         this.disarm();
-      } else if (primaryResult.refreshed && this.armed) {
+      } else if (this.armed) {
+        // Always notify the deduplicated host-state sender while armed so external replacements
+        // (for example the keeper restoring a crashed eval host onto the current capsule version)
+        // clear stale gateway state without waiting for the primary host to drain.
         this.onHostStateChange?.();
       }
     } catch (error) {

@@ -215,7 +215,11 @@ function macOsProtectedPath(repoDir: string, osType: string): string | undefined
 
 function buildHomeSigningProbeCommand(identity: GitIdentity, format: string): string | undefined {
   if (format === 'ssh') {
-    return `cd "$HOME" && ssh-add -L >/dev/null 2>&1`;
+    const key = identity['user.signingkey'];
+    // Only probe when a real key file can actually sign; never fake signing with `ssh-add -L`,
+    // which only lists keys and misses confirmation-gated SSH keys that hang on sign.
+    if (!key || /^(ssh-|key::)/.test(key)) return undefined;
+    return `cd "$HOME" && printf 'farmslot signing probe\\n' | ssh-keygen -Y sign -n git -f ${shellQuote(key)} >/dev/null 2>&1`;
   }
   if (format !== 'openpgp') return undefined;
   const gpgProgram = identity['gpg.program'] || 'gpg';

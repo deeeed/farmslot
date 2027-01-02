@@ -183,6 +183,7 @@ export class NativeNodeSessions {
     try {
       if (this.client.metadata().hostUpdatePending) this.drainMonitor.arm();
       else this.drainMonitor.disarm();
+      this.sendHostState();
     } catch (error) {
       // Passive metadata probe may report unavailable during a host transition; never fail callers.
       if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')
