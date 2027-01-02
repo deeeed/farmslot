@@ -10,7 +10,12 @@ import {
   type Run,
   type WorkerSignal,
 } from '@farmslot/protocol';
-import { parseReviewSelection } from '@farmslot/review-dispatch';
+import {
+  executionModelFromSelection,
+  parseReviewSelection,
+  runnerDefersOmittedEffort,
+  workerModelFromSelection,
+} from '@farmslot/review-dispatch';
 
 import {
   normalizeRunner,
@@ -170,6 +175,43 @@ export function resolveReviewRunnerModel(
       `Review runner '${reviewRunner}' does not support model '${model}'. Set review.runner and a compatible review.model, or select a compatible review override.`,
     );
   return { reviewRunner, model };
+}
+
+/**
+ * The effort requested for the runner that will review. An effort was chosen with its own runner:
+ * one configured for the project's reviewer, or sent for a reviewer a trial replaced, never
+ * reaches another runner, which then takes its own default.
+ */
+export function requestedReviewEffort(
+  config: { runner?: string; effort?: string | null },
+  options: Pick<ReviewOptions, 'reviewRunner' | 'effort'>,
+  reviewRunner: string,
+): string | null {
+  const configuredRunner = normalizeRunner(config.runner?.trim() || 'codex');
+  if (options.effort !== undefined) {
+    const chosenFor = options.reviewRunner?.trim()
+      ? normalizeRunner(options.reviewRunner)
+      : reviewRunner;
+    return chosenFor === reviewRunner ? options.effort : null;
+  }
+  return configuredRunner === reviewRunner ? (config.effort ?? null) : null;
+}
+
+/** The effort a reviewer launches with. Throws when its runner does not accept the request. */
+export function resolveReviewEffort(selection: {
+  runner: string;
+  model: string;
+  effort: string | null;
+  mode: ReviewMode;
+}): string | null {
+  // Warm keeps the recorded effort. An omitted Claude or Pi effort stays omitted here so
+  // recovery can read the admitted context and Pi resolves against the execution node's catalog.
+  return (
+    (selection.mode === 'warm' || runnerDefersOmittedEffort(selection.runner)
+      ? workerModelFromSelection(selection)
+      : executionModelFromSelection(selection)
+    ).effort ?? null
+  );
 }
 
 export function resolveRecoveredFixBaseSha(

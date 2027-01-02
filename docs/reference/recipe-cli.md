@@ -897,6 +897,7 @@ Options:
   --allow-empty
   --step <number>
   --from <path>
+  --detach
   --var <key=value>              Subtask template variable (default: [])
 ```
 

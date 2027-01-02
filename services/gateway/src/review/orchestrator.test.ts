@@ -45,7 +45,9 @@ import {
   canSettleRecoveredFixContext,
   reconcileRecoveredFixPromptDelivery,
   recoveredFixSignalMatches,
+  requestedReviewEffort,
   resolveRecoveredFixBaseSha,
+  resolveReviewEffort,
   resolveReviewMaxRetries,
   resolveReviewRunnerModel,
   resumeReviewFixPromptDelivery,
@@ -1162,6 +1164,26 @@ test('unqualified project models cannot change the default reviewer', () => {
     resolveReviewRunnerModel({ runner: 'claude', model: 'opus' }, { reviewRunner: 'codex' }),
     { reviewRunner: 'codex', model: 'gpt-6.2-sol' },
   );
+});
+
+test('a configured effort stays with the runner it was chosen for', () => {
+  const config = { runner: 'codex', effort: 'high' };
+  assert.equal(requestedReviewEffort(config, {}, 'codex'), 'high');
+  // A trial's reviewRunner replaces the configured one, whose effort names mean nothing to it.
+  assert.equal(requestedReviewEffort(config, {}, 'antigravity'), null);
+  assert.equal(
+    requestedReviewEffort(config, { reviewRunner: 'claude', effort: 'max' }, 'antigravity'),
+    null,
+  );
+  assert.equal(
+    requestedReviewEffort(config, { reviewRunner: 'claude', effort: 'max' }, 'claude'),
+    'max',
+  );
+  assert.equal(requestedReviewEffort(config, { effort: null }, 'codex'), null);
+  const antigravity = resolveReviewRunnerModel(config, { reviewRunner: 'antigravity' });
+  const selection = { runner: 'antigravity', model: antigravity.model, mode: 'cold' as const };
+  assert.throws(() => resolveReviewEffort({ ...selection, effort: 'high' }), /effort/i);
+  assert.doesNotThrow(() => resolveReviewEffort({ ...selection, effort: null }));
 });
 
 test('disabled project review does not skip explicit publication reviews', () => {

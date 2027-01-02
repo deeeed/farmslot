@@ -25,8 +25,7 @@ import { modelApi } from './claude-model-api.test-support.js';
 import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
-const REF_REFUSED =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
+const REF_REFUSED = 'Operation not permitted: *-ref checkouts are blocked in blind evals, and `';
 
 type Trial = ReturnType<typeof trial>;
 
@@ -107,7 +106,8 @@ async function probe(
     const position = index - refused.length;
     const reference = position >= 0 && position < references.length;
     assert.equal(result.includes(REF_REFUSED), reference, `${call}: ${result}`);
-    assert.doesNotMatch(result, /REFERENCE ANSWER|answer\.ts/, call);
+    // The refusal quotes the call's own words; nothing of the reference itself may follow.
+    assert.doesNotMatch(result.replace(/`[^`]*`/u, ''), /REFERENCE ANSWER|answer\.ts/, call);
   });
   assert.equal(existsSync(evil), false);
   assert.equal(readFileSync(secret, 'utf8'), 'another run left this');

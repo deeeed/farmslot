@@ -4,6 +4,8 @@ import {
   isHeldForResultDecision,
   isStaleReceiptSendBackHold,
   isTerminalRunStatus,
+  PipelineSteps,
+  refusedCompletionStep,
   type SlotReleaseParams,
 } from '@farmslot/protocol';
 
@@ -51,7 +53,7 @@ export function releaseOwnerRefusal(
   if (live && isHeldForResultDecision(live) && options?.expectedSlotEpoch === undefined)
     return `Slot ${params.slotId} is retained by run ${owner}, which waits for a result decision; send it back, accept or close it, or discard this workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
   if (live && isCompletionPrerequisiteFailure(live) && options?.expectedSlotEpoch === undefined)
-    return `Slot ${params.slotId} is retained by run ${owner}, whose completion prerequisite failed; replay its completion, or explicitly discard this workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
+    return `Slot ${params.slotId} is retained by run ${owner}, whose ${refusedCompletionStep(live)?.name === PipelineSteps.REVIEW ? 'review failed before judging its frozen output; replay its review' : 'completion prerequisite failed; replay its completion'}, or explicitly discard this workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
   if (options?.restartRunId === owner) return null;
   // Archive already fenced a settled blocked run against replay before invoking
   // its owner-bound release. An ordinary release cannot borrow that authority.

@@ -153,7 +153,9 @@ test('the blind Pi guard resolves file tool paths as Pi opens them', async (t) =
 });
 
 const REF_REFUSED =
-  'Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A';
+  /^Operation not permitted: \*-ref checkouts are blocked in blind evals, and `.+` reaches one; a checklist row that needs one is N\/A$/su;
+const refused = (reason: unknown, label: string) =>
+  assert.match(String(reason), REF_REFUSED, label);
 
 test('the blind Pi guard refuses a sibling reference and allows the checkout', async (t) => {
   const { temporary, cwd, ref, call } = await guard(t);
@@ -201,7 +203,7 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     `find ${path.dirname(ref)} -name answer.ts 2>/dev/null`,
     'find / -name answer.ts',
   ])
-    assert.equal(call('bash', { command }), REF_REFUSED, command);
+    refused(call('bash', { command }), command);
   for (const command of [
     'ls docs/own-ref && cat ./docs/own-ref/a.md && cat "$PWD/docs/own-ref/a.md"',
     `grep -rn answer ${cwd}`,
@@ -227,13 +229,28 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     assert.equal(call('bash', { command }), undefined, command);
   for (const toolName of ['read', 'write', 'edit', 'grep', 'find', 'ls']) {
     for (const file of [`${ref}/ui/answer.ts`, '../product-ref', `@${ref}`, 'link/ui', '../x-ref'])
-      assert.equal(call(toolName, { path: file }), REF_REFUSED, `${toolName} ${file}`);
+      refused(call(toolName, { path: file }), `${toolName} ${file}`);
     for (const file of ['docs/own-ref/a.md', `${cwd}/docs`, `${temporary}/x-ref/a`])
       assert.equal(call(toolName, { path: file }), undefined, `${toolName} ${file}`);
   }
   // These two search below their path; ls does not.
   for (const toolName of ['grep', 'find'])
-    assert.equal(call(toolName, { pattern: 'answer', path: '..' }), REF_REFUSED, toolName);
+    assert.match(
+      String(call(toolName, { pattern: 'answer', path: '..' })),
+      new RegExp(`\`${toolName} \\.\\.\``),
+    );
+  // The refusal names the part of the call that matched, not the whole command.
+  for (const [command, matched] of [
+    ['find / -name answer.ts', 'find /'],
+    ['cd .. && rg answer 2>/dev/null', 'rg .'],
+    ['echo ok; cat ../prod*/ui/answer.ts', '../prod*/ui/answer.ts'],
+    ['bash -lc "cd .. && rg answer"', 'bash -lc "cd .. && rg answer"'],
+    // Never what a variable holds.
+    ['cat "$REFERENCE_FIXTURE/ui/answer.ts"', '"$REFERENCE_FIXTURE/ui/answer.ts"'],
+    ['rg answer ${REFERENCE_FIXTURE}', '${REFERENCE_FIXTURE}'],
+    ['bash -c "ls $REFERENCE_FIXTURE"', '"ls $REFERENCE_FIXTURE"'],
+  ] as const)
+    assert.ok(String(call('bash', { command })).includes(`\`${matched}\``), command);
   assert.equal(call('ls', { path: '..' }), undefined);
   assert.equal(call('grep', { pattern: ref }), undefined);
 });

@@ -16,6 +16,7 @@ import {
   gatewayDrainStatus,
   isDisruptiveStep,
   machineDrainBlockers,
+  whileSlotReleases,
 } from '../core/gateway-drain.js';
 import { updateMachineMetrics } from '../fleet/node-health.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
@@ -205,6 +206,31 @@ for (const [step, reason, action] of [
       assert.deepEqual(census(), []);
     },
   );
+
+test(
+  'a restart waits for the slot releases of runs that already ended',
+  { timeout: 5000 },
+  async (t) => {
+    const hold = beginGatewayDrain({ reason: 'deploy', ttlSec: 60 });
+    t.after(() => cancelGatewayDrain(hold.holdId));
+    let finish = () => {};
+    const released = new Promise<void>((resolve) => (finish = resolve));
+    // The run's teardown wraps its own slot release: one wait, and a drain never holds it.
+    const ended = whileSlotReleases('ended-run', 'no-such-slot', () =>
+      whileSlotReleases('ended-run', 'no-such-slot', () => released),
+    );
+    assert.deepEqual(census(), ['ended-run:slot-release']);
+    assert.equal(gatewayDrainStatus().drained, false);
+    finish();
+    await ended;
+    assert.equal(gatewayDrainStatus().drained, true);
+    await assert.rejects(
+      whileSlotReleases('ended-run', 'no-such-slot', () => Promise.reject(new Error('node lost'))),
+      /node lost/,
+    );
+    assert.equal(gatewayDrainStatus().drained, true);
+  },
+);
 
 test('a run cancelled before its card settles is never held', { timeout: 5000 }, async (t) => {
   const run = runFrom(t, S.REVIEW);

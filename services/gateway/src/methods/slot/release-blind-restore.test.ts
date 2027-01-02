@@ -7,6 +7,7 @@ import { after, beforeEach, mock, test } from 'node:test';
 
 import type { Run } from '@farmslot/protocol';
 
+import { gatewayDrainStatus } from '../../core/gateway-drain.js';
 import type { BlindGitSpec } from '../../evals/blind-git.js';
 
 // TAT-4162: a failed blind trial is detached from its slot, so the operator's
@@ -281,7 +282,14 @@ test('an unowned force release restores a detached blind trial Git before resett
   // The fleet saved this verdict while the trial held the slot.
   slotRow = { ...slotRow, repo_blocker: `isolated for blind trial ${spec.runId}` };
 
-  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, () => {});
+  const releasing = slotRelease({ slotId: SLOT_ID, forceReset: true }, () => {});
+  // A gateway drain waits for a release that names no run too.
+  assert.deepEqual(
+    gatewayDrainStatus().blocking.map(({ runId, step }) => [runId, step]),
+    [[SLOT_ID, 'slot-release']],
+  );
+  const result = await releasing;
+  assert.equal(gatewayDrainStatus().drained, true);
 
   assert.deepEqual(result, { released: true });
   assert.doesNotMatch(String(slotRow.repo_blocker ?? ''), /isolated for blind trial/);

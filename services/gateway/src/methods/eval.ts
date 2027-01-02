@@ -99,12 +99,11 @@ import {
   assertProofKeepsRecipes,
   resolveTrialRecipeLibraries,
 } from '../evals/trial-recipe-libraries.js';
+import { assertTrialReviewerLaunchable, namedTrialReviewer } from '../evals/trial-reviewer.js';
 import { trialRunTransport } from '../evals/trial-transport.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
-import { resolveReviewRunnerModel } from '../review/orchestrator.js';
-import { getReviewConfig } from '../review/templates.js';
 import { isKnownRunner, resolveRequestedHarnessProfile } from '../runners/registry.js';
 import { getRun, getRunWithArchived, updateRun } from '../runs/store.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
@@ -844,13 +843,7 @@ async function startTrial(
   const trialId = trialIdFor(candidateStrategyFingerprint, trialSuffix);
   const variant = candidateVariant(candidateStrategyFingerprint, trialSuffix);
 
-  const reviewer =
-    params.reviewRunner !== undefined || params.reviewModel !== undefined
-      ? resolveReviewRunnerModel(await getReviewConfig(params.project), {
-          reviewRunner: params.reviewRunner,
-          model: params.reviewModel,
-        })
-      : undefined;
+  const reviewer = await namedTrialReviewer(params);
   const reviewOverride = trialReviewChoice(params, reviewer);
 
   assertTrialIsolationRequest(params, storedProof);
@@ -865,6 +858,7 @@ async function startTrial(
   };
   const dedupedResult = await retainedTrialStart({ ...retained, experimentManifest });
   if (dedupedResult) return dedupedResult;
+  await assertTrialReviewerLaunchable(params, reviewer);
 
   const proof = await ensureProofScrubbedCommits(storedProof, evalCase.source, referencePackage);
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));

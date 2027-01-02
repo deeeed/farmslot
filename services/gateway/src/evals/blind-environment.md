@@ -600,7 +600,8 @@ the guard merged into its one `--settings` value; `disableAllHooks` is then `fal
 the operator's user settings run in that review too.
 
 The Pi and Claude guards also refuse a call that reaches a `*-ref` directory outside the trial's
-checkout, with `Operation not permitted: *-ref checkouts are blocked in blind evals; a checklist row that needs one is N/A`. They resolve
+checkout, with `Operation not permitted: *-ref checkouts are blocked in blind evals, and <match> reaches one;
+a checklist row that needs one is N/A`. `<match>` is the part of the call that matched, such as `find /`. They resolve
 links, globs, exported variables and `cd` in a command, match the name of any `*-ref` directory
 beside the checkout, and refuse a recursive search that starts above one. A `*-ref` directory
 inside the checkout or `$TMPDIR` stays usable. The text-matching limits above apply.

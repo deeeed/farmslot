@@ -18,8 +18,12 @@ export interface DrainState {
   cancelPending?: boolean;
 }
 
-/** One in-flight disruptive pipeline step (prepare, dispatch, review, finalize/publish or complete). */
+/**
+ * One in-flight disruptive pipeline step (prepare, dispatch, review, finalize/publish or complete),
+ * the `slot-release` of a run that ended, or the `debrief` of an eval trial.
+ */
 export interface DrainBlocker {
+  /** The run, or the slot id for a slot released without one. */
   runId: string;
   step: string;
   machine?: string;
@@ -43,7 +47,7 @@ export interface GatewayDrainParams {
 }
 
 export interface GatewayDrainStatusResult extends DrainState {
-  /** No disruptive step is in flight; monitoring runs and Chat sessions never count. */
+  /** No disruptive step, slot release or debrief is in flight; monitoring runs and Chat sessions never count. */
   drained: boolean;
   blocking: DrainBlocker[];
 }

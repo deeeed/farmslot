@@ -22,6 +22,7 @@ import {
 } from '@farmslot/protocol';
 
 import { markBacklogRunObserved } from '../backlog/store.js';
+import { whileSlotReleases } from '../core/gateway-drain.js';
 import { scheduledGraphOf } from '../run-engine/stack-base.js';
 import { withTerminalTeardown } from '../run-engine/terminal-teardown-registry.js';
 import { getRun, updateRun, updateRunDurably } from '../runs/store.js';
@@ -265,11 +266,15 @@ export function terminalTransitionDeps(request: TerminalTransitionRequest): RunT
 export async function routeTerminalRunTransition(
   request: TerminalTransitionRequest,
 ): Promise<RunTransitionResult | null> {
-  try {
-    return await routeRunTransition(
+  const route = () =>
+    routeRunTransition(
       { kind: request.kind, runId: request.runId, actor: request.actor },
       terminalTransitionDeps(request),
     );
+  // From the terminal write on: a restart between that and the teardown would strand the slot.
+  const slotId = request.collaborators.cleanupSlot ? getRun(request.runId)?.slotId : undefined;
+  try {
+    return await (slotId ? whileSlotReleases(request.runId, slotId, route) : route());
   } catch (error) {
     if (error instanceof RunTransitionRefusedError) {
       console.log(

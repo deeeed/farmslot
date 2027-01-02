@@ -1,0 +1,6 @@
+- A review whose runner differs from the run's resolves its own effort instead of inheriting the worker's.
+- `eval.trial.start` refuses a blind reviewer whose runner, model and effort cannot launch, before the trial is dispatched.
+- An eval trial that fails in review keeps its slot and frozen output, so the review can be replayed.
+- `eval.trial.debrief` ends as `failed` with a redacted reason when redaction refuses its text, instead of staying `queued`.
+- A blind eval's refusal of a `*-ref` checkout names the part of the command that matched.
+- A gateway drain waits for the slot releases of ended runs and for a debrief in progress.

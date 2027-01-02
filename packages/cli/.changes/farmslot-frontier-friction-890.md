@@ -1,0 +1,1 @@
+- `farmslot task mark` accepts `<step> --detach` and `status <step>` for checks that outlast one shell call.

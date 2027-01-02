@@ -1,0 +1,1 @@
+- `checklist mark <task-dir> <step> --detach` stays in the background on a finished run too.

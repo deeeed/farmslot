@@ -32,6 +32,7 @@ const {
 } = require('./no-rerun-decision.cjs');
 const proofArtifacts = require('./proof-artifacts.cjs');
 const checklistOrder = require('./checklist-order.cjs');
+const { otherRunEvidence } = require('./evidence-selection.cjs');
 const { resolveChecklistTarget } = require('./checklist-target.cjs');
 const { acceptanceContractIssues, readAcceptanceLedger } = require('./acceptance-ledger.cjs');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1026,6 +1027,32 @@ function parseManifest() {
   return { manifest, refs: result.refs };
 }
 
+/** A capture of another run than the selected one settles with a manifest edit, like late proof. */
+function checkManifestRun() {
+  const manifests = new Set(
+    ['artifacts/evidence-manifest.json'].flatMap((file) => [file, publicationArtifactPath(file)]),
+  );
+  for (const file of manifests) {
+    // Read as named: fileExists and readText would resolve both names to the selected run's own.
+    const source = path.join(taskDir, file);
+    if (!existsSync(source)) continue;
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(source, 'utf8'));
+    } catch {
+      continue; // parseManifest, or the mark that runs this check, reports invalid JSON.
+    }
+    try {
+      for (const issue of otherRunEvidence(taskDir, manifest, path.posix.dirname(file))) {
+        issues.push(issue);
+        recoverableIssues.add(issue);
+      }
+    } catch (error) {
+      issues.push(`${file}: cannot be checked against the selected run (${error.message})`);
+    }
+  }
+}
+
 /** Direct guard evaluation for fast unit testing without per-case Node startup overhead. */
 export function evaluateArtifactContractGuards(targetTaskDir, options = {}) {
   const prevTaskDir = taskDir;
@@ -1135,6 +1162,8 @@ if (isMain) {
     validateRecipeQualityArtifact();
 
     const parsed = parseManifest();
+    // QA collects one run per scenario, so its evidence spans runs by design.
+    if (terminalContract?.flowType !== 'qa') checkManifestRun();
     const coverage = readText('artifacts/recipe-coverage.md');
     if (coverage && /\|\s*(visual|mixed)\s*\|/i.test(coverage)) {
       const refCount = parsed?.refs?.size ?? 0;

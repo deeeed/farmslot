@@ -12,7 +12,7 @@ import {
 import { appendDecisionHistoryFile, decisionHistoryFile } from '@farmslot/run-bundle';
 
 import { assertPRRunActivation } from '../../backlog/pr-admission.js';
-import { wakeRunWaiters } from '../../core/gateway-drain.js';
+import { wakeRunWaiters, whileSlotReleases } from '../../core/gateway-drain.js';
 import { invalidateLiveRecipeContextMemo } from '../../live-recipe/context.js';
 import { invalidateRecipeRunGroupCache } from '../../methods/filesystem.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
@@ -348,7 +348,7 @@ export async function timeRunSlotRelease<T extends { released: boolean }>(
     | undefined,
 ): Promise<T> {
   const startedAt = Date.now();
-  const result = await release();
+  const result = await whileSlotReleases(runId, slotId, release);
   if (result.released && getRun(runId))
     updateRun(runId, {
       slotRelease: {

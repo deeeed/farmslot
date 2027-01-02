@@ -1,0 +1,1 @@
+- The task directory contract and CLI reference describe `mark N --detach`, `mark status N` and the new mark and evidence guards.

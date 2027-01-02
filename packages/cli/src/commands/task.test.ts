@@ -286,6 +286,8 @@ test('current SDK operator, child and completion grammar forwards without aliase
     ],
     ['sub', 'child', 'complete', '--report', 'artifacts/child.md'],
     ['complete', '--no-review'],
+    ['5', '--detach'],
+    ['status', '5'],
   ]) {
     const program = cli();
     const mark = program.commands
@@ -298,7 +300,7 @@ test('current SDK operator, child and completion grammar forwards without aliase
     await program.parseAsync(['task', 'mark', 'task-dir', ...args], { from: 'user' });
     assert.equal(forwarded[0], 'task-dir');
     assert.equal(forwarded[1], args[0]);
-    for (const flag of ['--who', '--report', '--no-review'])
+    for (const flag of ['--who', '--report', '--no-review', '--detach'])
       assert.equal(forwarded.includes(flag), args.includes(flag));
     if (args.includes('--var'))
       assert.deepEqual(

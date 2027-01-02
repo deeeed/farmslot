@@ -27,6 +27,17 @@ const hostOnly = new Set([
   '--library',
 ]);
 
+const MARK_COMMANDS = new Set([
+  'start',
+  'status',
+  'complete',
+  'no-change',
+  'blocked',
+  'sub',
+  'wait',
+  'resume',
+]);
+
 /** Preserve task helper flags while consuming root binding controls once. */
 export function taskHelperArgv(command: Command, includePlatform = false): string[] {
   const argv = projectCommandInvocation(command, {}).argv;
@@ -270,13 +281,10 @@ export function registerTaskCommand(program: Command): void {
       .argument('<task-dir>')
       .addArgument(
         new Argument('<step>').argParser((step: string) => {
-          if (
-            ['start', 'complete', 'no-change', 'blocked', 'sub', 'wait', 'resume'].includes(step) ||
-            (Number.isInteger(Number(step)) && Number(step) >= 1)
-          )
+          if (MARK_COMMANDS.has(step) || (Number.isInteger(Number(step)) && Number(step) >= 1))
             return step;
           throw new InvalidArgumentError(
-            'Use start, a positive step number, complete, no-change, blocked, sub, wait or resume.',
+            'Use start, a positive step number, status, complete, no-change, blocked, sub, wait or resume.',
           );
         }),
       )
@@ -302,7 +310,7 @@ export function registerTaskCommand(program: Command): void {
     '--allow-empty',
   ])
     mark.option(flag);
-  for (const flag of ['--step <number>', '--from <path>']) mark.option(flag);
+  for (const flag of ['--step <number>', '--from <path>', '--detach']) mark.option(flag);
   mark.option('--var <key=value>', 'Subtask template variable', collectRecipeOption, []);
   const closeout = recipeProjectOptions(
     task

@@ -84,6 +84,20 @@ test('a run held for a result decision is active, not working, and labelled for 
   assert.equal(view.activityLabel, 'Needs decision');
 });
 
+test('only a failed REVIEW that froze a trial output holds the slot', () => {
+  const review: RunStep = {
+    name: 'review',
+    status: 'failed',
+    outputs: { frozenReviewRefusal: { firstOutputCapturedAt: '2026-12-30T10:00:00.000Z' } },
+  };
+  assert.equal(refusedCompletionStep({ status: 'failed', steps: [review] }), review);
+  assert.equal(
+    refusedCompletionStep({ status: 'failed', steps: [{ ...review, outputs: {} }] }),
+    undefined,
+  );
+  assert.equal(refusedCompletionStep({ status: 'needs-decision', steps: [review] }), undefined);
+});
+
 test('an accepted result succeeds and a closed one does not, whatever the worker outcome', () => {
   const receipt = (action: ResultDecisionReceipt['action']): ResultDecisionReceipt => ({
     action,
