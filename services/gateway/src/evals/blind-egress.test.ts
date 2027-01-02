@@ -487,7 +487,13 @@ test('node egress guard allows mock-socket HTTP while blocking passthrough, over
         s._handle.connect = () => { s.destroy(); res(); return 0; };
         realConnect.call(s, { host: 'kyc-api.dev-api.cx.metamask.io', port: 443, lookup: mockLookup });
       });
-      // Legitimate socket reuse after close stays allowed for loopback.
+      // Legitimate socket reuse after close works for loopback -> denied -> loopback, and
+      // promisified dns.lookupService keeps returning { hostname, service }.
+      const dns = require('node:dns');
+      const util = require('node:util');
+      const svc = await util.promisify(dns.lookupService)('127.0.0.1', 80);
+      assert.equal(typeof svc.hostname, 'string');
+      assert.equal(typeof svc.service, 'string');
       const reused = new net.Socket();
       reused.resume();
       const hitLocal = () => new Promise((res, rej) => {
@@ -545,6 +551,38 @@ test('node egress guard allows mock-socket HTTP while blocking passthrough, over
       await expectBlocked(() => net.connect({ host: 'github.com', port: 443, lookup: (h, o, cb) => dns.lookup(h, o, cb) }), 'github\\\\.com');
       await expectBlocked(() => net.connect({ host: 'api.github.com', port: 443, lookup: (_h, _o, cb) => process.nextTick(() => cb(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }))) }), 'api\\\\.github\\\\.com');
       await assert.rejects(() => dns.promises.lookup('dns-denied.test'), { code: 'EACCES' });
+      // All four reverse DNS entry points stay behind policy.
+      await assert.rejects(() => new Promise((r, j) => dns.reverse('198.51.100.5', (e, v) => e ? j(e) : r(v))), { code: 'EACCES' });
+      await assert.rejects(() => new Promise((r, j) => new dns.Resolver().reverse('198.51.100.6', (e, v) => e ? j(e) : r(v))), { code: 'EACCES' });
+      await assert.rejects(() => dns.promises.reverse('198.51.100.7'), { code: 'EACCES' });
+      await assert.rejects(() => new dns.promises.Resolver().reverse('198.51.100.8'), { code: 'EACCES' });
+      // Reuse cycle local -> denied -> local emits EACCES and allows subsequent loopback connect.
+      const cycle = new net.Socket();
+      cycle.resume();
+      const hitLocal = () => new Promise((res, rej) => {
+        cycle.once('error', rej);
+        cycle.once('connect', () => cycle.end('GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n'));
+        cycle.once('close', () => res());
+        cycle.connect({ host: '127.0.0.1', port: ${port} });
+      });
+      await hitLocal();
+      await expectBlocked(() => { cycle.connect({ host: 'reuse-denied.test', port: 80 }); return cycle; }, 'reuse-denied\\\\.test');
+      await hitLocal();
+      // Delayed lookup callback from a closed localhost attempt cannot hijack a reused allowlisted attempt.
+      const stale = new net.Socket();
+      let staleCb;
+      await new Promise((res) => {
+        stale.once('close', res);
+        stale.connect({ host: 'localhost', port: 80, autoSelectFamily: false, lookup: (_h, _o, cb) => { staleCb = cb; } });
+        stale.destroy();
+      });
+      let staleEvents = [];
+      stale.on('error', (e) => staleEvents.push(e.code));
+      stale.connect({ host: 'allowed.example.test', port: 443, autoSelectFamily: false, lookup: (_h, _o, cb) => setImmediate(() => cb(Object.assign(new Error('nope'), { code: 'ENOTFOUND' }))) });
+      staleCb(null, '192.0.2.1', 4);
+      await new Promise((res) => setTimeout(res, 25));
+      stale.destroy();
+      assert.deepEqual(staleEvents, ['ENOTFOUND']);
       // Mock-socket interceptor delegating an unmatched HTTP request to a real passthrough socket stays blocked.
       const realConnect = net.Socket.prototype.connect;
       const mockLookup = (_h, o, cb) => {
@@ -597,6 +635,11 @@ test('node egress guard allows mock-socket HTTP while blocking passthrough, over
     'github.com',
     'api.github.com',
     'dns-denied.test',
+    '198.51.100.5',
+    '198.51.100.6',
+    '198.51.100.7',
+    '198.51.100.8',
+    'reuse-denied.test',
     'passthrough-denied.test',
   ]) {
     assert.equal(count(egressLines, `node denied_host ${host}`), 1, `egress log count for ${host}`);

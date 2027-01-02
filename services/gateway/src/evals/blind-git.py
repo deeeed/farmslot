@@ -355,6 +355,7 @@ if (!globalThis[GUARD_KEY]) {
     'resolveSrv',
     'resolveTlsa',
     'resolveTxt',
+    'reverse',
   ];
 
   function loadAllowlist() {
@@ -460,9 +461,16 @@ if (!globalThis[GUARD_KEY]) {
       if (state) state.logged = true;
       recordDenied(safeHost);
     }
+    if (state && state.denialScheduled) return;
+    if (state) state.denialScheduled = true;
     const err = makeDeniedError(safeHost, safeHost);
     process.nextTick(() => {
-      if (!socket.destroyed) socket.destroy(err);
+      if (state && socketStates.get(socket) === state) state.active = false;
+      if (!socket.destroyed) {
+        socket.destroy(err);
+      } else {
+        socket.emit('error', err);
+      }
     });
   }
 
@@ -507,8 +515,13 @@ if (!globalThis[GUARD_KEY]) {
   guardCallbackDns(dns, 'lookupService');
   guardPromiseDns(dns.promises, 'lookup');
   guardPromiseDns(dns.promises, 'lookupService');
-  if (util.promisify && util.promisify.custom && dns.lookup && dns.promises && dns.promises.lookup) {
-    dns.lookup[util.promisify.custom] = dns.promises.lookup;
+  if (util.promisify && util.promisify.custom) {
+    if (dns.lookup && dns.promises && dns.promises.lookup) {
+      dns.lookup[util.promisify.custom] = dns.promises.lookup;
+    }
+    if (dns.lookupService && dns.promises && dns.promises.lookupService) {
+      dns.lookupService[util.promisify.custom] = dns.promises.lookupService;
+    }
   }
   for (const name of DNS_RESOLVE_METHODS) {
     guardCallbackDns(dns, name);
@@ -526,7 +539,20 @@ if (!globalThis[GUARD_KEY]) {
       }
       return [nextNormalized, ...args.slice(1)];
     }
-    return [{ ...args[0], lookup: wrappedLookup }, ...args.slice(1)];
+    if (typeof args[0] === 'object' && args[0] !== null) {
+      return [{ ...args[0], lookup: wrappedLookup }, ...args.slice(1)];
+    }
+    if (
+      typeof args[0] === 'number' ||
+      (typeof args[0] === 'string' && !Number.isNaN(Number(args[0])))
+    ) {
+      const opts = { port: Number(args[0]), lookup: wrappedLookup };
+      if (typeof args[1] === 'string') opts.host = args[1];
+      const cb =
+        typeof args[1] === 'function' ? args[1] : typeof args[2] === 'function' ? args[2] : undefined;
+      return cb ? [opts, cb] : [opts];
+    }
+    return args;
   }
 
   // Guard the native TCP handle prototype used by both net.Socket and TLSSocket._handle._parent.
@@ -583,12 +609,72 @@ if (!globalThis[GUARD_KEY]) {
   }
 
   function startAttempt(socket, mode, safeHost) {
-    const state = { attemptId: ++nextAttemptId, mode, safeHost, logged: false, active: true };
+    const state = {
+      attemptId: ++nextAttemptId,
+      mode,
+      safeHost,
+      logged: false,
+      denialScheduled: false,
+      active: true,
+    };
     socketStates.set(socket, state);
     socket.prependOnceListener('close', () => {
       if (socketStates.get(socket) === state) state.active = false;
     });
     return state;
+  }
+
+  function createAttemptLookup(socket, state, baseLookup, requireLoopback) {
+    const attemptId = state.attemptId;
+    return function blindAttemptLookup(hostname, dnsOptions, callback) {
+      let opts = dnsOptions;
+      let cb = callback;
+      if (typeof opts === 'function') {
+        cb = opts;
+        opts = {};
+      }
+      let settled = false;
+      try {
+        return baseLookup.call(this, hostname, opts, (err, address, family) => {
+          if (settled) return;
+          settled = true;
+          const current = socketStates.get(socket);
+          if (!current || !current.active || current.attemptId !== attemptId || socket.destroyed) {
+            return;
+          }
+          if (err) {
+            if (state.mode === 'denied') {
+              if (err[ALREADY_LOGGED] === state.safeHost) current.logged = true;
+              denySocket(socket, state.safeHost, current);
+              return;
+            }
+            return cb(err);
+          }
+          if (requireLoopback) {
+            const addresses = Array.isArray(address)
+              ? address.map((entry) =>
+                  entry && typeof entry === 'object' ? entry.address : entry,
+                )
+              : [address];
+            if (addresses.length === 0 || addresses.some((addr) => !isLoopbackHost(addr))) {
+              const deniedAddr = addresses.find((addr) => !isLoopbackHost(addr));
+              const deniedHost =
+                state.mode === 'denied' ? state.safeHost : toSafeHost(deniedAddr || hostname);
+              denySocket(socket, deniedHost, current);
+              return;
+            }
+          }
+          return cb(null, address, family);
+        });
+      } catch (err) {
+        if (state.mode === 'denied') {
+          if (err && err[ALREADY_LOGGED] === state.safeHost) state.logged = true;
+          denySocket(socket, state.safeHost, state);
+          return;
+        }
+        throw err;
+      }
+    };
   }
 
   const originalConnect = net.Socket.prototype.connect;
@@ -607,6 +693,7 @@ if (!globalThis[GUARD_KEY]) {
         prev.mode = 'denied';
         prev.safeHost = safeHost;
         prev.logged = false;
+        prev.denialScheduled = false;
         denySocket(this, safeHost, prev);
         return this;
       }
@@ -615,14 +702,23 @@ if (!globalThis[GUARD_KEY]) {
 
     if (!target.local && target.host) {
       const normalized = normalizeHost(target.host);
+      const isIpLiteral = net.isIP(normalized) !== 0;
+      const explicitLookup =
+        target.options && typeof target.options.lookup === 'function'
+          ? target.options.lookup
+          : null;
+
       if (hostAllowed(normalized, allowlist)) {
-        const state = startAttempt(
-          this,
-          isLoopbackHost(normalized) ? 'loopback' : 'allowed-remote',
-          normalized,
-        );
+        const isLoopback = isLoopbackHost(normalized);
+        const state = startAttempt(this, isLoopback ? 'loopback' : 'allowed-remote', normalized);
+        const nextArgs = isIpLiteral
+          ? args
+          : withWrappedLookup(
+              args,
+              createAttemptLookup(this, state, explicitLookup || dns.lookup, isLoopback),
+            );
         try {
-          return originalConnect.apply(this, args);
+          return originalConnect.apply(this, nextArgs);
         } catch (err) {
           state.active = false;
           throw err;
@@ -630,13 +726,9 @@ if (!globalThis[GUARD_KEY]) {
       }
 
       const safeHost = toSafeHost(normalized);
-      const isIpLiteral = net.isIP(normalized) !== 0;
       const customLookup =
-        target.options &&
-        typeof target.options.lookup === 'function' &&
-        target.options.lookup !== dns.lookup &&
-        target.options.lookup !== origDnsLookup
-          ? target.options.lookup
+        explicitLookup && explicitLookup !== dns.lookup && explicitLookup !== origDnsLookup
+          ? explicitLookup
           : null;
 
       const state = startAttempt(this, 'denied', safeHost);
@@ -647,54 +739,12 @@ if (!globalThis[GUARD_KEY]) {
         return this;
       }
 
-      if (!isIpLiteral && customLookup) {
-        const socket = this;
-        const attemptId = state.attemptId;
-        const guardedLookup = function blindGuardedLookup(hostname, dnsOptions, callback) {
-          let opts = dnsOptions;
-          let cb = callback;
-          if (typeof opts === 'function') {
-            cb = opts;
-            opts = {};
-          }
-          let settled = false;
-          try {
-            return customLookup.call(this, hostname, opts, (err, address, family) => {
-              if (settled) return;
-              settled = true;
-              const current = socketStates.get(socket);
-              if (!current || current.attemptId !== attemptId || socket.destroyed) return;
-              if (err) {
-                if (err[ALREADY_LOGGED] === safeHost) current.logged = true;
-                denySocket(socket, safeHost, current);
-                return;
-              }
-              const addresses = Array.isArray(address)
-                ? address.map((entry) =>
-                    entry && typeof entry === 'object' ? entry.address : entry,
-                  )
-                : [address];
-              if (addresses.length === 0 || addresses.some((addr) => !isLoopbackHost(addr))) {
-                denySocket(socket, safeHost, current);
-                return;
-              }
-              return cb(null, address, family);
-            });
-          } catch (err) {
-            if (err && err[ALREADY_LOGGED] === safeHost) state.logged = true;
-            denySocket(socket, safeHost, state);
-          }
-        };
-        try {
-          return originalConnect.apply(this, withWrappedLookup(args, guardedLookup));
-        } catch (err) {
-          state.active = false;
-          throw err;
-        }
-      }
-
+      const nextArgs =
+        !isIpLiteral && customLookup
+          ? withWrappedLookup(args, createAttemptLookup(this, state, customLookup, true))
+          : args;
       try {
-        return originalConnect.apply(this, args);
+        return originalConnect.apply(this, nextArgs);
       } catch (err) {
         state.active = false;
         throw err;
@@ -702,8 +752,13 @@ if (!globalThis[GUARD_KEY]) {
     }
 
     const state = startAttempt(this, 'loopback', '');
+    const explicitLookup =
+      target.options && typeof target.options.lookup === 'function' ? target.options.lookup : null;
+    const nextArgs = target.local
+      ? args
+      : withWrappedLookup(args, createAttemptLookup(this, state, explicitLookup || dns.lookup, true));
     try {
-      return originalConnect.apply(this, args);
+      return originalConnect.apply(this, nextArgs);
     } catch (err) {
       state.active = false;
       throw err;
