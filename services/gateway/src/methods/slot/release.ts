@@ -79,7 +79,10 @@ import {
   withTerminalTeardown,
 } from '../../run-engine/terminal-teardown-registry.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
-import { clearConsecutivePidBlock } from '../../run-lifecycle/cleanup-hold.js';
+import {
+  clearConsecutivePidBlock,
+  resetOccupiedHoldBackoff,
+} from '../../run-lifecycle/cleanup-hold.js';
 import { assertCheckoutSettled } from '../../run-lifecycle/lead-close-fence.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
 import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
@@ -215,7 +218,6 @@ export async function slotRelease(
   if (options?.restartRunId !== undefined && options.restartRunId !== params.expectedRunId) {
     throw new Error('Restart release must be bound to its run owner');
   }
-  const { resetOccupiedHoldBackoff } = await import('../../run-lifecycle/stale-hold-reclaim.js');
   resetOccupiedHoldBackoff(params.slotId);
   clearConsecutivePidBlock(params.slotId);
   const key = releaseCoalesceKey(params, options);

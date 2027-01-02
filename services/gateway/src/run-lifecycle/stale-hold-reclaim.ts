@@ -13,35 +13,25 @@ import { slotMountConfirmed } from '../fleet/slot-storage.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 import { getRunWithArchived, runRecordAbsent } from '../runs/store.js';
 
-import { cleanupHoldRunId, clearConsecutivePidBlock, holdAwaitingMount } from './cleanup-hold.js';
+import {
+  cleanupHoldRunId,
+  clearConsecutivePidBlock,
+  holdAwaitingMount,
+  type OccupiedHoldBackoffState,
+  occupiedHoldDemandRecheckAt,
+  occupiedHoldStates,
+  resetOccupiedHoldBackoff,
+} from './cleanup-hold.js';
 import { reclaimRunlessHold, retryOccupiedRunSlot } from './slot-teardown.js';
+
+export { resetOccupiedHoldBackoff };
 
 export const OCCUPIED_HOLD_BACKOFF_MIN_MS = 5 * 60_000;
 export const OCCUPIED_HOLD_BACKOFF_MAX_MS = 60 * 60_000;
 export const DEMAND_RECHECK_MIN_MS = 10_000;
 
-interface OccupiedHoldBackoffState {
-  key: string;
-  nextAttemptAt: number;
-  backoffMs: number;
-}
-
-const occupiedHoldStates = new Map<string, OccupiedHoldBackoffState>();
-const demandRecheckAt = new Map<string, number>();
-
 function occupiedHoldKey(runId: string | undefined, heldReason: string | null): string {
   return `${runId ?? ''}\0${heldReason ?? ''}`;
-}
-
-/** Reset per-slot exponential backoff (on manual release, mount recovery, or tests). */
-export function resetOccupiedHoldBackoff(slotId?: string): void {
-  if (slotId === undefined) {
-    occupiedHoldStates.clear();
-    demandRecheckAt.clear();
-  } else {
-    occupiedHoldStates.delete(slotId);
-    demandRecheckAt.delete(slotId);
-  }
 }
 
 /**
@@ -56,9 +46,9 @@ export async function requestOccupiedHoldRecheck(
   const nowMs = now();
   const state = occupiedHoldStates.get(slotId);
   if (!state || nowMs >= state.nextAttemptAt) return false;
-  const last = demandRecheckAt.get(slotId);
+  const last = occupiedHoldDemandRecheckAt.get(slotId);
   if (last !== undefined && nowMs - last < DEMAND_RECHECK_MIN_MS) return false;
-  demandRecheckAt.set(slotId, nowMs);
+  occupiedHoldDemandRecheckAt.set(slotId, nowMs);
   return reconcileOccupiedHold(slotId, now, { force: true });
 }
 

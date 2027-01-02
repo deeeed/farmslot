@@ -53,6 +53,27 @@ interface ConsecutivePidBlockEntry {
 
 const consecutivePidBlocks = new Map<string, ConsecutivePidBlockEntry>();
 
+export interface OccupiedHoldBackoffState {
+  key: string;
+  nextAttemptAt: number;
+  backoffMs: number;
+}
+
+/** Shared in-memory per-slot backoff state for `reconcileOccupiedHold` (cleared on slot release). */
+export const occupiedHoldStates = new Map<string, OccupiedHoldBackoffState>();
+export const occupiedHoldDemandRecheckAt = new Map<string, number>();
+
+/** Reset per-slot exponential backoff (on manual release, mount recovery, or tests). */
+export function resetOccupiedHoldBackoff(slotId?: string): void {
+  if (slotId === undefined) {
+    occupiedHoldStates.clear();
+    occupiedHoldDemandRecheckAt.clear();
+  } else {
+    occupiedHoldStates.delete(slotId);
+    occupiedHoldDemandRecheckAt.delete(slotId);
+  }
+}
+
 /** Reset consecutive identical-PID block tracking (one slot or all slots in tests). */
 export function clearConsecutivePidBlock(slotId?: string): void {
   if (slotId === undefined) consecutivePidBlocks.clear();
