@@ -215,4 +215,53 @@ test('validateReviewSelection and run.create reject invalid project review selec
       ),
     /Unsupported review effort for antigravity: high/,
   );
+
+  // Loaded loadProjectConfig shape: review: { enabled: true } populates undefined keys that must
+  // not overwrite invalid defaults['review-pr'].
+  const projectWithLoadedEmptyReview: NonNullable<ProjectConfig> = {
+    ...projectWithInvalidReviewDefault,
+    review: {
+      runner: undefined,
+      model: undefined,
+      effort: undefined,
+      mode: undefined,
+    },
+  };
+  await assert.rejects(
+    () =>
+      resolveRunnerModelAndFollowUp(
+        params({ runner: 'claude', model: 'opus' }),
+        projectWithLoadedEmptyReview,
+      ),
+    /Unsupported review effort for antigravity: high/,
+  );
+
+  // review-pr with an explicit valid worker is not rejected for an unused invalid project.review
+  // or defaults['review-pr'].
+  const explicitReviewPr = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42', runner: 'claude', model: 'opus' }),
+    projectWithInvalidReview,
+  );
+  assert.equal(explicitReviewPr.runner, 'claude');
+  const explicitReviewPrWithBadDefault = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42', runner: 'claude', model: 'opus' }),
+    projectWithInvalidReviewDefault,
+  );
+  assert.equal(explicitReviewPrWithBadDefault.runner, 'claude');
+
+  // review-pr without an explicit worker validates its effective defaults['review-pr'] worker,
+  // while ignoring unused project.review when defaults['review-pr'] is absent.
+  await assert.rejects(
+    () =>
+      resolveRunnerModelAndFollowUp(
+        params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42' }),
+        projectWithInvalidReviewDefault,
+      ),
+    /Unsupported review effort for antigravity: high/,
+  );
+  const implicitReviewPrUnusedReview = await resolveRunnerModelAndFollowUp(
+    params({ flowType: 'review-pr', ticketOrPr: 'owner/repo#42' }),
+    projectWithInvalidReview,
+  );
+  assert.equal(implicitReviewPrUnusedReview.flowType, 'review-pr');
 });

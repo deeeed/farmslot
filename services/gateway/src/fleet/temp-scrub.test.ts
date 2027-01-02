@@ -14,6 +14,7 @@ import {
   parseTempScratchDeleteOutput,
   parseTempScrubOutput,
 } from './temp-scrub.js';
+import { PY_TRASH_REMOVE_AT } from './temp-scrub-trash.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -522,4 +523,84 @@ test('temp/.trash refuses symlinks, preexisting repos with external worktrees, a
     ),
   );
   assert.equal(existsSync(path.join(bareExtWt, '.git')), true);
+});
+
+test('FD-pinned trash removal ignores temp/.trash swaps after enumeration and deletes original read-only entries', async (t) => {
+  const { parent, repo } = await slotWith([
+    'temp/.trash/victim/sub/answer.txt',
+    'decoy/victim/sub/keep.txt',
+    'temp/tasks/feat/ro-task/ro-dir/file.txt',
+  ]);
+  const roDir = path.join(repo, 'temp/tasks/feat/ro-task/ro-dir');
+  const roFile = path.join(roDir, 'file.txt');
+  const origSub = path.join(repo, 'temp/.trash/victim/sub');
+  t.after(async () => {
+    for (const p of [roDir, origSub, path.join(repo, 'temp/.trash-moved/victim/sub')]) {
+      if (existsSync(p)) await chmod(p, 0o755);
+    }
+    await rm(parent, { recursive: true, force: true });
+  });
+
+  // Make the original entry inside .trash read-only so permission-retry via pinned fd is exercised.
+  await chmod(path.join(origSub, 'answer.txt'), 0o444);
+  await chmod(origSub, 0o555);
+
+  // Simulate swapping temp/.trash after opening + enumerating the pinned fd and before removal.
+  // Both prepare_trash_root and spawn_trash_reaper use PY_TRASH_REMOVE_AT relative to the pinned fd.
+  const swapScript = [
+    'import os, stat, sys',
+    ...PY_TRASH_REMOVE_AT,
+    'repo = sys.argv[1]',
+    'temp = os.path.join(repo, "temp")',
+    'trash = os.path.join(temp, ".trash")',
+    'moved = os.path.join(temp, ".trash-moved")',
+    'decoy = os.path.join(repo, "decoy")',
+    'fd = os.open(trash, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)',
+    'try:',
+    '    names = sorted(os.listdir(fd))',
+    '    os.rename(trash, moved)',
+    '    os.rename(decoy, trash)',
+    '    for name in names:',
+    '        st = os.lstat(name, dir_fd=fd)',
+    '        if stat.S_ISDIR(st.st_mode): remove_tree_at(fd, name)',
+    '        else: unlink_at(fd, name)',
+    'finally:',
+    '    os.close(fd)',
+  ].join('\n');
+  await execFileAsync('python3', ['-c', swapScript, repo], { env: gitEnv });
+
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash/victim/sub/keep.txt')),
+    true,
+    'decoy swapped into temp/.trash after enumeration must remain untouched',
+  );
+  assert.equal(
+    existsSync(path.join(repo, 'temp/.trash-moved/victim')),
+    false,
+    'original read-only task inside the pinned fd must be deleted and not survive under the renamed dir',
+  );
+
+  // Also verify buildTempScrubCommand never uses path-based remove_tree inside trash helpers
+  // and cleanly reaps a read-only old task directory asynchronously.
+  await rm(path.join(repo, 'temp/.trash'), { recursive: true, force: true });
+  await rm(path.join(repo, 'temp/.trash-moved'), { recursive: true, force: true });
+  await chmod(roFile, 0o444);
+  await chmod(roDir, 0o555);
+  const cmd = buildTempScrubCommand({ repo, keep: [], taskRoot: 'temp/tasks' });
+  const trashHelperSection = cmd.slice(
+    cmd.indexOf('def prepare_trash_root():'),
+    cmd.indexOf('def remove_scrubbed_dir(path):'),
+  );
+  assert.equal(
+    trashHelperSection.includes('remove_tree('),
+    false,
+    'prepare_trash_root and spawn_trash_reaper must not call path-based remove_tree',
+  );
+  const roRes = parseTempScrubOutput(await run(cmd));
+  assert.deepEqual(roRes.refused, []);
+  const deadline = Date.now() + 3_000;
+  while (existsSync(path.join(repo, 'temp/.trash')) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(existsSync(path.join(repo, 'temp/.trash')), false);
 });

@@ -91,12 +91,20 @@ export function validateReviewSequenceCompatibility(
   }
 }
 
-const REVIEWED_FLOWS: ReadonlySet<FlowType> = new Set([
-  'dev',
-  'fix-bug',
-  'review-pr',
-  'update-branch',
-]);
+const AUTOMATIC_REVIEW_FLOWS: ReadonlySet<FlowType> = new Set(['dev', 'fix-bug', 'update-branch']);
+
+function definedReviewFields(
+  review: NonNullable<ProjectConfig>['review'] | undefined,
+): NonNullable<ProjectConfig>['review'] | undefined {
+  if (!review) return undefined;
+  const defined: NonNullable<NonNullable<ProjectConfig>['review']> = {
+    ...(review.runner !== undefined ? { runner: review.runner } : {}),
+    ...(review.model !== undefined ? { model: review.model } : {}),
+    ...(review.effort !== undefined ? { effort: review.effort } : {}),
+    ...(review.mode !== undefined ? { mode: review.mode } : {}),
+  };
+  return Object.keys(defined).length > 0 ? defined : undefined;
+}
 
 /** Shift-left validation of the project's effective review selection when a run will invoke it. */
 export function validateProjectReviewConfigSelection(
@@ -105,14 +113,32 @@ export function validateProjectReviewConfigSelection(
     RunCreateParams,
     | 'flowType'
     | 'mode'
+    | 'runner'
+    | 'model'
+    | 'effort'
     | 'devInteractiveProfile'
     | 'completionPolicy'
     | 'pipelineReview'
     | 'reviewSequence'
   >,
 ): void {
+  // review-pr has no automatic REVIEW step and uses executeReviewGate; its review IS the
+  // worker. Explicit workers are already validated above; only validate defaults['review-pr']
+  // when the caller omitted an explicit worker runner.
+  if (params.flowType === 'review-pr') {
+    if (params.runner) return;
+    const fallback = projectConfig?.defaults?.['review-pr'];
+    if (!fallback?.runner) return;
+    validateReviewSelection({
+      runner: fallback.runner,
+      model: params.model ?? fallback.model ?? null,
+      effort: params.effort ?? fallback.effort ?? null,
+      mode: 'cold',
+    });
+    return;
+  }
   if (params.reviewSequence?.length) return;
-  if (!REVIEWED_FLOWS.has(params.flowType)) return;
+  if (!AUTOMATIC_REVIEW_FLOWS.has(params.flowType)) return;
   if (params.pipelineReview === 'none' || pipelineReviewOffReason(params)) return;
   const effectiveProfile =
     params.flowType === 'dev' && params.mode === 'interactive'
@@ -126,8 +152,16 @@ export function validateProjectReviewConfigSelection(
     })
   )
     return;
-  if (!projectConfig?.review && !projectConfig?.defaults?.['review-pr']) return;
-  const effective = resolveReviewDispatchDefaults(projectConfig, 'review-pr');
+  const review = definedReviewFields(projectConfig?.review);
+  if (!review && !projectConfig?.defaults?.['review-pr']) return;
+  const effective = resolveReviewDispatchDefaults(
+    {
+      name: projectConfig?.name ?? '',
+      defaults: projectConfig?.defaults,
+      ...(review ? { review } : {}),
+    },
+    'review-pr',
+  );
   if (!effective.runner || effective.runner === 'same') return;
   validateReviewSelection({
     runner: effective.runner,

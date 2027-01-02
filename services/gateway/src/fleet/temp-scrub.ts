@@ -79,7 +79,7 @@ export const PY_REMOVE = [
   '    shutil.rmtree(path, onerror=lambda op, name, exc: retry_removal(op, name, exc[1]))',
 ];
 
-const PY_TRASH_REAP = buildPyTrashReapLines(PY_REMOVE);
+const PY_TRASH_REAP = buildPyTrashReapLines();
 
 /**
  * Delete everything under the slot's `temp/` except the checkout-relative `keep` paths and

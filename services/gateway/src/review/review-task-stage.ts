@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -73,10 +72,10 @@ export async function needsReviewTaskCopy(
     .filter(Boolean);
   if (expected.length > DIRECT_ARTIFACT_CHECK_LIMIT) return true;
   const pathsToCheck = expected.length ? expected : ['artifacts/harness-provenance.json'];
-  const localRepoExists = isLocal(vars.host, vars.machine) && existsSync(vars.remoteRepo);
+  const localSlot = isLocal(vars.host, vars.machine);
   for (const rel of pathsToCheck) {
     const normalized = rel.startsWith('artifacts/') ? rel : `artifacts/${rel}`;
-    const ok = localRepoExists
+    const ok = localSlot
       ? await localCanonicalRegularFileExists(vars.remoteRepo, `${taskDir}/${normalized}`)
       : await slotFileExists(vars, `${vars.remoteRepo}/${taskDir}/${normalized}`);
     if (!ok) return true;
