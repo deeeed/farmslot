@@ -264,6 +264,65 @@ test('v5 prunes static switch branches in called recipes while v4 keeps them and
   assert.equal(v5TemplatedParam.nodes.has('step/go_home'), true);
 });
 
+test('v5 preserves next-only switch targets when a switch has no cases map', () => {
+  const nextOnlyChild: ProofDocument = {
+    paramsSchema: { properties: { mode: { default: 'go' } } },
+    workflow: {
+      entry: 'run_probe',
+      nodes: {
+        run_probe: { action: 'command', cmd: 'node probe.js', next: 'check_probe' },
+        check_probe: {
+          action: 'assert_output',
+          source: 'run_probe',
+          contains: 'ok',
+          next: 'gate',
+        },
+        gate: {
+          action: 'switch',
+          value: '{{params.mode}}',
+          equals: 'stop',
+          next: 'nav',
+        },
+        nav: { action: 'ui.navigate', target: 'home', next: 'wait_ui' },
+        wait_ui: { action: 'ui.wait_for', test_id: 'banner', expected: 'visible', next: 'done' },
+        done: end,
+      },
+    },
+  };
+  const caller = makeCallerRecipe({ mode: 'go' });
+  const v5Plan = planRecipeEvidence(
+    proofDocument(caller),
+    new Map([['child.probe', proofDocument(nextOnlyChild)]]),
+    undefined,
+    5,
+  );
+  assert.equal(v5Plan.nodes.has('step/nav'), true);
+  assert.equal(v5Plan.nodes.has('step/wait_ui'), true);
+  assert.equal(v5Plan.nodes.has('step/done'), true);
+
+  const trace = [
+    { nodeId: 'step/run_probe', action: 'command', ok: true, output: { stdout: 'ok' } },
+    { nodeId: 'step/check_probe', action: 'assert_output', ok: true, output: { matched: true } },
+    { nodeId: 'step/gate', action: 'switch', ok: true, output: { matched: false }, next: 'nav' },
+    { nodeId: 'step/nav', action: 'ui.navigate', ok: true, output: {} },
+    { nodeId: 'step/wait_ui', action: 'ui.wait_for', ok: true, output: {} },
+    { nodeId: 'step/done', action: 'end', ok: true, output: {} },
+    { nodeId: 'step', action: 'call', ok: true, output: {} },
+    { nodeId: 'done', action: 'end', ok: true, output: {} },
+  ];
+  const [claim] = deriveRecipeClaims({
+    recipeRunId: 'run-next-only',
+    ...v5Plan,
+    trace,
+    artifacts: [],
+    segments: [],
+    proofRule: 5,
+  });
+  assert.equal(claim!.proofMode, 'visual');
+  assert.equal(claim!.verdict, 'weak');
+  assert.deepEqual(claim!.assertionIndices, [1, 4]);
+});
+
 test('v5 package with evidenceClass and static switch branches passes package validation and compareStoredClaims', () => {
   const child = makeChildWithStaticSwitches();
   // Undeclared proofMode: without v5 pruning, wait_ui would make this infer visual.

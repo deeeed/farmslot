@@ -30,7 +30,13 @@ export function staticSwitchTargets(
   callParams: Readonly<Record<string, unknown>> | undefined,
   schemaProps: Readonly<Record<string, { default?: unknown }>> | undefined,
 ): string[] | null {
-  if (node.action !== 'switch' || !callParams || typeof node.value !== 'string') return null;
+  if (
+    node.action !== 'switch' ||
+    !callParams ||
+    typeof node.value !== 'string' ||
+    !isRecord(node.cases)
+  )
+    return null;
   const match = PARAM_TEMPLATE_RE.exec(node.value);
   if (!match) return null;
   const paramName = match[1]!;
@@ -48,8 +54,8 @@ export function staticSwitchTargets(
   } else {
     return null;
   }
-  const chosen = matched ? node.cases?.match : node.default;
-  return chosen !== undefined ? [chosen] : [];
+  const chosen = matched ? node.cases.match : node.default;
+  return typeof chosen === 'string' ? [chosen] : [];
 }
 
 export function reachableStaticNodes<T extends StaticSwitchNode>(
